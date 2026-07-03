@@ -1,0 +1,152 @@
+# T180: Cross-Region Backup Strategy
+# Per constitution §Deployment: daily full + incremental every 15 min, RPO < 1min
+# Per plan.md: RTO < 5min, RPO < 1min
+
+backup_strategy:
+  enabled: true
+  description: "跨区域备份策略 — 每日全量 + 每小时增量，RPO < 1分钟"
+
+  # --- Primary Database (PostgreSQL) ---
+  database:
+    primary:
+      host: "${DB_PRIMARY_HOST}"
+      port: 5432
+      database: "travel_booking"
+
+    # Full backup (daily)
+    full_backup:
+      enabled: true
+      schedule: "0 2 * * *"  # Daily at 02:00
+      tool: "pg_basebackup"
+      target:
+        - type: "local"
+          path: "D:\\backups\\postgres\\full"
+          retention_days: 30
+        - type: "s3"
+          bucket: "${BACKUP_S3_BUCKET}"
+          prefix: "postgres/full/"
+          region: "${BACKUP_REGION}"
+          storage_class: "STANDARD_IA"
+          retention_days: 90
+      compression: "gzip"
+      encryption: "AES-256"
+      verify_after_backup: true
+      max_duration: "2h"
+
+    # Incremental backup (WAL archiving — continuous)
+    incremental:
+      enabled: true
+      method: "wal_archiving"
+      archive_command: "pg_archivepush %p %f"
+      target:
+        - type: "local"
+          path: "D:\\backups\\postgres\\wal"
+          retention_hours: 48
+        - type: "s3"
+          bucket: "${BACKUP_S3_BUCKET}"
+          prefix: "postgres/wal/"
+          region: "${BACKUP_REGION}"
+          retention_days: 7
+      # RPO target: < 1 minute (WAL segments are ~16MB, archived within seconds)
+      rpo_target_seconds: 60
+
+    # PITR (Point-in-Time Recovery) capability
+    pitr:
+      enabled: true
+      max_recovery_window: "7 days"
+      restore_test_schedule: "0 3 * * 0"  # Weekly at 03:00 Sunday
+
+  # --- Cross-Region Replication ---
+  cross_region:
+    enabled: true
+    strategy: "async_streaming_replication"
+
+    primary_region:
+      name: "cn-east-1"
+      datacenter: "Shanghai"
+
+    secondary_region:
+      name: "cn-north-1"
+      datacenter: "Beijing"
+      host: "${DB_SECONDARY_HOST}"
+      port: 5432
+
+    replication:
+      method: "streaming"
+      max_lag_seconds: 10
+      synchronous: false  # Async for cross-region
+      monitoring:
+        check_interval: "10s"
+        alert_lag_seconds: 30
+
+    failover:
+      auto_failover: false  # Manual failover for data safety
+      promotion_command: "pg_ctl promote -D /var/lib/postgresql/data"
+      health_check:
+        interval: "5s"
+        timeout: "3s"
+        unhealthy_threshold: 3
+
+  # --- Redis/Memurai Backup ---
+  redis:
+    enabled: true
+    schedule: "0 */6 * * *"  # Every 6 hours
+    method: "BGSAVE"
+    target:
+      - type: "local"
+        path: "D:\\backups\\redis"
+        retention_days: 7
+    rdb_compression: true
+
+  # --- File Storage Backup (OSS/MinIO) ---
+  file_storage:
+    enabled: true
+    schedule: "0 3 * * *"  # Daily at 03:00
+    source_bucket: "${OSS_BUCKET}"
+    target_bucket: "${BACKUP_OSS_BUCKET}"
+    target_region: "${BACKUP_REGION}"
+    sync_mode: "incremental"
+    retention_days: 90
+
+  # --- Configuration Backup ---
+  configuration:
+    enabled: true
+    schedule: "0 */4 * * *"  # Every 4 hours
+    paths:
+      - "C:\\travel-booking\\configs\\"
+      - "C:\\travel-booking\\infra\\"
+    target:
+      type: "git"
+      repository: "${CONFIG_GIT_REPO}"
+      branch: "backup"
+    encryption: true
+
+  # --- Disaster Recovery ---
+  disaster_recovery:
+    rto_target_minutes: 5    # Recovery Time Objective
+    rpo_target_seconds: 60   # Recovery Point Objective
+    dr_drill_schedule: "0 2 1 */3 *"  # Quarterly on 1st at 02:00
+    dr_procedures:
+      - step: "1. Assess damage and determine scope"
+      - step: "2. Switch DNS to secondary region"
+      - step: "3. Promote secondary PostgreSQL to primary"
+      - step: "4. Restore Redis from latest backup"
+      - step: "5. Verify application connectivity"
+      - step: "6. Run smoke tests on all services"
+      - step: "7. Notify stakeholders of DR activation"
+
+  # --- Monitoring & Alerting ---
+  monitoring:
+    backup_success_alert: false  # Only alert on failure
+    backup_failure_alert: true
+    channels:
+      - type: "webhook"
+        url: "${BACKUP_ALERT_WEBHOOK}"
+      - type: "email"
+        to: "${OPS_TEAM_EMAIL}"
+    metrics:
+      - name: "backup_duration_seconds"
+      - name: "backup_size_bytes"
+      - name: "backup_last_success_timestamp"
+      - name: "replication_lag_seconds"
+      - name: "wal_archive_lag_bytes"

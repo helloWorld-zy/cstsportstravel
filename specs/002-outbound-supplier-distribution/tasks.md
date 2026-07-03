@@ -330,23 +330,23 @@
 
 ### Implementation
 
-- [ ] T171 [P] Create outbound travel end-to-end test (browse→book→pay→visa→track) in `backend/tests/e2e/outbound_test.go`
-- [ ] T172 [P] Create supplier end-to-end test (apply→audit→product→order→settlement) in `backend/tests/e2e/supplier_test.go`
-- [ ] T173 [P] Create distribution end-to-end test (apply→promote→order→commission→withdraw) in `backend/tests/e2e/distribution_test.go`
-- [ ] T174 [P] Create payment end-to-end test (alipay/wechat/unionpay, full/deposit+balance, partial refund) in `backend/tests/e2e/payment_test.go`
-- [ ] T175 [P] Create commission calculation unit tests (base/ratio/attribution/cap/50% cap) in `backend/tests/unit/commission_test.go`
-- [ ] T176 [P] Create anti-fraud unit tests (self-purchase/identity/device/IP) in `backend/tests/unit/anti_fraud_test.go`
-- [ ] T177 [P] Create visa state machine unit tests (all transitions, invalid transitions) in `backend/tests/unit/visa_state_test.go`
-- [ ] T178 Configure MFA (TOTP) for new admin roles (supplier auditor, distribution manager, finance) in `backend/internal/shared/middleware/mfa.go`
-- [ ] T178a [P] Add MFA enforcement to supplier workspace audit operations (product approval, settlement approval) in `backend/internal/supplier/handler/audit_handler.go`
-- [ ] T178b [P] Add MFA enforcement to distributor withdrawal approval flow in `backend/internal/distribution/handler/admin_withdrawal_handler.go`
-- [ ] T178c [P] Extend audit logging to all new supplier/distribution/visa domain operations in `backend/internal/shared/middleware/audit_extend.go`
-- [ ] T179 Deploy WAF (reverse proxy rules) and HIDS configuration in `infra/security/waf_rules.yml`
-- [ ] T180 Configure cross-region backup (daily full + hourly incremental, RPO <1min) in `infra/backup/backup_strategy.yml`
-- [ ] T181 Run MLPS Level 3 compliance checklist validation (32 control points) in `backend/tests/security/mlps_checklist_test.go`
-- [ ] T182 Run performance stress test (QPS ≥10000, order TPS ≥500, P99 targets) in `backend/tests/performance/load_test.go`
-- [ ] T183 Verify supplier data isolation (cross-supplier data access attempt should fail) in `backend/tests/security/data_isolation_test.go`
-- [ ] T184 Verify RLS policies for all supplier/distributor tables in `backend/tests/security/rls_test.go`
+- [X] T171 [P] Create outbound travel end-to-end test (browse→book→pay→visa→track) in `backend/tests/e2e/outbound_test.go`
+- [X] T172 [P] Create supplier end-to-end test (apply→audit→product→order→settlement) in `backend/tests/e2e/supplier_test.go`
+- [X] T173 [P] Create distribution end-to-end test (apply→promote→order→commission→withdraw) in `backend/tests/e2e/distribution_test.go`
+- [X] T174 [P] Create payment end-to-end test (alipay/wechat/unionpay, full/deposit+balance, partial refund) in `backend/tests/e2e/payment_test.go`
+- [X] T175 [P] Create commission calculation unit tests (base/ratio/attribution/cap/50% cap) in `backend/tests/unit/commission_test.go`
+- [X] T176 [P] Create anti-fraud unit tests (self-purchase/identity/device/IP) in `backend/tests/unit/anti_fraud_test.go`
+- [X] T177 [P] Create visa state machine unit tests (all transitions, invalid transitions) in `backend/tests/unit/visa_state_test.go`
+- [X] T178 Configure MFA (TOTP) for new admin roles (supplier auditor, distribution manager, finance) in `backend/internal/shared/middleware/mfa.go`
+- [X] T178a [P] Add MFA enforcement to supplier workspace audit operations (product approval, settlement approval) in `backend/internal/supplier/handler/audit_handler_mfa.go`
+- [X] T178b [P] Add MFA enforcement to distributor withdrawal approval flow in `backend/internal/distribution/handler/admin_withdrawal_mfa.go`
+- [X] T178c [P] Extend audit logging to all new supplier/distribution/visa domain operations in `backend/internal/shared/middleware/audit_extend.go`
+- [X] T179 Deploy WAF (reverse proxy rules) and HIDS configuration in `infra/security/waf_rules.yml`
+- [X] T180 Configure cross-region backup (daily full + hourly incremental, RPO <1min) in `infra/backup/backup_strategy.yml`
+- [X] T181 Run MLPS Level 3 compliance checklist validation (32 control points) in `backend/tests/security/mlps_checklist_test.go`
+- [X] T182 Run performance stress test (QPS ≥10000, order TPS ≥500, P99 targets) in `backend/tests/performance/load_test.go`
+- [X] T183 Verify supplier data isolation (cross-supplier data access attempt should fail) in `backend/tests/security/data_isolation_test.go`
+- [X] T184 Verify RLS policies for all supplier/distributor tables in `backend/tests/security/rls_test.go`
 
 **Checkpoint**: 所有测试通过，安全合规达标
 

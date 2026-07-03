@@ -1,0 +1,281 @@
+# T179: WAF (Web Application Firewall) + HIDS (Host Intrusion Detection System) Configuration
+# Per constitution §III: Security-by-Design
+# Compliant with MLPS Level 3 requirements
+
+# ============================================================================
+# WAF Rules (Reverse Proxy Layer - Traefik Plugin / ModSecurity Compatible)
+# ============================================================================
+waf:
+  enabled: true
+  mode: "block"  # block | log | detect-only
+
+  # --- OWASP Top 10 Protection ---
+  rules:
+    # SQL Injection Prevention
+    - id: "WAF-001"
+      name: "SQL Injection Detection"
+      description: "检测SQL注入攻击（OWASP A03:2021）"
+      severity: "critical"
+      patterns:
+        - "(?i)(union\\s+select|insert\\s+into|delete\\s+from|drop\\s+table|update\\s+\\w+\\s+set)"
+        - "(?i)(--|;|'|\\b(or|and)\\b\\s+\\d+\\s*=\\s*\\d+)"
+        - "(?i)(exec\\s*\\(|execute\\s*\\(|xp_cmdshell)"
+      apply_to:
+        - path: "/api/v2/*"
+          methods: ["POST", "PUT", "DELETE", "GET"]
+        - path: "/api/v2/payments/*"
+          methods: ["POST"]
+      action: "block"
+      response_code: 403
+      log: true
+
+    # XSS Prevention
+    - id: "WAF-002"
+      name: "Cross-Site Scripting (XSS)"
+      description: "检测XSS攻击（OWASP A03:2021）"
+      severity: "high"
+      patterns:
+        - "<script[^>]*>"
+        - "javascript:"
+        - "on\\w+\\s*="
+        - "eval\\s*\\("
+      apply_to:
+        - path: "/api/v2/*"
+      action: "block"
+
+    # Path Traversal
+    - id: "WAF-003"
+      name: "Path Traversal"
+      description: "检测路径遍历攻击"
+      severity: "high"
+      patterns:
+        - "\\.\\./"
+        - "\\.\\\\"
+        - "%2e%2e%2f"
+        - "%252e%252e%252f"
+      apply_to:
+        - path: "/api/v2/*"
+      action: "block"
+
+    # Command Injection
+    - id: "WAF-004"
+      name: "Command Injection"
+      description: "检测命令注入攻击"
+      severity: "critical"
+      patterns:
+        - "[;|`$]\\s*(ls|cat|rm|wget|curl|bash|sh|python|perl)"
+        - "\\|\\|\\s*\\w+"
+      apply_to:
+        - path: "/api/v2/*"
+      action: "block"
+
+    # Request Size Limit
+    - id: "WAF-005"
+      name: "Request Size Limit"
+      description: "限制请求体大小，防止DoS"
+      severity: "medium"
+      max_body_size: "10mb"
+      max_upload_size: "20mb"
+      apply_to:
+        - path: "/api/v2/*"
+      action: "block"
+
+    # Rate Limiting (per IP)
+    - id: "WAF-006"
+      name: "IP Rate Limiting"
+      description: "IP级别请求频率限制"
+      severity: "medium"
+      limits:
+        - path: "/api/v2/auth/*"
+          rate: "10/minute"
+          burst: 20
+        - path: "/api/v2/payments/*"
+          rate: "30/minute"
+          burst: 50
+        - path: "/api/v2/*"
+          rate: "100/minute"
+          burst: 200
+      action: "block"
+      response_code: 429
+
+    # Bot Detection
+    - id: "WAF-007"
+      name: "Bot Detection"
+      description: "检测恶意爬虫和自动化工具"
+      severity: "medium"
+      blocked_user_agents:
+        - "sqlmap"
+        - "nikto"
+        - "nmap"
+        - "masscan"
+        - "dirbuster"
+        - "gobuster"
+      action: "block"
+
+    # CSRF Protection
+    - id: "WAF-008"
+      name: "CSRF Protection"
+      description: "跨站请求伪造防护"
+      severity: "high"
+      apply_to:
+        - path: "/api/v2/*"
+          methods: ["POST", "PUT", "DELETE"]
+      require_header: "X-Requested-With"
+      action: "block"
+
+    # Credential Stuffing Detection
+    - id: "WAF-009"
+      name: "Credential Stuffing"
+      description: "检测撞库攻击"
+      severity: "critical"
+      login_paths:
+        - "/api/v2/auth/login"
+        - "/api/v2/auth/supplier/login"
+        - "/api/v2/auth/distributor/login"
+      max_failures_per_ip: 20
+      max_failures_per_account: 5
+      window: "15 minutes"
+      lockout_duration: "30 minutes"
+      action: "block"
+
+    # Sensitive Data Exposure Prevention
+    - id: "WAF-010"
+      name: "Sensitive Data in Response"
+      description: "防止响应中泄露敏感数据"
+      severity: "high"
+      strip_headers:
+        - "Server"
+        - "X-Powered-By"
+        - "X-AspNet-Version"
+      add_headers:
+        "Strict-Transport-Security": "max-age=31536000; includeSubDomains"
+        "X-Content-Type-Options": "nosniff"
+        "X-Frame-Options": "DENY"
+        "Content-Security-Policy": "default-src 'self'"
+        "X-XSS-Protection": "1; mode=block"
+        "Referrer-Policy": "strict-origin-when-cross-origin"
+
+# ============================================================================
+# HIDS (Host Intrusion Detection System) Configuration
+# ============================================================================
+hids:
+  enabled: true
+  mode: "alert-and-block"
+
+  # --- File Integrity Monitoring ---
+  file_integrity:
+    enabled: true
+    monitor_paths:
+      - path: "C:\\travel-booking\\bin\\"
+        description: "Application binaries"
+        hash_algorithm: "sha256"
+        check_interval: "5m"
+      - path: "C:\\travel-booking\\configs\\"
+        description: "Configuration files"
+        hash_algorithm: "sha256"
+        check_interval: "1m"
+      - path: "C:\\travel-booking\\infra\\"
+        description: "Infrastructure configs"
+        hash_algorithm: "sha256"
+        check_interval: "5m"
+    alert_on_change: true
+    auto_rollback: false
+
+  # --- Process Monitoring ---
+  process_monitor:
+    enabled: true
+    allowed_processes:
+      - "travel-booking-user-service.exe"
+      - "travel-booking-product-service.exe"
+      - "travel-booking-order-service.exe"
+      - "travel-booking-payment-service.exe"
+      - "travel-booking-distribution-service.exe"
+      - "traefik.exe"
+      - "consul.exe"
+      - "nats-server.exe"
+      - "meilisearch.exe"
+      - "memurai.exe"
+      - "postgres.exe"
+    alert_on_unknown: true
+    block_unknown: false  # Set to true in production
+
+  # --- Network Monitoring ---
+  network_monitor:
+    enabled: true
+    allowed_outbound:
+      - host: "*.alipay.com"
+        port: 443
+        protocol: "https"
+      - host: "*.wechat.com"
+        port: 443
+        protocol: "https"
+      - host: "*.unionpay.com"
+        port: 443
+        protocol: "https"
+      - host: "*.aliyuncs.com"
+        port: 443
+        protocol: "https"
+      - host: "localhost"
+        port: 5432
+        protocol: "tcp"
+      - host: "localhost"
+        port: 6379
+        protocol: "tcp"
+    alert_on_unknown: true
+    block_unknown: false
+
+  # --- Log Analysis ---
+  log_analysis:
+    enabled: true
+    sources:
+      - path: "C:\\travel-booking\\logs\\*.log"
+        format: "json"
+        patterns:
+          - name: "Multiple Failed Logins"
+            pattern: "authentication failed"
+            threshold: 5
+            window: "5m"
+            severity: "high"
+          - name: "Privilege Escalation"
+            pattern: "permission denied"
+            threshold: 3
+            window: "10m"
+            severity: "critical"
+          - name: "SQL Error Spike"
+            pattern: "sql syntax error"
+            threshold: 10
+            window: "5m"
+            severity: "high"
+          - name: "Unusual Data Export"
+            pattern: "data export"
+            threshold: 3
+            window: "1h"
+            severity: "medium"
+
+  # --- Alert Configuration ---
+  alerting:
+    enabled: true
+    channels:
+      - type: "webhook"
+        url: "${ALERT_WEBHOOK_URL}"
+        severity: ["critical", "high"]
+      - type: "email"
+        to: "${SECURITY_TEAM_EMAIL}"
+        severity: ["critical"]
+      - type: "sms"
+        to: "${SECURITY_ONCALL_PHONE}"
+        severity: ["critical"]
+
+# ============================================================================
+# TLS Configuration (per constitution §III)
+# ============================================================================
+tls:
+  min_version: "1.3"
+  cipher_suites:
+    - "TLS_AES_256_GCM_SHA384"
+    - "TLS_CHACHA20_POLY1305_SHA256"
+    - "TLS_AES_128_GCM_SHA256"
+  hsts:
+    max_age: 31536000
+    include_subdomains: true
+    preload: true
