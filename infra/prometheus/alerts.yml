@@ -1,0 +1,238 @@
+# Prometheus Alert Rules
+# Travel Booking OTA Platform
+# Constitution: P1 (critical) and P2 (warning) alert levels
+# Notification: P1 = phone+SMS+DingTalk, P2 = SMS+DingTalk
+#
+# Based on table 9-5 from spec (16 monitoring items with thresholds)
+
+groups:
+  # ═══════════════════════════════════════════════════════════════════
+  # P1 Alerts: Critical — Immediate response required (phone+SMS+钉钉)
+  # ═══════════════════════════════════════════════════════════════════
+  - name: travel_booking_p1_critical
+    interval: 15s
+    rules:
+      # ── Error Rate > 1% for 5 minutes ──
+      # Table 9-5: 错误率(5xx/总请求) > 1% 持续 5min
+      - alert: HighErrorRate
+        expr: |
+          (
+            sum by(job) (rate(http_requests_total{code=~"5.."}[5m]))
+            /
+            sum by(job) (rate(http_requests_total[5m]))
+          ) > 0.01
+        for: 5m
+        labels:
+          severity: critical
+          priority: P1
+        annotations:
+          summary: "服务 {{ $labels.job }} 错误率超过 1%"
+          description: "当前错误率: {{ $value | humanizePercentage }}，持续超过5分钟。需立即排查。"
+          runbook: "https://wiki.travel-booking.com/runbooks/high-error-rate"
+
+      # ── QPS Drop > 50% for 5 minutes ──
+      # Table 9-5: 服务 QPS < 基线 50% 持续 5min
+      - alert: QPSDropSignificant
+        expr: |
+          (
+            sum by(job) (rate(http_requests_total[5m]))
+            <
+            sum by(job) (rate(http_requests_total[30m] offset 1h)) * 0.5
+          )
+        for: 5m
+        labels:
+          severity: critical
+          priority: P1
+        annotations:
+          summary: "服务 {{ $labels.job }} QPS 下降超过 50%"
+          description: "当前QPS显著低于1小时前同期水平。可能存在服务异常或流量中断。"
+
+      # ── DB Connection Pool > 80% ──
+      # Table 9-5: 活跃连接数/最大连接数 > 80%
+      - alert: DBConnectionPoolHigh
+        expr: |
+          pg_stat_activity_count{datname="travel_booking"}
+          /
+          pg_settings_max_connections
+          > 0.8
+        for: 2m
+        labels:
+          severity: critical
+          priority: P1
+        annotations:
+          summary: "PostgreSQL 连接池使用率超过 80%"
+          description: "当前连接数: {{ $value | humanize }}，可能需扩容或排查连接泄漏。"
+
+      # ── NATS Consumer Lag > 1000 for 5 minutes ──
+      # Table 9-5: NATS 消费堆积数 > 1000 条持续 5min
+      - alert: NATSConsumerLag
+        expr: |
+          jetstream_consumer_pending_messages > 1000
+        for: 5m
+        labels:
+          severity: critical
+          priority: P1
+        annotations:
+          summary: "NATS 消费堆积超过 1000 条"
+          description: "消费者 {{ $labels.consumer }} 积压 {{ $value }} 条消息。"
+
+      # ── P99 Response Time > 1s for 5 minutes ──
+      # Table 9-5: P99 响应时间 > 1s 持续 5min
+      - alert: P99LatencyHigh
+        expr: |
+          histogram_quantile(0.99,
+            sum by(job, le) (rate(http_request_duration_seconds_bucket[5m]))
+          ) > 1
+        for: 5m
+        labels:
+          severity: critical
+          priority: P1
+        annotations:
+          summary: "服务 {{ $labels.job }} P99 响应时间超过 1 秒"
+          description: "当前 P99: {{ $value | humanizeDuration }}"
+
+      # ── Order Volume Drop > 50% for 15 minutes ──
+      # Table 9-5: 每分钟订单量 < 基线 50% 持续 15min
+      - alert: OrderVolumeDrop
+        expr: |
+          rate(order_created_total[5m]) * 60
+          <
+          rate(order_created_total[30m] offset 1h) * 60 * 0.5
+        for: 15m
+        labels:
+          severity: critical
+          priority: P1
+        annotations:
+          summary: "订单量下降超过 50%"
+          description: "当前每分钟订单量显著低于同期。需排查下单流程。"
+
+      # ── Payment Success Rate < 95% for 10 minutes ──
+      # Table 9-5: 支付成功率 < 95% 持续 10min
+      - alert: PaymentSuccessRateLow
+        expr: |
+          (
+            rate(payment_success_total[10m])
+            /
+            rate(payment_attempt_total[10m])
+          ) < 0.95
+        for: 10m
+        labels:
+          severity: critical
+          priority: P1
+        annotations:
+          summary: "支付成功率低于 95%"
+          description: "当前支付成功率: {{ $value | humanizePercentage }}。需排查支付通道。"
+
+  # ═══════════════════════════════════════════════════════════════════
+  # P2 Alerts: Warning — Requires attention (SMS+钉钉)
+  # ═══════════════════════════════════════════════════════════════════
+  - name: travel_booking_p2_warning
+    interval: 30s
+    rules:
+      # ── CPU Usage > 80% for 10 minutes ──
+      # Table 9-5: CPU 使用率 > 80% 持续 10min
+      - alert: HighCPUUsage
+        expr: |
+          100 - (avg by(instance) (rate(windows_cpu_time_total{mode="idle"}[5m])) * 100) > 80
+        for: 10m
+        labels:
+          severity: warning
+          priority: P2
+        annotations:
+          summary: "CPU 使用率超过 80%"
+          description: "实例 {{ $labels.instance }} CPU 使用率: {{ $value | humanize }}%"
+
+      # ── Memory Usage > 85% for 10 minutes ──
+      # Table 9-5: 内存使用率 > 85% 持续 10min
+      - alert: HighMemoryUsage
+        expr: |
+          (1 - windows_os_physical_memory_free_bytes / windows_cs_physical_memory_bytes) * 100 > 85
+        for: 10m
+        labels:
+          severity: warning
+          priority: P2
+        annotations:
+          summary: "内存使用率超过 85%"
+          description: "当前内存使用率: {{ $value | humanize }}%"
+
+      # ── Disk Usage > 80% ──
+      # Table 9-5: 磁盘使用率 > 80%
+      - alert: HighDiskUsage
+        expr: |
+          (1 - windows_logical_disk_free_bytes{volume!~"HarddiskVolume.*"} / windows_logical_disk_size_bytes{volume!~"HarddiskVolume.*"}) * 100 > 80
+        for: 5m
+        labels:
+          severity: warning
+          priority: P2
+        annotations:
+          summary: "磁盘 {{ $labels.volume }} 使用率超过 80%"
+          description: "当前使用率: {{ $value | humanize }}%"
+
+      # ── Refund Rate > 20% for 30 minutes ──
+      # Table 9-5: 退款率 > 20% 持续 30min
+      - alert: HighRefundRate
+        expr: |
+          (
+            rate(order_refunded_total[30m])
+            /
+            rate(order_completed_total[30m])
+          ) > 0.20
+        for: 30m
+        labels:
+          severity: warning
+          priority: P2
+        annotations:
+          summary: "退款率超过 20%"
+          description: "当前退款率: {{ $value | humanizePercentage }}。需排查退款原因。"
+
+      # ── Redis Memory > 85% ──
+      # Table 9-5: Redis 内存使用率 > 85%
+      - alert: RedisMemoryHigh
+        expr: |
+          redis_memory_used_bytes / redis_memory_max_bytes > 0.85
+        for: 5m
+        labels:
+          severity: warning
+          priority: P2
+        annotations:
+          summary: "Redis 内存使用率超过 85%"
+          description: "当前使用率: {{ $value | humanizePercentage }}"
+
+      # ── Slow Queries > 10/minute ──
+      # Table 9-5: 慢查询数(>100ms)/分钟 > 10 条
+      - alert: SlowQueriesHigh
+        expr: |
+          rate(pg_stat_activity_max_tx_duration{datname="travel_booking",state="active"}[5m]) > 10
+        for: 5m
+        labels:
+          severity: warning
+          priority: P2
+        annotations:
+          summary: "PostgreSQL 慢查询过多"
+          description: "慢查询率超过阈值，需优化查询或添加索引。"
+
+      # ── Login Failures > 100 in 5 minutes ──
+      # Table 9-5: 5 分钟登录失败次数 > 100 次
+      - alert: LoginFailuresHigh
+        expr: |
+          increase(login_failure_total[5m]) > 100
+        for: 2m
+        labels:
+          severity: warning
+          priority: P2
+        annotations:
+          summary: "5分钟内登录失败超过 100 次"
+          description: "可能存在暴力破解攻击。失败次数: {{ $value }}"
+
+      # ── ERROR Log Count > 100 in 5 minutes ──
+      # Table 9-5: 5 分钟 ERROR 日志条数 > 100 条
+      - alert: ErrorLogCountHigh
+        expr: |
+          sum by(job) (increase(log_lines_total{level="error"}[5m])) > 100
+        for: 2m
+        labels:
+          severity: warning
+          priority: P2
+        annotations:
+          summary: "服务 {{ $labels.job }} 5分钟内 ERROR 日志超过 100 条"
+          description: "ERROR 日志数: {{ $value }}。需排查异常原因。"

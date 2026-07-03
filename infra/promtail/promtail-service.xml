@@ -1,0 +1,30 @@
+<!--
+  WinSW Service Configuration: Promtail
+  Service: Log shipping agent (local files → Loki)
+  Port: 9080 (HTTP metrics)
+-->
+<service>
+  <id>promtail</id>
+  <name>Travel Booking Promtail Log Agent</name>
+  <description>Promtail log shipping agent - forwards logs to Loki for centralized querying</description>
+
+  <executable>%BASE%\promtail-windows-amd64.exe</executable>
+  <arguments>-config.file=%BASE%\promtail.yml</arguments>
+
+  <workingdirectory>%BASE%</workingdirectory>
+
+  <startmode>Automatic</startmode>
+
+  <logpath>%BASE%\logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>5</keepFiles>
+  </log>
+
+  <onfailure action="restart" delay="10 sec"/>
+  <onfailure action="restart" delay="20 sec"/>
+  <onfailure action="none"/>
+  <resetfailure>1 hour</resetfailure>
+
+  <stoptimeout>15sec</stoptimeout>
+</service>

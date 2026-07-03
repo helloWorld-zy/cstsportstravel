@@ -1,0 +1,144 @@
+# Prometheus Configuration
+# Travel Booking OTA Platform - Monitoring Stack
+# Constitution: 15s scrape interval, all services /metrics endpoints
+#
+# Deployment: Windows Server via NSSM/WinSW
+#   Download: https://prometheus.io/download/
+#   Register: nssm install prometheus "C:\prometheus\prometheus.exe" "--config.file=C:\prometheus\prometheus.yml"
+
+global:
+  scrape_interval: 15s        # Default scrape interval (constitution requirement)
+  evaluation_interval: 15s    # Rule evaluation interval
+  scrape_timeout: 10s         # Per-target timeout
+
+  # External labels for federation and alerting
+  external_labels:
+    cluster: "travel-booking-prod"
+    environment: "production"
+
+# Alert rules (loaded from separate files)
+rule_files:
+  - "alerts.yml"
+  - "alerts_business.yml"
+
+# Alertmanager configuration
+alerting:
+  alertmanagers:
+    - static_configs:
+        - targets:
+            - "localhost:9093"
+      timeout: 10s
+
+# Scrape targets
+scrape_configs:
+  # ── Prometheus self-monitoring ──
+  - job_name: "prometheus"
+    static_configs:
+      - targets: ["localhost:9090"]
+        labels:
+          service: "prometheus"
+
+  # ── Travel Booking Go Services ──
+  # Each service exposes /metrics on its dedicated metrics port
+  - job_name: "user-service"
+    metrics_path: "/metrics"
+    scrape_interval: 15s
+    static_configs:
+      - targets: ["localhost:9091"]
+        labels:
+          service: "user-service"
+          port: "8081"
+
+  - job_name: "product-service"
+    metrics_path: "/metrics"
+    scrape_interval: 15s
+    static_configs:
+      - targets: ["localhost:9092"]
+        labels:
+          service: "product-service"
+          port: "8082"
+
+  - job_name: "order-service"
+    metrics_path: "/metrics"
+    scrape_interval: 15s
+    static_configs:
+      - targets: ["localhost:9093"]
+        labels:
+          service: "order-service"
+          port: "8083"
+
+  - job_name: "payment-service"
+    metrics_path: "/metrics"
+    scrape_interval: 15s
+    static_configs:
+      - targets: ["localhost:9094"]
+        labels:
+          service: "payment-service"
+          port: "8084"
+
+  - job_name: "distribution-service"
+    metrics_path: "/metrics"
+    scrape_interval: 15s
+    static_configs:
+      - targets: ["localhost:9095"]
+        labels:
+          service: "distribution-service"
+          port: "8085"
+
+  # ── Windows System Metrics (via windows_exporter) ──
+  # Download: https://github.com/prometheus-community/windows_exporter
+  - job_name: "windows-exporter"
+    metrics_path: "/metrics"
+    scrape_interval: 15s
+    static_configs:
+      - targets: ["localhost:9182"]
+        labels:
+          service: "windows-exporter"
+          host: "prod-server-01"
+
+  # ── Traefik API Gateway Metrics ──
+  - job_name: "traefik"
+    metrics_path: "/metrics"
+    scrape_interval: 15s
+    static_configs:
+      - targets: ["localhost:8080"]
+        labels:
+          service: "traefik"
+
+  # ── PostgreSQL Exporter ──
+  # Download: https://github.com/prometheus-community/postgres_exporter
+  - job_name: "postgres-exporter"
+    metrics_path: "/metrics"
+    scrape_interval: 15s
+    static_configs:
+      - targets: ["localhost:9187"]
+        labels:
+          service: "postgresql"
+          database: "travel_booking"
+
+  # ── Redis/Memurai Exporter ──
+  - job_name: "redis-exporter"
+    metrics_path: "/metrics"
+    scrape_interval: 15s
+    static_configs:
+      - targets: ["localhost:9121"]
+        labels:
+          service: "redis"
+
+  # ── NATS Exporter ──
+  - job_name: "nats-exporter"
+    metrics_path: "/metrics"
+    scrape_interval: 15s
+    static_configs:
+      - targets: ["localhost:7777"]
+        labels:
+          service: "nats"
+
+  # ── Consul Exporter ──
+  - job_name: "consul-exporter"
+    metrics_path: "/metrics"
+    scrape_interval: 30s
+    static_configs:
+      - targets: ["localhost:9107"]
+        labels:
+          service: "consul"

@@ -1,0 +1,16 @@
+# Grafana Dashboard Provisioning Configuration
+# Auto-loads dashboards from the dashboards/ directory
+apiVersion: 1
+
+providers:
+  - name: "Travel Booking Dashboards"
+    orgId: 1
+    folder: "Travel Booking"
+    type: file
+    disableDeletion: false
+    editable: true
+    updateIntervalSeconds: 30
+    allowUiUpdates: true
+    options:
+      path: "C:/grafana/dashboards"
+      foldersFromFilesStructure: false

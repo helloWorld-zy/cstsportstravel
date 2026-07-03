@@ -1,16 +1,53 @@
+<!--
+  WinSW Service Configuration: payment-service
+  Service: Payment processing, refunds, reconciliation (Alipay/WeChat/UnionPay)
+  Port: 8084 | Metrics: 9094
+  Constitution: CGO_ENABLED=0 static binary, crash recovery, auto-start
+-->
 <service>
   <id>payment-service</id>
   <name>Travel Booking Payment Service</name>
   <description>Payment processing, refunds, and reconciliation service (Alipay/WeChat/UnionPay)</description>
+
   <executable>%BASE%\cmd\payment-service\payment-service.exe</executable>
-  <arguments>-port 8084 -consul localhost:8500</arguments>
+  <arguments>-port 8084 -consul localhost:8500 -metrics-port 9094</arguments>
+
+  <workingdirectory>%BASE%\cmd\payment-service</workingdirectory>
+
+  <env name="CGO_ENABLED" value="0"/>
+  <env name="GIN_MODE" value="release"/>
+  <env name="LOG_LEVEL" value="info"/>
+  <env name="LOG_FORMAT" value="json"/>
+  <env name="LOG_DIR" value="%BASE%\logs\payment-service"/>
+  <env name="CONSERV_ADDR" value="localhost:8500"/>
+  <env name="NATS_URL" value="nats://localhost:4222"/>
+  <env name="DB_HOST" value="%DB_HOST%"/>
+  <env name="DB_PORT" value="%DB_PORT%"/>
+  <env name="DB_NAME" value="%DB_NAME%"/>
+  <env name="REDIS_ADDR" value="%REDIS_ADDR%"/>
+  <env name="JAEGER_ENDPOINT" value="http://localhost:14268/api/traces"/>
+  <env name="JAEGER_SAMPLER_TYPE" value="probabilistic"/>
+  <env name="JAEGER_SAMPLER_PARAM" value="0.01"/>
+
+  <startmode>Automatic</startmode>
+
   <logpath>%BASE%\logs\payment-service</logpath>
   <log mode="roll-by-size">
     <sizeThreshold>10240</sizeThreshold>
     <keepFiles>5</keepFiles>
   </log>
+
   <onfailure action="restart" delay="10 sec"/>
   <onfailure action="restart" delay="20 sec"/>
+  <onfailure action="restart" delay="40 sec"/>
   <onfailure action="none"/>
   <resetfailure>1 hour</resetfailure>
+
+  <stoptimeout>30sec</stoptimeout>
+
+  <healthcheck>
+    <url>http://localhost:8084/health</url>
+    <interval>10000</interval>
+    <responseTimeout>5000</responseTimeout>
+  </healthcheck>
 </service>

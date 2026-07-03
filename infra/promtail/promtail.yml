@@ -1,0 +1,149 @@
+# Promtail Configuration
+# Ships logs from local files to Loki for centralized querying in Grafana.
+#
+# Deployment: Windows Server via WinSW
+#   Download: https://grafana.com/docs/loki/latest/clients/promtail/installation/
+#   Binary: promtail-windows-amd64.exe
+#   Register: winsw install promtail-service.xml
+
+server:
+  http_listen_port: 9080
+  grpc_listen_port: 0
+
+positions:
+  filename: "C:/promtail/positions.yaml"
+
+clients:
+  - url: "http://localhost:3100/loki/api/v1/push"
+    batchwait: 1s
+    batchsize: 1048576  # 1MB
+    timeout: 10s
+    backoff_config:
+      min_period: 500ms
+      max_period: 5m
+      max_retries: 10
+
+scrape_configs:
+  # ── User Service Logs ──
+  - job_name: user-service
+    static_configs:
+      - targets: ["localhost"]
+        labels:
+          job: user-service
+          service: user-service
+          __path__: "C:/travel-booking/logs/user-service/*.log"
+    pipeline_stages:
+      - json:
+          expressions:
+            level: level
+            msg: msg
+            caller: caller
+            ts: ts
+            trace_id: trace_id
+      - labels:
+          level:
+      - timestamp:
+          source: ts
+          format: "2006-01-02T15:04:05.000Z07:00"
+
+  # ── Product Service Logs ──
+  - job_name: product-service
+    static_configs:
+      - targets: ["localhost"]
+        labels:
+          job: product-service
+          service: product-service
+          __path__: "C:/travel-booking/logs/product-service/*.log"
+    pipeline_stages:
+      - json:
+          expressions:
+            level: level
+            msg: msg
+            ts: ts
+            trace_id: trace_id
+      - labels:
+          level:
+      - timestamp:
+          source: ts
+          format: "2006-01-02T15:04:05.000Z07:00"
+
+  # ── Order Service Logs ──
+  - job_name: order-service
+    static_configs:
+      - targets: ["localhost"]
+        labels:
+          job: order-service
+          service: order-service
+          __path__: "C:/travel-booking/logs/order-service/*.log"
+    pipeline_stages:
+      - json:
+          expressions:
+            level: level
+            msg: msg
+            ts: ts
+            trace_id: trace_id
+      - labels:
+          level:
+      - timestamp:
+          source: ts
+          format: "2006-01-02T15:04:05.000Z07:00"
+
+  # ── Payment Service Logs ──
+  - job_name: payment-service
+    static_configs:
+      - targets: ["localhost"]
+        labels:
+          job: payment-service
+          service: payment-service
+          __path__: "C:/travel-booking/logs/payment-service/*.log"
+    pipeline_stages:
+      - json:
+          expressions:
+            level: level
+            msg: msg
+            ts: ts
+            trace_id: trace_id
+      - labels:
+          level:
+      - timestamp:
+          source: ts
+          format: "2006-01-02T15:04:05.000Z07:00"
+
+  # ── Distribution Service Logs ──
+  - job_name: distribution-service
+    static_configs:
+      - targets: ["localhost"]
+        labels:
+          job: distribution-service
+          service: distribution-service
+          __path__: "C:/travel-booking/logs/distribution-service/*.log"
+    pipeline_stages:
+      - json:
+          expressions:
+            level: level
+            msg: msg
+            ts: ts
+            trace_id: trace_id
+      - labels:
+          level:
+      - timestamp:
+          source: ts
+          format: "2006-01-02T15:04:05.000Z07:00"
+
+  # ── Traefik Access Logs ──
+  - job_name: traefik
+    static_configs:
+      - targets: ["localhost"]
+        labels:
+          job: traefik
+          service: traefik
+          __path__: "C:/traefik/logs/access.log"
+    pipeline_stages:
+      - json:
+          expressions:
+            ClientHost: ClientHost
+            RequestPath: RequestPath
+            OriginStatus: OriginStatus
+            Duration: Duration
+      - labels:
+          OriginStatus:

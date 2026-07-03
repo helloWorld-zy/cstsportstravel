@@ -358,15 +358,15 @@
 
 ### Implementation
 
-- [ ] T185 [P] Register all 5 services as Windows services via WinSW in `infra/winsw/`
-- [ ] T186 [P] Configure Prometheus scrape targets for all services in `infra/prometheus/prometheus.yml`
-- [ ] T187 [P] Configure Grafana dashboards (system/app/business layers) in `infra/grafana/dashboards/`
-- [ ] T188 [P] Configure Jaeger for distributed tracing (1% sampling in prod) in `infra/jaeger/jaeger.yml`
-- [ ] T189 [P] Configure log collection (Zap + lumberjack → Loki) in `backend/internal/shared/logging/config.go`
-- [ ] T190 Configure alert rules (P1: error rate >1%, QPS drop >50%, DB connection >80%; P2: CPU >80%, refund rate >20%) in `infra/prometheus/alerts.yml`
-- [ ] T191 Create business metrics Grafana dashboard (order volume, payment success rate, commission spend, visa completion rate) in `infra/grafana/dashboards/business.yml`
-- [ ] T192 Perform rolling deployment with zero-downtime (health check /ready before traffic routing)
-- [ ] T193 Execute gray-scale rollout (supplier → outbound → distribution → marketing)
+- [X] T185 [P] Register all 5 services as Windows services via WinSW in `infra/winsw/`
+- [X] T186 [P] Configure Prometheus scrape targets for all services in `infra/prometheus/prometheus.yml`
+- [X] T187 [P] Configure Grafana dashboards (system/app/business layers) in `infra/grafana/dashboards/`
+- [X] T188 [P] Configure Jaeger for distributed tracing (1% sampling in prod) in `infra/jaeger/jaeger.yml`
+- [X] T189 [P] Configure log collection (Zap + lumberjack → Loki) in `backend/internal/shared/logging/config.go`
+- [X] T190 Configure alert rules (P1: error rate >1%, QPS drop >50%, DB connection >80%; P2: CPU >80%, refund rate >20%) in `infra/prometheus/alerts.yml`
+- [X] T191 Create business metrics Grafana dashboard (order volume, payment success rate, commission spend, visa completion rate) in `infra/grafana/dashboards/business.yml`
+- [X] T192 Perform rolling deployment with zero-downtime (health check /ready before traffic routing)
+- [X] T193 Execute gray-scale rollout (supplier → outbound → distribution → marketing)
 
 **Checkpoint**: 一期全量上线，监控告警就绪
 

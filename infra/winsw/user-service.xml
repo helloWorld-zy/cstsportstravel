@@ -1,16 +1,61 @@
+<!--
+  WinSW Service Configuration: user-service
+  Service: User authentication, profile management, traveller info
+  Port: 8081 | Metrics: 9091
+  Constitution: CGO_ENABLED=0 static binary, crash recovery, auto-start
+-->
 <service>
   <id>user-service</id>
   <name>Travel Booking User Service</name>
   <description>User authentication, profile management, and traveller info service</description>
+
+  <!-- Executable: static binary, no runtime dependencies -->
   <executable>%BASE%\cmd\user-service\user-service.exe</executable>
-  <arguments>-port 8081 -consul localhost:8500</arguments>
+  <arguments>-port 8081 -consul localhost:8500 -metrics-port 9091</arguments>
+
+  <!-- Working directory for relative config paths -->
+  <workingdirectory>%BASE%\cmd\user-service</workingdirectory>
+
+  <!-- Environment variables (secrets from Consul KV, not hardcoded) -->
+  <env name="CGO_ENABLED" value="0"/>
+  <env name="GIN_MODE" value="release"/>
+  <env name="LOG_LEVEL" value="info"/>
+  <env name="LOG_FORMAT" value="json"/>
+  <env name="LOG_DIR" value="%BASE%\logs\user-service"/>
+  <env name="CONSERV_ADDR" value="localhost:8500"/>
+  <env name="NATS_URL" value="nats://localhost:4222"/>
+  <env name="DB_HOST" value="%DB_HOST%"/>
+  <env name="DB_PORT" value="%DB_PORT%"/>
+  <env name="DB_NAME" value="%DB_NAME%"/>
+  <env name="REDIS_ADDR" value="%REDIS_ADDR%"/>
+  <env name="JAEGER_ENDPOINT" value="http://localhost:14268/api/traces"/>
+  <env name="JAEGER_SAMPLER_TYPE" value="probabilistic"/>
+  <env name="JAEGER_SAMPLER_PARAM" value="0.01"/>
+
+  <!-- Service start type: auto-start on boot -->
+  <startmode>Automatic</startmode>
+
+  <!-- Logging: roll by size, keep 5 files -->
   <logpath>%BASE%\logs\user-service</logpath>
   <log mode="roll-by-size">
     <sizeThreshold>10240</sizeThreshold>
     <keepFiles>5</keepFiles>
   </log>
+
+  <!-- Crash recovery: restart on failure with exponential backoff -->
   <onfailure action="restart" delay="10 sec"/>
   <onfailure action="restart" delay="20 sec"/>
+  <onfailure action="restart" delay="40 sec"/>
   <onfailure action="none"/>
   <resetfailure>1 hour</resetfailure>
+
+  <!-- Graceful shutdown timeout (30s for in-flight requests) -->
+  <stoptimeout>30sec</stoptimeout>
+
+  <!-- Health check: wait for /ready before marking as running -->
+  <healthcheck>
+    <url>http://localhost:8081/health</url>
+    <interval>10000</interval>
+    <responseTimeout>5000</responseTimeout>
+  </healthcheck>
 </service>

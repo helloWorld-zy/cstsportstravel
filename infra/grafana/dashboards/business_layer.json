@@ -1,0 +1,312 @@
+{
+  "annotations": { "list": [] },
+  "description": "Travel Booking OTA - Business Layer Dashboard (Orders/Payments/Commission/Visa)",
+  "editable": true,
+  "graphTooltip": 1,
+  "panels": [
+    {
+      "title": "今日订单总量",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 6, "w": 4, "x": 0, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum(increase(order_created_total[24h]))",
+          "legendFormat": "Orders"
+        }
+      ]
+    },
+    {
+      "title": "今日GMV (元)",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 6, "w": 4, "x": 4, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyCNY",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum(increase(order_amount_total[24h]))",
+          "legendFormat": "GMV"
+        }
+      ]
+    },
+    {
+      "title": "支付成功率",
+      "type": "gauge",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 6, "w": 4, "x": 8, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "yellow", "value": 0.95 },
+              { "color": "green", "value": 0.99 }
+            ]
+          },
+          "min": 0,
+          "max": 1
+        }
+      },
+      "targets": [
+        {
+          "expr": "rate(payment_success_total[1h]) / rate(payment_attempt_total[1h])",
+          "legendFormat": "Success Rate"
+        }
+      ]
+    },
+    {
+      "title": "今日佣金支出 (元)",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 6, "w": 4, "x": 12, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyCNY",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "blue", "value": null }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum(increase(commission_total[24h]))",
+          "legendFormat": "Commission"
+        }
+      ]
+    },
+    {
+      "title": "签证完成率",
+      "type": "gauge",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 6, "w": 4, "x": 16, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "red", "value": null },
+              { "color": "yellow", "value": 0.7 },
+              { "color": "green", "value": 0.9 }
+            ]
+          },
+          "min": 0,
+          "max": 1
+        }
+      },
+      "targets": [
+        {
+          "expr": "rate(visa_completed_total[24h]) / rate(visa_submitted_total[24h])",
+          "legendFormat": "Completion Rate"
+        }
+      ]
+    },
+    {
+      "title": "今日退款率",
+      "type": "gauge",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 6, "w": 4, "x": 20, "y": 0 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percentunit",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 0.1 },
+              { "color": "red", "value": 0.2 }
+            ]
+          },
+          "min": 0,
+          "max": 1
+        }
+      },
+      "targets": [
+        {
+          "expr": "rate(order_refunded_total[24h]) / rate(order_completed_total[24h])",
+          "legendFormat": "Refund Rate"
+        }
+      ]
+    },
+    {
+      "title": "订单量趋势 (24h)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
+      "targets": [
+        {
+          "expr": "sum by(product_type) (increase(order_created_total[1h]))",
+          "legendFormat": "{{product_type}}"
+        }
+      ]
+    },
+    {
+      "title": "支付渠道分布 (24h)",
+      "type": "piechart",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 6, "x": 12, "y": 6 },
+      "targets": [
+        {
+          "expr": "sum by(channel) (increase(payment_success_total[24h]))",
+          "legendFormat": "{{channel}}"
+        }
+      ]
+    },
+    {
+      "title": "供应商入驻数 (今日)",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 6 },
+      "targets": [
+        {
+          "expr": "sum(increase(supplier_applied_total[24h]))",
+          "legendFormat": "New Suppliers"
+        }
+      ]
+    },
+    {
+      "title": "活跃分销商数 (今日)",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 4, "w": 6, "x": 18, "y": 10 },
+      "targets": [
+        {
+          "expr": "count(distributor_active_today == 1)",
+          "legendFormat": "Active Distributors"
+        }
+      ]
+    },
+    {
+      "title": "佣金支出趋势 (7d)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 14 },
+      "fieldConfig": {
+        "defaults": { "unit": "currencyCNY" }
+      },
+      "targets": [
+        {
+          "expr": "sum by(level) (increase(commission_total[1d]))",
+          "legendFormat": "L{{level}} 佣金"
+        }
+      ]
+    },
+    {
+      "title": "签证订单状态分布",
+      "type": "bargauge",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 6, "x": 12, "y": 14 },
+      "targets": [
+        {
+          "expr": "count by(status) (visa_order_status)",
+          "legendFormat": "{{status}}"
+        }
+      ]
+    },
+    {
+      "title": "优惠券使用统计",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 6, "x": 18, "y": 14 },
+      "targets": [
+        {
+          "expr": "sum(increase(coupon_claimed_total[1h]))",
+          "legendFormat": "领取"
+        },
+        {
+          "expr": "sum(increase(coupon_used_total[1h]))",
+          "legendFormat": "使用"
+        }
+      ]
+    },
+    {
+      "title": "客单价趋势 (7d)",
+      "type": "timeseries",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 12, "x": 0, "y": 22 },
+      "fieldConfig": {
+        "defaults": { "unit": "currencyCNY" }
+      },
+      "targets": [
+        {
+          "expr": "sum(increase(order_amount_total[1d])) / sum(increase(order_created_total[1d]))",
+          "legendFormat": "客单价"
+        }
+      ]
+    },
+    {
+      "title": "供应商结算金额 (本月)",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 6, "x": 12, "y": 22 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyCNY"
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum(increase(settlement_paid_total[30d]))",
+          "legendFormat": "Settlement"
+        }
+      ]
+    },
+    {
+      "title": "分销提现待审金额",
+      "type": "stat",
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "gridPos": { "h": 8, "w": 6, "x": 18, "y": 22 },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "currencyCNY",
+          "thresholds": {
+            "mode": "absolute",
+            "steps": [
+              { "color": "green", "value": null },
+              { "color": "yellow", "value": 100000 },
+              { "color": "red", "value": 500000 }
+            ]
+          }
+        }
+      },
+      "targets": [
+        {
+          "expr": "sum(withdrawal_pending_amount)",
+          "legendFormat": "Pending"
+        }
+      ]
+    }
+  ],
+  "refresh": "1m",
+  "schemaVersion": 39,
+  "tags": ["travel-booking", "business", "orders", "payments"],
+  "time": { "from": "now-24h", "to": "now" },
+  "title": "Travel Booking - Business Layer",
+  "uid": "tb-business-layer",
+  "version": 1
+}

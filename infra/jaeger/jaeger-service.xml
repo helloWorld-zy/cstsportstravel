@@ -1,0 +1,34 @@
+<!--
+  WinSW Service Configuration: Jaeger (all-in-one)
+  Service: Distributed tracing (collector + query + agent)
+  Ports: 4317 (OTLP gRPC), 4318 (OTLP HTTP), 16686 (UI), 14269 (metrics)
+-->
+<service>
+  <id>jaeger</id>
+  <name>Travel Booking Jaeger Tracing</name>
+  <description>Jaeger distributed tracing - all-in-one (collector, query, agent)</description>
+
+  <executable>%BASE%\jaeger-all-in-one.exe</executable>
+  <arguments>--config-file=%BASE%\jaeger.yml</arguments>
+
+  <workingdirectory>%BASE%</workingdirectory>
+
+  <env name="SPAN_STORAGE_TYPE" value="elasticsearch"/>
+  <env name="ES_SERVER_URLS" value="http://localhost:9200"/>
+  <env name="ES_INDEX_PREFIX" value="jaeger"/>
+
+  <startmode>Automatic</startmode>
+
+  <logpath>%BASE%\logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>5</keepFiles>
+  </log>
+
+  <onfailure action="restart" delay="10 sec"/>
+  <onfailure action="restart" delay="20 sec"/>
+  <onfailure action="none"/>
+  <resetfailure>1 hour</resetfailure>
+
+  <stoptimeout>30sec</stoptimeout>
+</service>

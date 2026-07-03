@@ -1,0 +1,95 @@
+# Jaeger Configuration
+# Travel Booking OTA Platform - Distributed Tracing
+# Constitution: 1% sampling in prod, OpenTelemetry standard
+#
+# Deployment: Windows Server via WinSW
+#   Download: https://www.jaegertracing.io/download/
+#   Binary: jaeger-all-in-one.exe (includes collector, query, agent)
+#   Register as WinSW service (see jaeger-service.xml)
+
+# Collector configuration
+collector:
+  # OTLP gRPC receiver (for OpenTelemetry SDK)
+  otlp:
+    enabled: true
+    grpc:
+      host-port: "0.0.0.0:4317"
+    http:
+      host-port: "0.0.0.0:4318"
+
+  # Zipkin receiver (backward compatibility)
+  zipkin:
+    host-port: "":9411""
+
+  # Queue and batch settings
+  queue-size: 2000
+  num-workers: 50
+
+# Storage configuration
+storage:
+  # Use Elasticsearch for production (or memory for dev)
+  type: "elasticsearch"
+  elasticsearch:
+    server-urls: "http://localhost:9200"
+    index-prefix: "jaeger"
+    # Automatic index cleanup
+    index-cleaner:
+      enabled: true
+      schedule: "55 23 * * *"
+      numberOfDays: 14
+
+  # For development, use in-memory storage:
+  # type: "memory"
+  # memory:
+  #   max-traces: 100000
+
+# Sampling configuration (constitution: 1% in production)
+sampling:
+  # Default sampling strategy
+  default:
+    type: "probabilistic"
+    param: 0.01              # 1% sampling rate for production
+
+  # Per-service override (can increase for debugging)
+  per-service:
+    - service: "user-service"
+      type: "probabilistic"
+      param: 0.01
+    - service: "product-service"
+      type: "probabilistic"
+      param: 0.01
+    - service: "order-service"
+      type: "probabilistic"
+      param: 0.01            # Keep 1% even for order service in prod
+    - service: "payment-service"
+      type: "probabilistic"
+      param: 0.05            # 5% for payment (higher value, more tracing)
+    - service: "distribution-service"
+      type: "probabilistic"
+      param: 0.01
+
+  # Remote sampling endpoint (allows dynamic strategy updates)
+  remote:
+    enabled: true
+    host-port: "localhost:5778"
+
+# Query/UI configuration
+query:
+  host-port: "0.0.0.0:16686"
+  base-path: "/"
+  # Static files for UI
+  static-files: "C:\\jaeger\\jaeger-ui"
+
+# Agent configuration (embedded in all-in-one)
+agent:
+  host-port: "0.0.0.0:6831"     # Compact Thrift
+  http-port: "0.0.0.0:5775"     # HTTP config server
+
+# Telemetry (self-monitoring)
+telemetry:
+  # Expose Prometheus metrics
+  prometheus:
+    host-port: "0.0.0.0:14269"
+  # Stats
+  stats:
+    host-port: "0.0.0.0:14271"
