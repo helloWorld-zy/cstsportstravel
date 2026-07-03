@@ -9,7 +9,13 @@ const staticRoutes: RouteRecordRaw[] = [
     path: '/login',
     name: 'Login',
     component: () => import('@/views/login.vue'),
-    meta: { requiresAuth: false },
+    meta: { requiresAuth: false, authType: 'admin' },
+  },
+  {
+    path: '/supplier/login',
+    name: 'SupplierLogin',
+    component: () => import('@/views/supplier-workspace/Login.vue'),
+    meta: { requiresAuth: false, authType: 'supplier' },
   },
 ]
 
@@ -23,6 +29,7 @@ const dynamicRoutes: RouteRecordRaw[] = [
     path: '/',
     component: () => import('@/layouts/MainLayout.vue'),
     redirect: '/products',
+    meta: { authType: 'admin' },
     children: [
       {
         path: 'products',
@@ -94,25 +101,121 @@ const dynamicRoutes: RouteRecordRaw[] = [
   },
 ]
 
+/**
+ * Supplier workspace routes — completely isolated from admin routes.
+ * Separate login, layout, and data views. All data scoped by supplier_id via RLS.
+ */
+const supplierRoutes: RouteRecordRaw[] = [
+  {
+    path: '/supplier',
+    component: () => import('@/views/supplier-workspace/Layout.vue'),
+    redirect: '/supplier/dashboard',
+    meta: { authType: 'supplier' },
+    children: [
+      {
+        path: 'dashboard',
+        name: 'SupplierDashboard',
+        component: () => import('@/views/supplier-workspace/Statistics.vue'),
+        meta: { title: '数据概览', permission: 'supplier:dashboard' },
+      },
+      {
+        path: 'products',
+        name: 'SupplierProductList',
+        component: () => import('@/views/supplier-workspace/ProductManage.vue'),
+        meta: { title: '产品管理', permission: 'supplier:product:list' },
+      },
+      {
+        path: 'products/publish',
+        name: 'SupplierProductPublish',
+        component: () => import('@/views/supplier-workspace/ProductPublish.vue'),
+        meta: { title: '发布产品', permission: 'supplier:product:create' },
+      },
+      {
+        path: 'products/edit/:id',
+        name: 'SupplierProductEdit',
+        component: () => import('@/views/supplier-workspace/ProductPublish.vue'),
+        meta: { title: '编辑产品', permission: 'supplier:product:update' },
+      },
+      {
+        path: 'orders',
+        name: 'SupplierOrders',
+        component: () => import('@/views/supplier-workspace/OrderHandle.vue'),
+        meta: { title: '订单处理', permission: 'supplier:order:list' },
+      },
+      {
+        path: 'orders/:id',
+        name: 'SupplierOrderDetail',
+        component: () => import('@/views/supplier-workspace/OrderHandle.vue'),
+        meta: { title: '订单详情', permission: 'supplier:order:list' },
+      },
+      {
+        path: 'settlements',
+        name: 'SupplierSettlements',
+        component: () => import('@/views/supplier-workspace/Settlement.vue'),
+        meta: { title: '结算对账', permission: 'supplier:settlement:list' },
+      },
+      {
+        path: 'withdraw',
+        name: 'SupplierWithdraw',
+        component: () => import('@/views/supplier-workspace/Withdraw.vue'),
+        meta: { title: '提现管理', permission: 'supplier:withdraw:list' },
+      },
+      {
+        path: 'income',
+        name: 'SupplierIncome',
+        component: () => import('@/views/supplier-workspace/IncomeDetail.vue'),
+        meta: { title: '收支明细', permission: 'supplier:income:list' },
+      },
+      {
+        path: 'statistics',
+        name: 'SupplierStatistics',
+        component: () => import('@/views/supplier-workspace/Statistics.vue'),
+        meta: { title: '数据统计', permission: 'supplier:statistics' },
+      },
+    ],
+  },
+]
+
 const router = createRouter({
   history: createWebHistory(),
-  routes: [...staticRoutes, ...dynamicRoutes],
+  routes: [...staticRoutes, ...dynamicRoutes, ...supplierRoutes],
 })
 
 /**
- * Auth guard — checks for admin token and redirects to login if missing.
+ * Auth guard — dual auth system:
+ * - Admin routes (/) check admin_token
+ * - Supplier routes (/supplier) check supplier_token
+ * Completely isolated auth flows.
  */
 router.beforeEach((to, _from, next) => {
-  const token = localStorage.getItem('admin_token')
+  const isAdminRoute = !to.path.startsWith('/supplier')
+  const isSupplierRoute = to.path.startsWith('/supplier')
 
-  if (to.meta.requiresAuth !== false && !token) {
-    next({ name: 'Login', query: { redirect: to.fullPath } })
-    return
+  // Admin auth check
+  if (isAdminRoute && to.meta.requiresAuth !== false) {
+    const adminToken = localStorage.getItem('admin_token')
+    if (!adminToken) {
+      next({ name: 'Login', query: { redirect: to.fullPath } })
+      return
+    }
   }
 
-  // Skip auth check for login page when already authenticated
-  if (to.name === 'Login' && token) {
+  // Supplier auth check
+  if (isSupplierRoute && to.meta.requiresAuth !== false) {
+    const supplierToken = localStorage.getItem('supplier_token')
+    if (!supplierToken) {
+      next({ name: 'SupplierLogin', query: { redirect: to.fullPath } })
+      return
+    }
+  }
+
+  // Redirect authenticated users away from login pages
+  if (to.name === 'Login' && localStorage.getItem('admin_token')) {
     next({ path: '/' })
+    return
+  }
+  if (to.name === 'SupplierLogin' && localStorage.getItem('supplier_token')) {
+    next({ path: '/supplier/dashboard' })
     return
   }
 

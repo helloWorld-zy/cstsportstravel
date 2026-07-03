@@ -286,16 +286,16 @@
 
 ### Implementation
 
-- [ ] T151 [P] Create supplier workspace login page with phone+code auth in `frontend/admin/views/supplier-workspace/Login.vue`
-- [ ] T152 [P] Create supplier workspace layout with independent menu system in `frontend/admin/views/supplier-workspace/Layout.vue`
-- [ ] T153 [P] Create supplier workspace router config with supplier_id isolation in `frontend/admin/router/supplier.ts`
-- [ ] T154 [P] Create supplier product management page (list/filter/create multi-step form) in `frontend/admin/views/supplier-workspace/ProductManage.vue`
-- [ ] T155 [P] Create supplier product publish form (basic info→itinerary→price→refund rules→inventory) in `frontend/admin/views/supplier-workspace/ProductPublish.vue`
-- [ ] T156 [P] Create supplier order handling page (list/confirm/reject/detail/refund) in `frontend/admin/views/supplier-workspace/OrderHandle.vue`
-- [ ] T157 [P] Create supplier settlement page (list/detail/confirm/dispute) in `frontend/admin/views/supplier-workspace/Settlement.vue`
-- [ ] T158 [P] Create supplier withdrawal page (apply/history) in `frontend/admin/views/supplier-workspace/Withdraw.vue`
-- [ ] T159 [P] Create supplier income/expense detail page in `frontend/admin/views/supplier-workspace/IncomeDetail.vue`
-- [ ] T160 [P] Create supplier statistics page (sales/revenue/trends/reviews) in `frontend/admin/views/supplier-workspace/Statistics.vue`
+- [X] T151 [P] Create supplier workspace login page with phone+code auth in `frontend/admin/views/supplier-workspace/Login.vue`
+- [X] T152 [P] Create supplier workspace layout with independent menu system in `frontend/admin/views/supplier-workspace/Layout.vue`
+- [X] T153 [P] Create supplier workspace router config with supplier_id isolation in `frontend/admin/router/supplier.ts`
+- [X] T154 [P] Create supplier product management page (list/filter/create multi-step form) in `frontend/admin/views/supplier-workspace/ProductManage.vue`
+- [X] T155 [P] Create supplier product publish form (basic info→itinerary→price→refund rules→inventory) in `frontend/admin/views/supplier-workspace/ProductPublish.vue`
+- [X] T156 [P] Create supplier order handling page (list/confirm/reject/detail/refund) in `frontend/admin/views/supplier-workspace/OrderHandle.vue`
+- [X] T157 [P] Create supplier settlement page (list/detail/confirm/dispute) in `frontend/admin/views/supplier-workspace/Settlement.vue`
+- [X] T158 [P] Create supplier withdrawal page (apply/history) in `frontend/admin/views/supplier-workspace/Withdraw.vue`
+- [X] T159 [P] Create supplier income/expense detail page in `frontend/admin/views/supplier-workspace/IncomeDetail.vue`
+- [X] T160 [P] Create supplier statistics page (sales/revenue/trends/reviews) in `frontend/admin/views/supplier-workspace/Statistics.vue`
 
 **Checkpoint**: 供应商工作台前端全部完成
 
