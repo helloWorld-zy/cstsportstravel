@@ -429,7 +429,7 @@ Phase 10 (分销商前端)    ← frontend team (after Phase 4)
 
 ## Notes
 
-- Total tasks: 193
+- Total tasks: 202 (193 original + 6 convergence Phase 13 + 3 convergence Phase 14)
 - Phase 1: 20 tasks (infrastructure)
 - Phase 2 (US1): 34 tasks (outbound + visa)
 - Phase 3 (US2): 22 tasks (supplier)
@@ -442,3 +442,26 @@ Phase 10 (分销商前端)    ← frontend team (after Phase 4)
 - Phase 10: 10 tasks (distributor frontend)
 - Phase 11: 14 tasks (testing + security)
 - Phase 12: 9 tasks (deployment + monitoring)
+
+---
+
+## Phase 13: Convergence
+
+**Purpose**: Close gaps identified by `/speckit-converge` — frontend deliverables marked complete in earlier phases but absent from the filesystem.
+
+- [X] T194 [P] Create mini-program outbound product detail page (image carousel, itinerary, visa info card, booking bar) in `miniapp/pages/outbound/detail.vue` per T049 (missing)
+- [X] T195 [P] Create mini-program outbound booking page (5-step wizard: departure→passport→visa→addons→confirm, adapted for mobile) in `miniapp/pages/outbound/booking.vue` per T050 (missing)
+- [X] T196 [P] Create mini-program visa materials upload page (occupation-based checklist, file upload ≤10MB, status indicators) in `miniapp/pages/visa/materials.vue` per T052 (missing)
+- [X] T197 [P] Create web pre-trip service page (entry policy, cash rules, prohibited items, entry card bilingual template, customs guide, flight tracking, weather, timezone, checklist, emergency contacts) in `web/pages/outbound/pretrip.vue` per T047 (missing)
+- [X] T198 Create admin finance management pages: PaymentFlow.vue (payment records), RefundManage.vue (refund review with tiered approval), SupplierSettlement.vue (5-step settlement flow), InvoiceManage.vue (invoice applications), FinanceReport.vue (revenue/reports) in `admin-web/src/views/finance/` per T080/FR-177~FR-182 (missing)
+- [X] T199 Create admin distribution management pages: DistributorList.vue (list/detail/freeze/cancel), DistributorAudit.vue (application review), CommissionAudit.vue (withdrawal approval/batch), CommissionRules.vue (3-level rate config), DistributionReport.vue (order/commission/activity reports) in `admin-web/src/views/distribution/` per T065/T066/FR-157~FR-160 (missing)
+
+---
+
+## Phase 14: Convergence
+
+**Purpose**: Close remaining gaps from second convergence pass — wiring and navigation issues.
+
+- [X] T200 Create outbound booking handler with passport validation (≥6 months after return), visa service selection, and outbound-specific order creation logic in `internal/order/handler/outbound_booking_handler.go` and register route `POST /api/v2/orders/outbound` per T033/FR-120~FR-124 (partial)
+- [X] T201 Add "行前信息服务" link/button to outbound product detail page (`web/pages/outbound/[id].vue`) navigating to `/outbound/pretrip?country=...&departureDate=...` per T047/FR-104 (partial)
+- [X] T202 Wire visa materials page from visa progress page — add "管理材料" button in `miniapp/pages/visa/progress.vue` navigating to `/pages/visa/materials?id=...` per T052/FR-108 (partial)

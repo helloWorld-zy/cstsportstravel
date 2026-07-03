@@ -59,6 +59,7 @@
 
       <!-- Submit Button -->
       <view v-if="canSubmit" class="submit-section">
+        <button class="manage-btn" @tap="goToMaterials">管理材料</button>
         <button class="submit-btn" @tap="submitMaterials">提交全部材料</button>
       </view>
 
@@ -204,6 +205,10 @@ const loadData = async () => {
   } finally {
     isLoading.value = false
   }
+}
+
+const goToMaterials = () => {
+  uni.navigateTo({ url: `/pages/visa/materials?id=${visaOrderId.value}` })
 }
 
 const uploadMaterial = (material: any) => {
@@ -408,10 +413,22 @@ onMounted(() => {
 
 .submit-section {
   margin-bottom: 20rpx;
+  display: flex;
+  gap: 16rpx;
+}
+
+.manage-btn {
+  flex: 1;
+  background: #fff;
+  color: #1890ff;
+  border: 2rpx solid #1890ff;
+  border-radius: 16rpx;
+  font-size: 28rpx;
+  padding: 24rpx;
 }
 
 .submit-btn {
-  width: 100%;
+  flex: 2;
   background: #1890ff;
   color: white;
   border-radius: 16rpx;

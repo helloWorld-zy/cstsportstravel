@@ -87,13 +87,15 @@
 
 <script setup lang="ts">
 import { ref, computed, type Component } from 'vue'
-import { Fold, Expand, Goods, Document, Setting } from '@element-plus/icons-vue'
+import { Fold, Expand, Goods, Document, Setting, Money, User } from '@element-plus/icons-vue'
 import { useRoute, useRouter } from 'vue-router'
 
 const iconMap: Record<string, Component> = {
   Goods,
   Document,
   Setting,
+  Money,
+  User,
 }
 
 const route = useRoute()
@@ -129,6 +131,30 @@ const menuItems = ref([
     children: [
       { title: '用户管理', path: '/system/users' },
       { title: '角色管理', path: '/system/roles' },
+    ],
+  },
+  {
+    title: '财务管理',
+    path: '/finance',
+    icon: 'Money',
+    children: [
+      { title: '支付流水', path: '/finance/payment-flows' },
+      { title: '退款管理', path: '/finance/refunds' },
+      { title: '供应商结算', path: '/finance/settlements' },
+      { title: '发票管理', path: '/finance/invoices' },
+      { title: '财务报表', path: '/finance/reports' },
+    ],
+  },
+  {
+    title: '分销管理',
+    path: '/distribution',
+    icon: 'User',
+    children: [
+      { title: '分销商管理', path: '/distribution/distributors' },
+      { title: '分销商审核', path: '/distribution/audit' },
+      { title: '佣金结算审核', path: '/distribution/commission-audit' },
+      { title: '分销规则配置', path: '/distribution/rules' },
+      { title: '分销数据报表', path: '/distribution/reports' },
     ],
   },
 ])

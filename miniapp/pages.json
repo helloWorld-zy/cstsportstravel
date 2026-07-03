@@ -67,9 +67,27 @@
       }
     },
     {
+      "path": "pages/outbound/detail",
+      "style": {
+        "navigationBarTitleText": "出境游详情"
+      }
+    },
+    {
+      "path": "pages/outbound/booking",
+      "style": {
+        "navigationBarTitleText": "出境游预订"
+      }
+    },
+    {
       "path": "pages/visa/progress",
       "style": {
         "navigationBarTitleText": "签证进度"
+      }
+    },
+    {
+      "path": "pages/visa/materials",
+      "style": {
+        "navigationBarTitleText": "签证材料"
       }
     },
     {

@@ -97,6 +97,68 @@ const dynamicRoutes: RouteRecordRaw[] = [
         component: () => import('@/views/config/HomepageConfig.vue'),
         meta: { title: '首页配置', permission: 'config:manage' },
       },
+      // Finance management routes (Phase 13 Convergence)
+      {
+        path: 'finance/payment-flows',
+        name: 'PaymentFlow',
+        component: () => import('@/views/finance/PaymentFlow.vue'),
+        meta: { title: '支付流水', permission: 'finance:payment:list' },
+      },
+      {
+        path: 'finance/refunds',
+        name: 'FinanceRefundManage',
+        component: () => import('@/views/finance/RefundManage.vue'),
+        meta: { title: '退款管理', permission: 'finance:refund:list' },
+      },
+      {
+        path: 'finance/settlements',
+        name: 'FinanceSupplierSettlement',
+        component: () => import('@/views/finance/SupplierSettlement.vue'),
+        meta: { title: '供应商结算', permission: 'finance:settlement:list' },
+      },
+      {
+        path: 'finance/invoices',
+        name: 'InvoiceManage',
+        component: () => import('@/views/finance/InvoiceManage.vue'),
+        meta: { title: '发票管理', permission: 'finance:invoice:list' },
+      },
+      {
+        path: 'finance/reports',
+        name: 'FinanceReport',
+        component: () => import('@/views/finance/FinanceReport.vue'),
+        meta: { title: '财务报表', permission: 'finance:report' },
+      },
+      // Distribution management routes (Phase 13 Convergence)
+      {
+        path: 'distribution/distributors',
+        name: 'DistributorList',
+        component: () => import('@/views/distribution/DistributorList.vue'),
+        meta: { title: '分销商管理', permission: 'distribution:distributor:list' },
+      },
+      {
+        path: 'distribution/audit',
+        name: 'DistributorAudit',
+        component: () => import('@/views/distribution/DistributorAudit.vue'),
+        meta: { title: '分销商审核', permission: 'distribution:distributor:audit' },
+      },
+      {
+        path: 'distribution/commission-audit',
+        name: 'CommissionAudit',
+        component: () => import('@/views/distribution/CommissionAudit.vue'),
+        meta: { title: '佣金结算审核', permission: 'distribution:commission:audit' },
+      },
+      {
+        path: 'distribution/rules',
+        name: 'CommissionRules',
+        component: () => import('@/views/distribution/CommissionRules.vue'),
+        meta: { title: '分销规则配置', permission: 'distribution:rule:manage' },
+      },
+      {
+        path: 'distribution/reports',
+        name: 'DistributionReport',
+        component: () => import('@/views/distribution/DistributionReport.vue'),
+        meta: { title: '分销数据报表', permission: 'distribution:report' },
+      },
     ],
   },
 ]

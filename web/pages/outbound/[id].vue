@@ -178,7 +178,10 @@
           <span class="price-value">¥{{ getMinPrice() }}</span>
           <span class="price-unit">起/人</span>
         </div>
-        <button class="book-btn" @click="goToBooking">立即预订</button>
+        <div class="bar-actions">
+          <button class="pretrip-btn" @click="goToPreTrip" title="行前信息服务">🛂 行前服务</button>
+          <button class="book-btn" @click="goToBooking">立即预订</button>
+        </div>
       </div>
     </div>
 
@@ -270,6 +273,11 @@ const getMinPrice = () => {
 
 const goToBooking = () => {
   navigateTo(`/outbound/booking?product_id=${product.value.id}`)
+}
+
+const goToPreTrip = () => {
+  const country = product.value?.destination_country?.name_cn || ''
+  navigateTo(`/outbound/pretrip?country=${encodeURIComponent(country)}`)
 }
 
 // Lifecycle
@@ -547,6 +555,28 @@ onMounted(() => {
 
 .bar-price .price-value {
   font-size: 28px;
+}
+
+.bar-actions {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+}
+
+.pretrip-btn {
+  padding: 12px 20px;
+  background: #fff;
+  color: #1890ff;
+  border: 1px solid #1890ff;
+  border-radius: 8px;
+  font-size: 14px;
+  font-weight: 500;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.pretrip-btn:hover {
+  background: #f0f8ff;
 }
 
 .book-btn {
