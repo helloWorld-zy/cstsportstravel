@@ -73,6 +73,36 @@
       }
     },
     {
+      "path": "pages/distributor/index",
+      "style": {
+        "navigationBarTitleText": "分销商中心"
+      }
+    },
+    {
+      "path": "pages/distributor/promote",
+      "style": {
+        "navigationBarTitleText": "我的推广"
+      }
+    },
+    {
+      "path": "pages/distributor/team",
+      "style": {
+        "navigationBarTitleText": "我的团队"
+      }
+    },
+    {
+      "path": "pages/distributor/commission",
+      "style": {
+        "navigationBarTitleText": "佣金明细"
+      }
+    },
+    {
+      "path": "pages/distributor/withdraw",
+      "style": {
+        "navigationBarTitleText": "佣金提现"
+      }
+    },
+    {
       "path": "pages-douyin/login",
       "style": {
         "navigationBarTitleText": "抖音登录",

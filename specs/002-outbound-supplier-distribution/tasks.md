@@ -309,16 +309,16 @@
 
 ### Implementation
 
-- [ ] T161 [P] Create distributor application page (personal/enterprise type selection) in `frontend/web/pages/distributor/apply.vue`
-- [ ] T162 [P] Create distributor center login page in `frontend/web/pages/distributor/login.vue`
-- [ ] T163 [P] Create distributor center layout with sidebar navigation in `frontend/web/pages/distributor/Layout.vue`
-- [ ] T164 [P] Create distributor overview dashboard (total/withdrawable/frozen, quick actions, announcements) in `frontend/web/pages/distributor/index.vue`
-- [ ] T165 [P] Create my-promotion page (product list, link/QR management, click/order stats) in `frontend/web/pages/distributor/promote.vue`
-- [ ] T166 [P] Create my-team page (member list, team summary, invite link/code, leaderboard) in `frontend/web/pages/distributor/team.vue`
-- [ ] T167 [P] Create commission detail page (list, filter, export, L1/L2 tags) in `frontend/web/pages/distributor/commission.vue`
-- [ ] T168 [P] Create commission withdrawal page (balance, apply, history) in `frontend/web/pages/distributor/withdraw.vue`
-- [ ] T169 [P] Create performance dashboard page (trends, product ranking, channel analysis) in `frontend/web/pages/distributor/performance.vue`
-- [ ] T170 [P] Create mini-program distributor center pages (overview/promote/team/commission/withdraw) in `frontend/miniprogram/pages/distributor/`
+- [X] T161 [P] Create distributor application page (personal/enterprise type selection) in `frontend/web/pages/distributor/apply.vue`
+- [X] T162 [P] Create distributor center login page in `frontend/web/pages/distributor/login.vue`
+- [X] T163 [P] Create distributor center layout with sidebar navigation in `frontend/web/pages/distributor/Layout.vue`
+- [X] T164 [P] Create distributor overview dashboard (total/withdrawable/frozen, quick actions, announcements) in `frontend/web/pages/distributor/index.vue`
+- [X] T165 [P] Create my-promotion page (product list, link/QR management, click/order stats) in `frontend/web/pages/distributor/promote.vue`
+- [X] T166 [P] Create my-team page (member list, team summary, invite link/code, leaderboard) in `frontend/web/pages/distributor/team.vue`
+- [X] T167 [P] Create commission detail page (list, filter, export, L1/L2 tags) in `frontend/web/pages/distributor/commission.vue`
+- [X] T168 [P] Create commission withdrawal page (balance, apply, history) in `frontend/web/pages/distributor/withdraw.vue`
+- [X] T169 [P] Create performance dashboard page (trends, product ranking, channel analysis) in `frontend/web/pages/distributor/performance.vue`
+- [X] T170 [P] Create mini-program distributor center pages (overview/promote/team/commission/withdraw) in `frontend/miniprogram/pages/distributor/`
 
 **Checkpoint**: 分销商中心前端全部完成
 

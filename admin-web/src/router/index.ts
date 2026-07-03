@@ -176,20 +176,93 @@ const supplierRoutes: RouteRecordRaw[] = [
   },
 ]
 
+/**
+ * Distributor center routes — completely isolated from admin and supplier routes.
+ * Separate login, layout, and data views. All data scoped by distributor_id.
+ *
+ * IMPORTANT: Team menu is only visible to level-1 distributors (handled in Layout.vue).
+ */
+const distributorRoutes: RouteRecordRaw[] = [
+  {
+    path: '/distributor/login',
+    name: 'DistributorLogin',
+    component: () => import('@/views/distributor-workspace/Login.vue'),
+    meta: { requiresAuth: false, authType: 'distributor' },
+  },
+  {
+    path: '/distributor/apply',
+    name: 'DistributorApply',
+    component: () => import('@/views/distributor-workspace/Apply.vue'),
+    meta: { requiresAuth: false, authType: 'distributor' },
+  },
+  {
+    path: '/distributor',
+    component: () => import('@/views/distributor-workspace/Layout.vue'),
+    redirect: '/distributor/dashboard',
+    meta: { authType: 'distributor' },
+    children: [
+      {
+        path: 'dashboard',
+        name: 'DistributorDashboard',
+        component: () => import('@/views/distributor-workspace/Overview.vue'),
+        meta: { title: '首页', permission: 'distributor:dashboard' },
+      },
+      {
+        path: 'promote',
+        name: 'DistributorPromote',
+        component: () => import('@/views/distributor-workspace/Promote.vue'),
+        meta: { title: '我的推广', permission: 'distributor:promote' },
+      },
+      {
+        path: 'team',
+        name: 'DistributorTeam',
+        component: () => import('@/views/distributor-workspace/Team.vue'),
+        meta: { title: '我的团队', permission: 'distributor:team' },
+      },
+      {
+        path: 'commission',
+        name: 'DistributorCommission',
+        component: () => import('@/views/distributor-workspace/Commission.vue'),
+        meta: { title: '佣金明细', permission: 'distributor:commission' },
+      },
+      {
+        path: 'withdraw',
+        name: 'DistributorWithdraw',
+        component: () => import('@/views/distributor-workspace/Withdraw.vue'),
+        meta: { title: '佣金提现', permission: 'distributor:withdraw' },
+      },
+      {
+        path: 'performance',
+        name: 'DistributorPerformance',
+        component: () => import('@/views/distributor-workspace/Performance.vue'),
+        meta: { title: '业绩看板', permission: 'distributor:performance' },
+      },
+      {
+        path: 'settings',
+        name: 'DistributorSettings',
+        component: () => import('@/views/distributor-workspace/Settings.vue'),
+        meta: { title: '个人设置', permission: 'distributor:settings' },
+      },
+    ],
+  },
+]
+
 const router = createRouter({
   history: createWebHistory(),
-  routes: [...staticRoutes, ...dynamicRoutes, ...supplierRoutes],
+  routes: [...staticRoutes, ...dynamicRoutes, ...supplierRoutes, ...distributorRoutes],
 })
 
 /**
- * Auth guard — dual auth system:
+ * Auth guard — triple auth system:
  * - Admin routes (/) check admin_token
  * - Supplier routes (/supplier) check supplier_token
+ * - Distributor routes (/distributor) check distributor_token
  * Completely isolated auth flows.
  */
 router.beforeEach((to, _from, next) => {
-  const isAdminRoute = !to.path.startsWith('/supplier')
+  const isAdminRoute = !to.path.startsWith('/supplier') && !to.path.startsWith('/distributor')
   const isSupplierRoute = to.path.startsWith('/supplier')
+  const isDistributorRoute = to.path.startsWith('/distributor')
 
   // Admin auth check
   if (isAdminRoute && to.meta.requiresAuth !== false) {
@@ -209,6 +282,15 @@ router.beforeEach((to, _from, next) => {
     }
   }
 
+  // Distributor auth check
+  if (isDistributorRoute && to.meta.requiresAuth !== false) {
+    const distributorToken = localStorage.getItem('distributor_token')
+    if (!distributorToken) {
+      next({ name: 'DistributorLogin', query: { redirect: to.fullPath } })
+      return
+    }
+  }
+
   // Redirect authenticated users away from login pages
   if (to.name === 'Login' && localStorage.getItem('admin_token')) {
     next({ path: '/' })
@@ -216,6 +298,10 @@ router.beforeEach((to, _from, next) => {
   }
   if (to.name === 'SupplierLogin' && localStorage.getItem('supplier_token')) {
     next({ path: '/supplier/dashboard' })
+    return
+  }
+  if (to.name === 'DistributorLogin' && localStorage.getItem('distributor_token')) {
+    next({ path: '/distributor/dashboard' })
     return
   }
 
