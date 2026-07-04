@@ -38,6 +38,19 @@ const (
 	RedisKeyCabinReserved = "cabin:reserved:%d:%d:%d"
 )
 
+// GetStockStatus returns a stock status string based on available cabin count.
+// Used by the C端 calendar view to indicate availability.
+func GetStockStatus(available int) string {
+	switch {
+	case available <= 0:
+		return "sold_out"
+	case available <= 5:
+		return "tight"
+	default:
+		return "sufficient"
+	}
+}
+
 // CabinReservedEntry represents a single reserved entry stored in Redis.
 // Used for timeout-based auto-release via Asynq delayed task.
 type CabinReservedEntry struct {

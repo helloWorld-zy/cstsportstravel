@@ -589,11 +589,36 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 			adminCabinInv.POST("/release", middleware.RBACRequired("cruise:update"), cabinInvH.ReleaseInventory)
 		}
 
-		// C端价格计算接口（无需RBAC，仅需登录）
-		cruiseSearch := v1.Group("/cruise")
-		cruiseSearch.Use(middleware.AuthOptional(r.JWTManager))
+		// --- Phase 3: C端搜索与预订路由 ---
+		// Initialize C端 search service
+		cruiseSearchSvc := cruiseservice.NewCruiseSearchService(
+			r.DB, sailingRepo, cruiseShipRepo, cabinCatRepo, cabinPriceRepo, cabinInvRepo, cruiseFacilityRepo, r.Logger,
+		)
+		cruiseBookingSvc := cruiseservice.NewCruiseBookingService(
+			r.DB, sailingRepo, cabinCatRepo, cabinPriceRepo, cabinInvRepo, r.Logger,
+		)
+		cruiseAddonSvc := cruiseservice.NewAddonService(r.DB, r.Logger)
+		cruiseSearchH := cruisehandler.NewCruiseSearchHandler(cruiseSearchSvc, cabinPriceSvc, r.Logger)
+		cruiseOrderH := cruisehandler.NewCruiseOrderHandler(cruiseBookingSvc, cruiseAddonSvc, r.Logger)
+
+		// C端邮轮搜索与浏览（公开接口，可选认证）
+		cruiseC := v1.Group("/cruise")
+		cruiseC.Use(middleware.AuthOptional(r.JWTManager))
 		{
-			cruiseSearch.POST("/sailings/:id/calculate-price", cabinPriceH.CalculatePrice)
+			cruiseC.GET("/search", cruiseSearchH.Search)
+			cruiseC.GET("/calendar", cruiseSearchH.GetCalendar)
+			cruiseC.GET("/ships/:id", cruiseSearchH.GetShipDetail)
+			cruiseC.GET("/sailings/:id/cabin-comparison", cruiseSearchH.GetCabinComparison)
+			cruiseC.POST("/sailings/:id/calculate-price", cruiseSearchH.CalculatePrice)
+			cruiseC.GET("/sailings/:id/addons", cruiseOrderH.ListAddons)
+		}
+
+		// C端邮轮预订（需要登录）
+		cruiseOrder := v1.Group("/cruise/orders")
+		cruiseOrder.Use(middleware.AuthRequired(r.JWTManager))
+		cruiseOrder.Use(middleware.PerUserRateLimit(rateLimiter))
+		{
+			cruiseOrder.POST("", cruiseOrderH.CreateOrder)
 		}
 	}
 }

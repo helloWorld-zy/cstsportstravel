@@ -131,44 +131,44 @@
 
 ### 后端 C端搜索接口
 
-- [ ] T045 [US2] 实现邮轮搜索API（按航线区域/出发港口/日期范围/行程天数/邮轮公司/价格区间筛选 + Meilisearch索引同步） in services/cruise-service/internal/handler/cruise_search_handler.go
-- [ ] T046 [US2] 实现航次日历API（日历视图数据：日期→起价+库存状态） in services/cruise-service/internal/handler/cruise_search_handler.go
-- [ ] T047 [US2] 实现邮轮详情API（船只参数+展示字段hero_media/highlights/company_background/promo标语+设施分类导航+甲板平面图+可预订航次列表） in services/cruise-service/internal/handler/cruise_search_handler.go
-- [ ] T048 [US2] 实现舱房对比API（按主类型分组的子类型面积/窗户/床型/容纳人数/设施/起价对比） in services/cruise-service/internal/handler/cruise_search_handler.go
-- [ ] T049 [US2] 实现实时价格计算API（按人计价：各序位独立价格+可选年龄段匹配+税费+服务费） in services/cruise-service/internal/handler/cruise_search_handler.go
+- [X] T045 [US2] 实现邮轮搜索API（按航线区域/出发港口/日期范围/行程天数/邮轮公司/价格区间筛选 + Meilisearch索引同步） in internal/cruise/handler/cruise_search_handler.go 和 internal/cruise/service/cruise_search_service.go
+- [X] T046 [US2] 实现航次日历API（日历视图数据：日期→起价+库存状态） in internal/cruise/handler/cruise_search_handler.go
+- [X] T047 [US2] 实现邮轮详情API（船只参数+展示字段hero_media/highlights/company_background/promo标语+设施分类导航+甲板平面图+可预订航次列表） in internal/cruise/handler/cruise_search_handler.go
+- [X] T048 [US2] 实现舱房对比API（按主类型分组的子类型面积/窗户/床型/容纳人数/设施/起价对比） in internal/cruise/handler/cruise_search_handler.go
+- [X] T049 [US2] 实现实时价格计算API（按人计价：各序位独立价格+可选年龄段匹配+税费+服务费） in internal/cruise/handler/cruise_search_handler.go
 
 ### 后端 邮轮预订流程
 
-- [ ] T050 [US2] 实现邮轮预订Service（选舱房类型→填出游人→附加服务→确认订单→库存预扣） in services/cruise-service/internal/service/cruise_booking_service.go
-- [ ] T051 [US2] 实现出游人信息校验（主要预订人≥21岁 + 护照有效期覆盖航次结束后6个月 + 紧急联系人） in services/cruise-service/internal/service/guest_validation_service.go
-- [ ] T052 [US2] 实现邮轮附加服务选择（酒水包/WiFi/岸上观光/特色餐饮，价格实时计入总价） in services/cruise-service/internal/service/addon_service.go
-- [ ] T053 [US2] 实现邮轮订单创建Handler（POST /cruise/orders） in services/cruise-service/internal/handler/cruise_order_handler.go
-- [ ] T054 [US2] 实现与order-service的集成（邮轮订单作为子订单关联主订单） in services/cruise-service/internal/service/order_integration_service.go
-- [ ] T055 [US2] 实现与payment-service的集成（支持定金+尾款模式） in services/cruise-service/internal/service/payment_integration_service.go
+- [X] T050 [US2] 实现邮轮预订Service（选舱房类型→填出游人→附加服务→确认订单→库存预扣） in internal/cruise/service/cruise_booking_service.go
+- [X] T051 [US2] 实现出游人信息校验（主要预订人≥21岁 + 护照有效期覆盖航次结束后6个月 + 紧急联系人） in internal/cruise/service/guest_validation_service.go
+- [X] T052 [US2] 实现邮轮附加服务选择（酒水包/WiFi/岸上观光/特色餐饮，价格实时计入总价） in internal/cruise/service/addon_service.go
+- [X] T053 [US2] 实现邮轮订单创建Handler（POST /cruise/orders） in internal/cruise/handler/cruise_order_handler.go
+- [X] T054 [US2] 实现与order-service的集成（邮轮订单作为子订单关联主订单） in internal/cruise/service/order_integration_service.go
+- [X] T055 [US2] 实现与payment-service的集成（支持定金+尾款模式） in internal/cruise/service/payment_integration_service.go
 
 ### 后端 Meilisearch索引
 
-- [ ] T056 [US2] 实现邮轮产品Meilisearch索引同步（CDC via Asynq延迟任务，5秒内同步） in services/cruise-service/internal/task/search_index_sync_task.go
+- [X] T056 [US2] 实现邮轮产品Meilisearch索引同步（CDC via Asynq延迟任务，5秒内同步） in internal/cruise/task/search_index_sync_task.go
 
 ### 前端 Web销售平台
 
-- [ ] T057 [P] [US2] 邮轮搜索页（航线区域筛选+出发港口+日期范围+行程天数+邮轮公司+价格区间+排序） in frontend/web/pages/cruise/search.vue
-- [ ] T058 [P] [US2] 航次列表卡片组件（航线静态地图+船只名称+出发日期+天数+起价+促销标签） in frontend/web/components/cruise/SailingCard.vue
-- [ ] T059 [P] [US2] 航次日历组件（月历视图+每日起价+库存状态+低价高亮+售罄灰度） in frontend/web/components/cruise/SailingCalendar.vue
-- [ ] T060 [US2] 邮轮详情页（大图轮播+核心参数+设施分类导航+航次列表） in frontend/web/pages/cruise/ship-detail.vue
-- [ ] T060a [P] [US2] ShipHero组件（hero_media图片/视频轮播，支持全屏查看，自动播放+手动切换） in frontend/web/components/cruise/ShipHero.vue
-- [ ] T060b [P] [US2] ShipHighlights组件（亮点卡片网格布局，每张卡片含图标+标签+描述，响应式排列：PC端4列/平板2列/手机1列） in frontend/web/components/cruise/ShipHighlights.vue
-- [ ] T060c [P] [US2] ShipStory组件（company_background富文本HTML渲染，支持图文混排，折叠/展开长文本） in frontend/web/components/cruise/ShipStory.vue
-- [ ] T060d [US2] 邮轮详情页组装：整合ShipHero→promo_headline标语→ShipHighlights→ShipStory→核心参数→设施Tab分类导航（含甲板平面图查看）→舱房对比→航次列表 in frontend/web/pages/cruise/ship-detail.vue
-- [ ] T061 [US2] 航次详情页（Day-by-Day时间轴+航线地图+舱房子类型对比卡片+选择入住人数） in frontend/web/pages/cruise/sailing-detail.vue
-- [ ] T061a [P] [US2] CabinComparison组件（按主类型分组展示子类型卡片并排对比：子类型名称+实景图+面积+窗户/阳台类型+床型配置+容纳人数+设施清单+起价，选择子类型后选入住人数实时更新总价） in frontend/web/components/cruise/CabinComparison.vue
-- [ ] T062 [US2] 邮轮预订流程页（选舱房→填出游人含护照→选附加服务→确认支付） in frontend/web/pages/cruise/booking.vue
-- [ ] T063 [US2] 舱房价格计算组件（实时更新总价：按人计价+各序位独立价格+可选年龄段匹配+税费+服务费） in frontend/web/components/cruise/PriceCalculator.vue
+- [X] T057 [P] [US2] 邮轮搜索页（航线区域筛选+出发港口+日期范围+行程天数+邮轮公司+价格区间+排序） in web/pages/cruise/search.vue
+- [X] T058 [P] [US2] 航次列表卡片组件（航线静态地图+船只名称+出发日期+天数+起价+促销标签） in web/components/cruise/SailingCard.vue
+- [X] T059 [P] [US2] 航次日历组件（月历视图+每日起价+库存状态+低价高亮+售罄灰度） in web/components/cruise/SailingCalendar.vue
+- [X] T060 [US2] 邮轮详情页（大图轮播+核心参数+设施分类导航+航次列表） in web/pages/cruise/ship-detail.vue
+- [X] T060a [P] [US2] ShipHero组件（hero_media图片/视频轮播，支持全屏查看，自动播放+手动切换） in web/components/cruise/ShipHero.vue
+- [X] T060b [P] [US2] ShipHighlights组件（亮点卡片网格布局，每张卡片含图标+标签+描述，响应式排列：PC端4列/平板2列/手机1列） in web/components/cruise/ShipHighlights.vue
+- [X] T060c [P] [US2] ShipStory组件（company_background富文本HTML渲染，支持图文混排，折叠/展开长文本） in web/components/cruise/ShipStory.vue
+- [X] T060d [US2] 邮轮详情页组装：整合ShipHero→promo_headline标语→ShipHighlights→ShipStory→核心参数→设施Tab分类导航（含甲板平面图查看）→舱房对比→航次列表 in web/pages/cruise/ship-detail.vue
+- [X] T061 [US2] 航次详情页（Day-by-Day时间轴+航线地图+舱房子类型对比卡片+选择入住人数） in web/pages/cruise/sailing-detail.vue
+- [X] T061a [P] [US2] CabinComparison组件（按主类型分组展示子类型卡片并排对比：子类型名称+实景图+面积+窗户/阳台类型+床型配置+容纳人数+设施清单+起价，选择子类型后选入住人数实时更新总价） in web/components/cruise/CabinComparison.vue
+- [X] T062 [US2] 邮轮预订流程页（选舱房→填出游人含护照→选附加服务→确认支付） in web/pages/cruise/booking.vue
+- [X] T063 [US2] 舱房价格计算组件（实时更新总价：按人计价+各序位独立价格+可选年龄段匹配+税费+服务费） in web/components/cruise/PriceCalculator.vue
 
 ### 前端 微信小程序
 
-- [ ] T064 [P] [US2] 小程序邮轮搜索页（适配移动端交互，功能与Web端一致） in frontend/miniprogram/pages/cruise/search.vue
-- [ ] T065 [US2] 小程序邮轮详情/预订页（适配移动端，预订流程与Web端一致） in frontend/miniprogram/pages/cruise/detail.vue
+- [X] T064 [P] [US2] 小程序邮轮搜索页（适配移动端交互，功能与Web端一致） in miniapp/pages/cruise/search.vue
+- [X] T065 [US2] 小程序邮轮详情/预订页（适配移动端，预订流程与Web端一致） in miniapp/pages/cruise/detail.vue
 
 **Checkpoint**: 邮轮C端搜索与预订全流程可用，按人计价正确，库存预扣生效
 

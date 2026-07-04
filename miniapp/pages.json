@@ -121,6 +121,18 @@
       }
     },
     {
+      "path": "pages/cruise/search",
+      "style": {
+        "navigationBarTitleText": "邮轮旅行"
+      }
+    },
+    {
+      "path": "pages/cruise/detail",
+      "style": {
+        "navigationBarTitleText": "邮轮详情"
+      }
+    },
+    {
       "path": "pages-douyin/login",
       "style": {
         "navigationBarTitleText": "抖音登录",
