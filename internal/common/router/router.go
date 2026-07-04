@@ -538,6 +538,63 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 			adminFacility.PUT("/:id", middleware.RBACRequired("cruise:update"), cruiseFacilityH.UpdateFacility)
 			adminFacility.DELETE("/:id", middleware.RBACRequired("cruise:manage"), cruiseFacilityH.DeleteFacility)
 		}
+
+		// --- Phase 2: Sailing management routes ---
+		// Initialize Phase 2 repositories
+		sailingRepo := cruiserepo.NewSailingRepository(r.DB)
+		portOfCallRepo := cruiserepo.NewPortOfCallRepository(r.DB)
+		cabinPriceRepo := cruiserepo.NewCabinPriceRepository(r.DB)
+		cabinInvRepo := cruiserepo.NewCabinInventoryRepository(r.DB, r.Redis.Client())
+
+		// Initialize Phase 2 services
+		sailingSvc := cruiseservice.NewSailingService(sailingRepo, portOfCallRepo, cabinPriceRepo, cabinInvRepo, cruiseShipRepo, r.Logger)
+		cabinPriceSvc := cruiseservice.NewCabinPriceService(cabinPriceRepo, sailingRepo, cabinCatRepo, sailingSvc, r.Logger)
+		cabinInvSvc := cruiseservice.NewCabinInventoryService(cabinInvRepo, sailingRepo, cabinCatRepo, r.Redis.Client(), r.Logger)
+
+		// Initialize Phase 2 handlers
+		sailingH := cruisehandler.NewSailingHandler(sailingSvc, r.Logger)
+		cabinPriceH := cruisehandler.NewCabinPriceHandler(cabinPriceSvc, r.Logger)
+		cabinInvH := cruisehandler.NewCabinInventoryHandler(cabinInvSvc, r.Logger)
+
+		// Sailing management
+		adminSailing := admin.Group("/sailings")
+		adminSailing.Use(middleware.RBACAny("cruise:list", "cruise:manage"))
+		{
+			adminSailing.GET("", sailingH.ListSailings)
+			adminSailing.GET("/:id", sailingH.GetSailing)
+			adminSailing.POST("", middleware.RBACRequired("cruise:create"), sailingH.CreateSailing)
+			adminSailing.PUT("/:id", middleware.RBACRequired("cruise:update"), sailingH.UpdateSailing)
+			adminSailing.POST("/:id/transition", middleware.RBACRequired("cruise:update"), sailingH.TransitionSailingStatus)
+			adminSailing.GET("/:id/ports", sailingH.GetPortsOfCall)
+			adminSailing.PUT("/:id/ports", middleware.RBACRequired("cruise:update"), sailingH.ReplacePortsOfCall)
+			adminSailing.POST("/from-template", middleware.RBACRequired("cruise:create"), sailingH.FromTemplate)
+		}
+
+		// Cabin price management
+		adminCabinPrice := admin.Group("/cabin-prices")
+		adminCabinPrice.Use(middleware.RBACAny("cruise:list", "cruise:manage"))
+		{
+			adminCabinPrice.GET("", cabinPriceH.GetPrices)
+			adminCabinPrice.PUT("", middleware.RBACRequired("cruise:update"), cabinPriceH.SetPrices)
+		}
+
+		// Cabin inventory management
+		adminCabinInv := admin.Group("/cabin-inventory")
+		adminCabinInv.Use(middleware.RBACAny("cruise:list", "cruise:manage"))
+		{
+			adminCabinInv.GET("", cabinInvH.ListInventory)
+			adminCabinInv.POST("", middleware.RBACRequired("cruise:create"), cabinInvH.CreateInventory)
+			adminCabinInv.PUT("/:sailing_id/:category_id", middleware.RBACRequired("cruise:update"), cabinInvH.UpdateInventory)
+			adminCabinInv.POST("/reserve", middleware.RBACRequired("cruise:update"), cabinInvH.ReserveInventory)
+			adminCabinInv.POST("/release", middleware.RBACRequired("cruise:update"), cabinInvH.ReleaseInventory)
+		}
+
+		// C端价格计算接口（无需RBAC，仅需登录）
+		cruiseSearch := v1.Group("/cruise")
+		cruiseSearch.Use(middleware.AuthOptional(r.JWTManager))
+		{
+			cruiseSearch.POST("/sailings/:id/calculate-price", cabinPriceH.CalculatePrice)
+		}
 	}
 }
 

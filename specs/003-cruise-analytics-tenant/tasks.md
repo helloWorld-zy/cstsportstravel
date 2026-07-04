@@ -85,41 +85,41 @@
 
 ### 后端 Domain 层
 
-- [ ] T027 [P] [US1] 创建 sailing 领域模型和数据库迁移脚本 in services/cruise-service/internal/domain/sailing.go 和 migrations/006_sailing.sql
-- [ ] T028 [P] [US1] 创建 port_of_call 领域模型和数据库迁移脚本 in services/cruise-service/internal/domain/port_of_call.go 和 migrations/007_port_of_call.sql
-- [ ] T029 [P] [US1] 创建 cabin_price 领域模型（按人计价：guest_ordinal 1/2/3/4，各序位价格手动设置）+ cabin_price_age_range 领域模型（可选年龄段差异化定价） in services/cruise-service/internal/domain/cabin_price.go 和 migrations/008_cabin_price.sql
-- [ ] T030 [P] [US1] 创建 cabin_inventory 领域模型（航次×舱房类型矩阵 + generated column available_count） in services/cruise-service/internal/domain/cabin_inventory.go 和 migrations/009_cabin_inventory.sql
+- [X] T027 [P] [US1] 创建 sailing 领域模型和数据库迁移脚本 in internal/cruise/model/sailing.go 和 migrations/013_sailing.sql
+- [X] T028 [P] [US1] 创建 port_of_call 领域模型和数据库迁移脚本 in internal/cruise/model/port_of_call.go 和 migrations/014_port_of_call.sql
+- [X] T029 [P] [US1] 创建 cabin_price 领域模型（按人计价：guest_ordinal 1/2/3/4，各序位价格手动设置）+ cabin_price_age_range 领域模型（可选年龄段差异化定价） in internal/cruise/model/cabin_price.go 和 migrations/015_cabin_price.sql
+- [X] T030 [P] [US1] 创建 cabin_inventory 领域模型（航次×舱房类型矩阵 + generated column available_count） in internal/cruise/model/cabin_inventory.go 和 migrations/016_cabin_inventory.sql
 
 ### 后端 Repository 层
 
-- [ ] T031 [US1] 实现 SailingRepository（CRUD + 按船只/状态/日期筛选 + 航次模板批量生成） in services/cruise-service/internal/repository/sailing_repo.go
-- [ ] T032 [P] [US1] 实现 PortOfCallRepository（CRUD + 按航次查询 + 排序） in services/cruise-service/internal/repository/port_of_call_repo.go
-- [ ] T033 [P] [US1] 实现 CabinPriceRepository（CRUD + 按航次×舱房类型×客人序位查询） in services/cruise-service/internal/repository/cabin_price_repo.go
-- [ ] T034 [US1] 实现 CabinInventoryRepository（库存查询 + 预扣/释放/正式扣减 + Redis原子操作防超卖） in services/cruise-service/internal/repository/cabin_inventory_repo.go
+- [X] T031 [US1] 实现 SailingRepository（CRUD + 按船只/状态/日期筛选 + 航次模板批量生成） in internal/cruise/repository/sailing_repo.go
+- [X] T032 [P] [US1] 实现 PortOfCallRepository（CRUD + 按航次查询 + 排序） in internal/cruise/repository/port_of_call_repo.go
+- [X] T033 [P] [US1] 实现 CabinPriceRepository（CRUD + 按航次×舱房类型×客人序位查询） in internal/cruise/repository/cabin_price_repo.go
+- [X] T034 [US1] 实现 CabinInventoryRepository（库存查询 + 预扣/释放/正式扣减 + Redis原子操作防超卖） in internal/cruise/repository/cabin_inventory_repo.go
 
 ### 后端 Service 层
 
-- [ ] T035 [US1] 实现 SailingService（航次CRUD + 停靠港口明细管理 + 航次模板 + 状态流转：计划中→销售中→即将出航→已完成/取消） in services/cruise-service/internal/service/sailing_service.go
-- [ ] T036 [US1] 实现 CabinPriceService（按人计价配置 + 各序位手动定价 + 可选年龄段差异化定价 + 税费/服务费分项） in services/cruise-service/internal/service/cabin_price_service.go
-- [ ] T037 [US1] 实现 CabinInventoryService（库存矩阵管理 + 预扣机制 + 30分钟超时自动释放 + 航次取消批量释放） in services/cruise-service/internal/service/cabin_inventory_service.go
+- [X] T035 [US1] 实现 SailingService（航次CRUD + 停靠港口明细管理 + 航次模板 + 状态流转：计划中→销售中→即将出航→已完成/取消） in internal/cruise/service/sailing_service.go
+- [X] T036 [US1] 实现 CabinPriceService（按人计价配置 + 各序位手动定价 + 可选年龄段差异化定价 + 税费/服务费分项） in internal/cruise/service/cabin_price_service.go
+- [X] T037 [US1] 实现 CabinInventoryService（库存矩阵管理 + 预扣机制 + 30分钟超时自动释放 + 航次取消批量释放） in internal/cruise/service/cabin_inventory_service.go
 
 ### 后端 Handler 层
 
-- [ ] T038 [US1] 实现 SailingHandler（POST/GET/PUT /sailings + POST /from-template） in services/cruise-service/internal/handler/sailing_handler.go
-- [ ] T039 [US1] 实现 CabinPriceHandler（PUT/GET /cabin-prices） in services/cruise-service/internal/handler/cabin_price_handler.go
-- [ ] T040 [US1] 实现 CabinInventoryHandler（GET /cabin-inventory + 库存操作） in services/cruise-service/internal/handler/cabin_inventory_handler.go
+- [X] T038 [US1] 实现 SailingHandler（POST/GET/PUT /sailings + POST /from-template） in internal/cruise/handler/sailing_handler.go
+- [X] T039 [US1] 实现 CabinPriceHandler（PUT/GET /cabin-prices） in internal/cruise/handler/cabin_price_handler.go
+- [X] T040 [US1] 实现 CabinInventoryHandler（GET /cabin-inventory + 库存操作） in internal/cruise/handler/cabin_inventory_handler.go
 
 ### 后端 库存预扣定时任务
 
-- [ ] T041 [US1] 实现 Asynq延迟任务：舱房库存预扣30分钟超时自动释放 in services/cruise-service/internal/task/inventory_release_task.go
+- [X] T041 [US1] 实现 Asynq延迟任务：舱房库存预扣30分钟超时自动释放 in internal/cruise/task/inventory_release_task.go
 
 ### 前端 后台管理页面
 
-- [ ] T042 [US1] 航次管理页（列表+创建/编辑表单+停靠港口明细编辑器+排序+航次模板创建和批量生成） in frontend/admin/views/cruise/SailingManagement.vue
-- [ ] T043 [US1] 舱房价格配置页（按航次×舱房类型×客人序位配置四行价格+税费+服务费+可选年龄段差异化定价） in frontend/admin/views/cruise/CabinPriceConfig.vue
-- [ ] T044 [US1] 库存矩阵视图（航次×舱房类型二维表格，实时显示可用/已售/预留/维护数量） in frontend/admin/views/cruise/CabinInventoryMatrix.vue
+- [X] T042 [US1] 航次管理页（列表+创建/编辑表单+停靠港口明细编辑器+排序+航次模板创建和批量生成） in admin-web/src/views/cruise/SailingManagement.vue
+- [X] T043 [US1] 舱房价格配置页（按航次×舱房类型×客人序位配置四行价格+税费+服务费+可选年龄段差异化定价） in admin-web/src/views/cruise/CabinPriceConfig.vue
+- [X] T044 [US1] 库存矩阵视图（航次×舱房类型二维表格，实时显示可用/已售/预留/维护数量） in admin-web/src/views/cruise/CabinInventoryMatrix.vue
 
-**Checkpoint**: 航次管理完成，库存矩阵可用，按人计价逻辑就绪
+**Checkpoint**: ✅ 航次管理完成，库存矩阵可用，按人计价逻辑就绪
 
 ---
 
