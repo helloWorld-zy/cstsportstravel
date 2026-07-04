@@ -2150,50 +2150,603 @@ Phase 12 包含：
 
 **Skill**：`/speckit-implement`
 
-**必读文档**：
-- `specs/003-phase2/plan.md`, `tasks.md`
-- `specs/003-phase2/data-model.md`（二期数据模型，邮轮域五层实体+多租户 RLS）
-- `specs/003-phase2/contracts/`（二期 API 契约）
-- `specs/003-phase2/quickstart.md`（二期验证场景）
-- PRD §9（多租户 RLS 实现细节）
-- PRD §10（等保合规实现细节）
-- PRD §12（邮轮域表结构和索引）
+**执行策略**：按 Phase 分批实现，每个 Phase 单独一次会话。tasks.md 共 13 个 Phase（196 个任务），每次只实现一个 Phase 的全部任务，完成后标记 [X] 并运行对应的 Checkpoint 验证。
 
-**Prompt**：
+**通用必读文档**（每次会话都需阅读）：
+- `specs/003-cruise-analytics-tenant/plan.md`（实施计划）
+- `specs/003-cruise-analytics-tenant/tasks.md`（任务列表，定位到当前 Phase）
+- `specs/003-cruise-analytics-tenant/data-model.md`（二期数据模型，邮轮域五层实体+多租户 RLS+营销域+分析域）
+- `specs/003-cruise-analytics-tenant/contracts/`（二期 API 契约：cruise-api.md、analytics-api.md、tenant-api.md、marketing-api.md）
+- `.specify/memory/constitution.md`（编码规范和安全基线）
+
+**通用实现要求**（适用于所有 Phase）：
+
+1. 每完成一个任务，在 tasks.md 中标记为 [X]
+2. 遵循 Go 编码规范：错误处理必须显式、zap 结构化日志、导出函数 godoc 注释、核心逻辑单元测试
+3. 遵循前端编码规范：TypeScript 严格模式、组件 PascalCase、API 调用统一封装
+4. 前端页面必须包含三种状态：Loading、正常显示、空状态/错误状态
+5. 表单页面必须包含客户端校验（护照号、手机号、必填项）
+6. 小程序页面必须使用 `#ifdef` 条件编译处理微信特有 API
+7. 后台管理页面必须实现动态权限路由和按钮级权限控制
+8. 所有业务表必须包含 `tenant_id BIGINT NOT NULL` 字段
+9. RLS 策略统一使用 `app.current_tenant` 参数名（非 `app.current_tenant_id`）
+10. 舱房库存预扣使用 Redis 原子操作，30 分钟超时自动释放
+11. 值船提醒三节点：即时（NATS 事件）+ 30天/7天（Asynq 延迟任务）
+12. 禁止只提交后端代码不提交前端代码
+
+**代码结构（参考）**：
+
+```
+services/
+  /cruise-service/               # 邮轮服务（新增，独立部署）
+    /cmd/server/main.go
+    /internal/
+      /domain/                   # cruise_line, cruise_ship, cabin_category, cabin_room,
+                                 # cruise_facility, sailing, port_of_call, cabin_price,
+                                 # cabin_inventory, check_in_document, ship_ticket,
+                                 # check_in_reminder, cruise_refund_rule
+      /service/                  # 业务逻辑层
+      /repository/               # 数据访问层（GORM + RLS tenant scope）
+      /handler/                  # Gin HTTP handlers
+      /event/                    # NATS 事件订阅（cabin.assigned, ticket.uploaded）
+      /task/                     # Asynq 定时任务（库存释放、值船提醒、搜索同步）
+      /client/                   # 服务间调用（order-service, payment-service）
+      /router/                   # 路由注册
+    /api/                        # OpenAPI spec
+  /marketing-service/            # 营销服务（新增/增强，独立部署）
+    /cmd/server/main.go
+    /internal/
+      /domain/                   # banner, campaign_page, analytics_daily_sales, user_rfm
+      /service/                  # analytics engine, RFM calculator, funnel tracker, banner, campaign
+      /handler/
+      /event/                    # NATS 事件订阅（销售聚合）
+      /task/                     # Asynq 定时任务（T+1 聚合、RFM 计算）
+  /file-service/                 # 文件服务（已有，增强值船文档/船票处理）
+platform/
+  /tenant/                       # 多租户管理（独立模块）
+    /domain/                     # tenant, tenant_quota, tenant_brand, tenant_payment_config
+    /service/                    # lifecycle, quota, brand, payment config, domain, audit
+    /handler/
+  /shared/
+    /middleware/                  # tenant context, RLS injection, rate limiting
+    /encryption/                 # AES-256-GCM 字段加密
+    /audit/                      # 审计日志
+    /cache/                      # tenant cache (Redis prefix isolation)
+    /search/                     # tenant search (Meilisearch index isolation)
+frontend/
+  /web/                          # Nuxt.js Web 前端
+    /pages/cruise/               # 邮轮搜索/详情/预订/值船/船票
+    /pages/campaign/             # 专题活动页 SSR 渲染
+    /components/cruise/          # SailingCard, SailingCalendar, ShipHero, ShipHighlights,
+                                 # ShipStory, CabinComparison, PriceCalculator
+    /components/campaign/        # 6种专题页组件
+  /admin/                        # Vue 3 后台管理
+    /views/cruise/               # 邮轮管理（公司/船只/航次/舱房/设施/值船/船票/退改规则/Profile编辑器）
+    /views/analytics/            # 数据分析看板（Dashboard/Sales/Funnel/RFM/User/Finance）
+    /views/tenant/               # 多租户管理（Tenant/Quota/Brand/PaymentConfig）
+    /views/marketing/            # 营销配置（Banner/Recommendation/CampaignPageEditor）
+    /components/charts/          # ECharts 基础图表组件
+    /components/editor/          # 专题页可视化编辑器
+  /miniprogram/                  # Uni-App 小程序
+    /pages/cruise/               # 邮轮搜索/详情/预订/值船
+infra/
+  /consul/                       # Consul 服务发现配置
+  /traefik/                      # Traefik 路由配置（/api/v1/cruise/*, /api/v1/marketing/*, /api/v1/platform/*）
+  /prometheus/                   # Prometheus 监控配置 + 告警规则
+  /grafana/                      # Grafana 仪表盘
+  /jaeger/                       # Jaeger 链路追踪
+  /loki/                         # Loki 日志聚合 + 保留策略
+  /winsw/                        # WinSW 服务注册配置（7 个服务）
+```
+
+---
+
+**以下为各 Phase 的独立 Prompt，每次复制一个发送：**
+
+### Phase 1：邮轮基础数据管理 [US1]
 
 ```
 /speckit-implement
 
-请按照二期 tasks.md 中的任务列表逐步实现。
+请基于TDD开发模式实现 tasks.md 中 Phase 1（邮轮基础数据管理）的全部任务（T001-T026f）。
 
-执行前请先阅读以下文档：
-1. specs/003-phase2/plan.md（实施计划）
-2. specs/003-phase2/tasks.md（任务列表）
-3. specs/003-phase2/data-model.md（二期数据模型）
-4. specs/003-phase2/contracts/（二期 API 契约）
-5. specs/003-phase2/quickstart.md（二期验证场景）
-6. .specify/memory/constitution.md（编码规范）
-7. docs/travel_booking_system_v3.agent.final.md 的以下章节：
-   - §9.2 数据隔离方案（RLS 策略实现、资源配额校验）
-   - §10 非功能需求（等保三级合规实现细节，表9-1 对照表）
-   - §12 数据库设计（邮轮域表结构、分区策略、多租户索引设计）
+执行前先阅读：
+1. specs/003-cruise-analytics-tenant/plan.md（项目结构和技术选型）
+2. specs/003-cruise-analytics-tenant/data-model.md（cruise_line、cruise_ship、cabin_category、cabin_room、cruise_facility 表结构，以及船舶 Profile 展示字段扩展和舱房子类型扩展）
+3. specs/003-cruise-analytics-tenant/contracts/cruise-api.md（邮轮公司/船只/舱房/设施 API 端点定义）
+4. specs/003-cruise-analytics-tenant/tasks.md（仅 Phase 1 部分，T001-T026f）
+5. .specify/memory/constitution.md（Principle I API-First、Principle II DDD、Principle III 安全基线）
+6. docs/travel_booking_system_v3.agent.final.md 的以下章节：
+   - §6.1.4 邮轮基础信息管理（表6-2，邮轮公司+船只 CRUD 字段清单）
+   - §6.1.5 邮轮设施信息管理（11 大类设施分类体系）
+   - §6.1.6 舱房信息管理（表6-3，四类型参数清单+景观质量+房号批量导入+船票上传+值船文档管理）
 
-## 实现要求
+Phase 1 包含：
+- 后端 Domain 层：cruise_line、cruise_ship（含 6 个展示字段扩展）、cabin_category（含 3 个子类型字段扩展）、cabin_room、cruise_facility 领域模型 + 迁移脚本
+- 后端 Repository 层：5 个 Repository 实现
+- 后端 Service 层：5 个 Service 实现 + CruiseShipService.UpdateProfile 方法
+- 后端 Handler 层：5 个 Handler + PUT /cruise-ships/:id/profile 端点
+- 路由注册
+- 前端后台页面：邮轮公司管理、船只管理、舱房类型管理（含子类型）、房号管理、设施管理、船舶 Profile 编辑器
 
-1. 邮轮服务作为独立服务部署，拥有独立数据库 Schema
-2. 舱房库存使用行级锁 + 乐观锁双重防护
-3. 数据分析报表使用物化视图预聚合，避免实时查询压力
-4. 多租户 RLS 策略必须在所有业务表上启用
-5. 租户配置变更通过 Consul KV 热刷新，无需重启服务
-6. 监控告警覆盖四层：基础设施、中间件、应用、业务
-7. **前端实现要求**：
-   - 邮轮搜索/预订页面必须适配 Web 和小程序双端
-   - 数据分析看板必须使用 ECharts 实现可视化（折线图、柱状图、饼图、漏斗图）
-   - 多租户品牌定制必须支持运行时动态切换主题色和 Logo
-   - 专题活动页编辑器必须支持拖拽组件和实时预览
+⚠️ 关键约束：
+- 所有业务表必须包含 tenant_id BIGINT NOT NULL 字段
+- 船只状态为"干船坞"或"停用"时不可被航次引用
+- 邮轮公司支持集团-品牌-子品牌层级结构（parent_id 自关联）
+- 船舶 Profile 编辑器的 6 个展示字段独立于基础 CRUD，使用单独端点更新
+- 舱房子类型唯一索引为 (tenant_id, cruise_ship_id, code, sub_type_code)
+- 设施分类覆盖 11 大类：DIN/BAR/ENT/WEL/POL/SHO/KID/OUT/PUB/MED/SVC
 
-请开始实现。
+完成后：
+1. 将已完成任务标记为 [X]
+2. 验证：邮轮公司→船只→舱房类型→设施的 CRUD 全流程可用
+3. Checkpoint：运营人员可维护邮轮公司/船只/舱房/设施，船舶 Profile 编辑器可用
 ```
+
+### Phase 2：航次管理 [US1]
+
+```
+/speckit-implement
+
+基于TDD开发模式请实现 tasks.md 中 Phase 2（航次管理）的全部任务（T027-T044）。
+
+执行前先阅读：
+1. specs/003-cruise-analytics-tenant/plan.md（项目结构）
+2. specs/003-cruise-analytics-tenant/data-model.md（sailing、port_of_call、cabin_price、cabin_inventory 表结构）
+3. specs/003-cruise-analytics-tenant/contracts/cruise-api.md（航次/价格/库存 API 端点定义）
+4. specs/003-cruise-analytics-tenant/research.md（R1 舱房按人计价模型）
+5. specs/003-cruise-analytics-tenant/tasks.md（仅 Phase 2 部分，T027-T044）
+6. .specify/memory/constitution.md（Principle II DDD 服务边界）
+7. docs/travel_booking_system_v3.agent.final.md 的以下章节：
+   - §6.1.7 航次信息管理（表6-4，航次字段与停靠港口清单+航次模板+值船文档上传+船票批量上传+值船提醒发送）
+   - §4.4.2 航次选择与舱房预订（表4-8，舱房按人计价逻辑+第3/4人优惠定价规则）
+   - §4.4.3 业务规则（舱房按类型选择规则+同舱第3/4人优惠定价规则+邮轮退改规则）
+
+Phase 2 包含：
+- 后端 Domain 层：sailing、port_of_call、cabin_price（按人计价 guest_ordinal 1/2/3/4）、cabin_inventory（航次×舱房类型矩阵 + generated column available_count）领域模型 + 迁移脚本
+- 后端 Repository 层：4 个 Repository 实现（含 Redis 原子操作防超卖）
+- 后端 Service 层：SailingService（航次 CRUD + 停靠港口 + 模板 + 状态流转）、CabinPriceService（按人计价 + 第3/4人折扣）、CabinInventoryService（库存矩阵 + 预扣 + 超时释放 + 批量释放）
+- 后端 Handler 层：3 个 Handler
+- Asynq 延迟任务：舱房库存预扣 30 分钟超时自动释放
+- 前端后台页面：航次管理页（含停靠港口编辑器+航次模板）、舱房价格配置页（四行价格）、库存矩阵视图
+
+⚠️ 关键业务规则（必须正确实现）：
+- 舱房按人计价：第1/2人按标准人均价格，第3人折扣25%-50%，第4人折扣50%-75%，2岁以下婴儿仅收取税费（PRD §4.4.2）
+- cabin_price 表存储 4 行记录（guest_ordinal 1/2/3/4），每行含 price_cents + tax_cents + service_fee_cents
+- 库存预扣使用 Redis 原子操作（INCRBY），30 分钟未支付自动释放（Asynq 延迟任务）
+- 航次状态流转：计划中→销售中→即将出航→已完成/取消
+- 航次取消时批量释放所有库存
+- 停靠港口时间以当地时间存储，处理跨时区
+
+完成后：
+1. 将已完成任务标记为 [X]
+2. 验证：航次创建→停靠港口配置→舱房价格矩阵→库存管理全流程可用
+3. Checkpoint：航次管理完成，库存矩阵可用，按人计价逻辑就绪
+```
+
+### Phase 3：邮轮 C 端搜索与预订 [US2]
+
+```
+/speckit-implement
+
+请基于TDD开发模式实现 tasks.md 中 Phase 3（邮轮 C 端搜索与预订）的全部任务（T045-T065）。
+
+执行前先阅读：
+1. .specify/memory/constitution.md（项目宪法，在实现过程中严格遵守其中的原则）
+2. specs/003-cruise-analytics-tenant/spec.md（US2 验收场景，FR-219~FR-231）
+3. specs/003-cruise-analytics-tenant/contracts/cruise-api.md（搜索/日历/详情/对比/价格计算/订单 API 端点定义）
+4. specs/003-cruise-analytics-tenant/data-model.md（cruise_ship 展示字段、cabin_category 子类型、cabin_price 按人计价、cabin_inventory 库存矩阵）
+5. specs/003-cruise-analytics-tenant/research.md（R1 按人计价模型、R5 专题页编辑器）
+6. specs/003-cruise-analytics-tenant/tasks.md（仅 Phase 3 部分，T045-T065）
+7. docs/travel_booking_system_v3.agent.final.md 的以下章节：
+   - §4.4.1 邮轮搜索（表4-7，12 个功能点：航线区域/出发港口/日期/天数/邮轮公司/价格区间/卡片/排序/日历/详情/参数/设施）
+   - §4.4.2 航次选择与舱房预订（表4-8，15 个功能点：航次确认/行程展示/航线地图/舱房选择/对比/实景/第3/4人优惠/价格明细/出游人/年龄校验/紧急联系人/护照校验/附加服务/订单确认/值船指南）
+   - §4.4.3 业务规则（主要预订人≥21岁、护照有效期≥航次结束+6个月）
+
+Phase 3 包含：
+- 后端搜索 API：邮轮搜索（Meilisearch 索引同步）、航次日历、邮轮详情（含展示字段）、舱房对比（按主类型分组子类型）、实时价格计算
+- 后端预订 Service：CruiseBookingService、GuestValidationService、AddonService、OrderIntegrationService、PaymentIntegrationService
+- 后端 Handler：CruiseOrderHandler
+- 后端 Meilisearch 索引同步：Asynq 延迟任务，<5s 同步延迟
+- Web 前端：邮轮搜索页、SailingCard 组件、SailingCalendar 组件、ShipHero/ShipHighlights/ShipStory 组件、邮轮详情页组装、CabinComparison 组件、航次详情页、预订流程页、PriceCalculator 组件
+- 小程序前端：邮轮搜索页、邮轮详情/预订页
+
+⚠️ 关键业务规则（必须正确实现）：
+- 舱房按人计价实时计算：传入 cabin_category_id + guest_count(1-4)，返回每人价格 + 总价
+- 主要预订人必须≥21岁（校验 birth_date）
+- 护照有效期必须覆盖航次结束后≥6个月（校验 passport_expiry vs return_date + 6m）
+- 紧急联系人为非同行人员（邮轮安全合规要求）
+- 船舶详情页展示顺序：ShipHero→promo标语→ShipHighlights→ShipStory→核心参数→设施Tab（含甲板平面图）→舱房对比→航次列表
+- 舱房对比按主类型分组展示子类型
+
+完成后：
+1. 将已完成任务标记为 [X]
+2. 运行 quickstart.md 验证场景 V2（邮轮 C 端搜索与预订）
+3. Checkpoint：邮轮搜索→筛选→详情→选航次→选舱房→填出游人→附加服务→确认支付全流程可用
+```
+
+### Phase 4：值船流程与船票管理 [US1+US2]
+
+```
+/speckit-implement
+
+请基于TDD开发模式实现 tasks.md 中 Phase 4（值船流程与船票管理）的全部任务（T066-T085f）。
+
+执行前先阅读：
+1. .specify/memory/constitution.md（项目宪法）
+2. specs/003-cruise-analytics-tenant/spec.md（US1 验收场景 #8-#11 值船部分，US2 验收场景 #9-#11 值船部分，FR-211~FR-218）
+3. specs/003-cruise-analytics-tenant/contracts/cruise-api.md（值船文档/船票/提醒 API 端点定义）
+4. specs/003-cruise-analytics-tenant/data-model.md（check_in_document、ship_ticket、check_in_reminder 表结构）
+5. specs/003-cruise-analytics-tenant/research.md（R2 值船提醒三节点通知机制）
+6. specs/003-cruise-analytics-tenant/tasks.md（仅 Phase 4 部分，T066-T085f）
+7. docs/travel_booking_system_v3.agent.final.md 的以下章节：
+   - §6.1.4 邮轮基础信息管理（"是否需要在线值船"和"是否需要手动上传船票"两个配置字段的展示逻辑）
+   - §6.1.6 舱房信息管理（船票上传功能+值船流程说明文档管理，含版本管理）
+   - §6.1.7 航次信息管理（值船流程说明文档上传+船票批量上传+值船提醒发送三个时间节点）
+   - §4.4.2 航次选择与舱房预订（值船流程说明与船票获取+值船提醒通知三个节点）
+
+Phase 4 包含：
+- 后端 Domain 层：check_in_document、ship_ticket、check_in_reminder 领域模型 + 迁移脚本
+- 后端 Repository 层：3 个 Repository（版本管理+下载状态+提醒记录）
+- 后端 Service 层：CheckInDocumentService（版本管理）、ShipTicketService（单条+批量ZIP）、CheckInReminderService（三节点+跳过逻辑）
+- 后端 Handler 层：3 个 Handler
+- 后端事件处理：NATS cabin.assigned→即时提醒、Asynq 延迟任务 30天/7天提醒、NATS ticket.uploaded→通知
+- 后端通知模板化管理
+- 前端后台页面：值船文档管理页、船票管理页
+- 前端 C 端页面：值船指南页、船票下载页
+- 集成测试：6 个测试任务（舱房计价/库存并发/预订流程/出游人校验/值船跳过/航次模板）
+
+⚠️ 关键业务规则（必须正确实现）：
+- 值船提醒三个节点：(1) 舱房号分配后即时提醒（附值船指南链接+船票下载链接）(2) 出发前30天提醒 (3) 出发前7天最后提醒
+- 跳过逻辑：已下载船票或已标记"已完成值船"的订单自动跳过后续提醒
+- 值船文档版本管理：新版本自动替换旧版本，历史版本保留90天
+- 船票批量上传：Excel模板+ZIP打包，系统解析后自动关联订单并触发通知
+- 仅当船只配置"需要在线值船"=true 时展示值船指南入口
+- 仅当船只配置"需要手动上传船票"=true 且船票已上传时展示船票下载入口
+- NATS 事件主题：cabin.assigned（舱房分配）、ticket.uploaded（船票上传）
+
+完成后：
+1. 将已完成任务标记为 [X]
+2. 运行 quickstart.md 验证场景 V3（值船提醒三节点）
+3. 运行集成测试 T085a-T085f
+4. Checkpoint：值船三节点提醒可用，船票上传/下载闭环完成，集成测试全部通过
+```
+
+### Phase 5：邮轮退改规则体系 [US2]
+
+```
+/speckit-implement
+
+请基于TDD开发模式实现 tasks.md 中 Phase 5（邮轮退改规则体系）的全部任务（T086-T091）。
+
+执行前先阅读：
+1. .specify/memory/constitution.md（项目宪法）
+2. specs/003-cruise-analytics-tenant/spec.md（FR-230 邮轮退改规则）
+3. specs/003-cruise-analytics-tenant/contracts/cruise-api.md（退改规则 API 端点定义）
+4. specs/003-cruise-analytics-tenant/data-model.md（cruise_refund_rule 表结构）
+5. specs/003-cruise-analytics-tenant/tasks.md（仅 Phase 5 部分，T086-T091）
+6. docs/travel_booking_system_v3.agent.final.md 的以下章节：
+   - §4.4.3 业务规则（邮轮退改规则：出发前91天以上/90-61天/60-31天/30天以内阶梯费率）
+   - §5.3 退款管理（全额/部分退款，原路退回）
+
+Phase 5 包含：
+- 后端：cruise_refund_rule 领域模型 + Repository + Service（规则 CRUD + 按航次查询 + 退款金额计算）+ CruiseRefundService（退改申请处理 + order-service 集成 + 库存释放）+ Handler
+- 前端：退改规则配置页（按航次配置阶梯费率+时间窗口+退款比例）
+
+⚠️ 关键业务规则：
+- 邮轮退改规则与境内游/出境游采用独立的规则体系
+- 按阶梯式时间窗口配置：出发前91天以上/90-61天/60-31天/30天以内
+- 不同航次独立配置退改规则
+- 取消后释放的库存不可跨航次复用
+
+完成后：
+1. 将已完成任务标记为 [X]
+2. 验证：退改规则 CRUD 可用，退款金额按阶梯费率正确计算
+3. Checkpoint：邮轮退改规则体系完成
+```
+
+### Phase 6：数据分析与报表 [US3]
+
+```
+/speckit-implement
+
+请基于TDD开发模式实现 tasks.md 中 Phase 6（数据分析与报表）的全部任务（T092-T110）。
+
+执行前先阅读：
+1. .specify/memory/constitution.md（项目宪法）
+2. specs/003-cruise-analytics-tenant/spec.md（US3 验收场景，FR-232~FR-240）
+3. specs/003-cruise-analytics-tenant/contracts/analytics-api.md（数据分析 API 端点定义：销售看板/漏斗/用户/RFM/留存/财务/导出）
+4. specs/003-cruise-analytics-tenant/data-model.md（analytics_daily_sales、user_rfm 表结构+聚合策略说明：普通表+定时批处理，非物化视图）
+5. specs/003-cruise-analytics-tenant/research.md（R4 数据分析准实时指标实现：NATS 事件驱动+Redis 准实时聚合+批处理 T+1）
+6. specs/003-cruise-analytics-tenant/tasks.md（仅 Phase 6 部分，T092-T110）
+7. docs/travel_booking_system_v3.agent.final.md 的以下章节：
+   - §6.6 数据报表（表6-10，报表维度与指标汇总：销售看板/运营数据/用户数据/财务报表/退改分析/供应商绩效）
+   - §6.6.3 用户数据看板（RFM 模型：Recency/Frequency/Monetary，高/中/低价值三层分层）
+
+Phase 6 包含：
+- 后端 Domain 层：analytics_daily_sales、user_rfm 领域模型 + 迁移脚本
+- 后端事件驱动聚合：NATS 订阅订单/支付/退款事件→Redis 准实时指标（5分钟延迟）
+- 后端 T+1 批处理：每日凌晨 Asynq 任务聚合→analytics_daily_sales 表
+- 后端 RFM 计算：每日凌晨 Asynq 批量计算 R/F/M 评分+分层
+- 后端漏斗数据收集：NATS 事件→转化率漏斗各环节计数
+- 后端 Service 层：SalesDashboardService、FunnelService、UserAnalyticsService、FinanceReportService、ReportExportService
+- 后端 Handler：AnalyticsHandler（12 个端点）
+- 前端后台页面：ECharts 基础图表组件、数据看板首页、销售数据看板、转化率漏斗、RFM 分析、用户数据看板、财务报表
+
+⚠️ 关键业务规则：
+- 核心指标准实时（5分钟延迟）：通过 Redis Hash 聚合，不查数据库
+- 明细报表 T+1：每日凌晨 Asynq 任务从订单库聚合至 analytics_daily_sales
+- RFM 分层：Recency=最后下单距今天数、Frequency=90天内下单次数、Monetary=90天内累计消费金额
+- 转化率漏斗六环节：曝光→点击→浏览详情→下单→支付→完成出行
+- 报表导出异步生成：提交后返回 task_id，生成完成后通过站内信通知下载
+- 数据分析 Service 需跨服务访问订单数据：通过 NATS 事件订阅获取，不直接查 order-service 数据库
+
+完成后：
+1. 将已完成任务标记为 [X]
+2. 运行 quickstart.md 验证场景 V6（数据分析看板）
+3. Checkpoint：四维看板可用，RFM 分层正确，报表导出可用
+```
+
+### Phase 7：多租户管理 [US4]
+
+```
+/speckit-implement
+
+请基于TDD开发模式实现 tasks.md 中 Phase 7（多租户管理）的全部任务（T111-T138）。
+
+执行前先阅读：
+1. .specify/memory/constitution.md（项目宪法，Principle III 安全基线+RLS 要求）
+2. specs/003-cruise-analytics-tenant/spec.md（US4 验收场景，FR-241~FR-251）
+3. specs/003-cruise-analytics-tenant/contracts/tenant-api.md（租户管理 API 端点定义：生命周期/配额/品牌/支付配置/域名/审计日志）
+4. specs/003-cruise-analytics-tenant/data-model.md（tenant、tenant_quota、tenant_brand、tenant_payment_config 表结构+RLS 策略 SQL）
+5. specs/003-cruise-analytics-tenant/research.md（R3 多租户 RLS 策略实现：PostgreSQL RLS+GORM Scope+连接池 Hook 三重保障、R6 品牌定制生效机制）
+6. specs/003-cruise-analytics-tenant/tasks.md（仅 Phase 7 部分，T111-T138）
+7. docs/travel_booking_system_v3.agent.final.md 的以下章节：
+   - §9.1 租户生命周期管理（创建/配置/状态管理：初始化中→正常运行→已过期→已停用→已注销）
+   - §9.2 租户数据隔离（表8-1 混合隔离方案对比、表8-2 资源配额配置、RLS 策略 SQL）
+   - §9.3 租户级定制（§9.3.1 独立品牌展示、§9.3.2 独立支付配置）
+   - §12.3.2 多租户 RLS 策略（RLS SQL 示例+应用层注入+Redis 缓存隔离+Meilisearch 索引隔离）
+
+Phase 7 包含：
+- 后端平台治理 Domain 层：tenant、tenant_quota、tenant_brand、tenant_payment_config 领域模型 + 迁移脚本
+- 后端 RLS 基础设施：GORM TenantScope 中间件、PostgreSQL 连接池 Hook（SET LOCAL app.current_tenant）、JWT 租户上下文提取中间件、RLS 策略 SQL 脚本
+- 后端 Service 层：TenantLifecycleService、TenantQuotaService、TenantBrandService、TenantPaymentConfigService、TenantDomainService、AuditLogService、TenantInitService
+- 后端 Handler 层：5 个 Handler
+- 后端 Redis/Meilisearch 租户隔离：tenant:{id}:{entity}:{pk} 前缀、products_tenant_{id} 索引
+- 前端后台页面：租户管理页、资源配额页、品牌配置页（实时预览）、支付配置页
+- 集成测试：RLS 数据隔离测试、资源配额并发超限测试
+
+⚠️ 关键业务规则（必须正确实现）：
+- RLS 参数统一使用 `app.current_tenant`（非 `app.current_tenant_id`）
+- 连接池 Hook：Connect() 时 SET LOCAL，归还前 RESET，防止跨租户泄露
+- 租户状态变更从"正常运行"→"已停用"/"已注销"前：自动通知+7天申诉期
+- 注销后数据进入90天冷冻期
+- 资源配额校验使用 Redis 原子计数器，防止并发超限
+- 品牌配置变更通过 NATS 通知 C 端缓存刷新，30秒内生效
+- 支付配置 API 密钥使用 AES-256-GCM 加密存储，仅显示掩码
+- 超级管理员通过 bypass_rls 属性绕过 RLS
+
+完成后：
+1. 将已完成任务标记为 [X]
+2. 运行 quickstart.md 验证场景 V4（多租户 RLS 数据隔离）和 V5（资源配额校验）
+3. 运行集成测试 T137-T138
+4. Checkpoint：多租户管理完成，RLS 隔离零泄露，品牌定制 30 秒内生效
+```
+
+### Phase 8：营销增强 — Banner/推荐位/专题页 [US5]
+
+```
+/speckit-implement
+
+请基于TDD开发模式实现 tasks.md 中 Phase 8（营销增强）的全部任务（T139-T151）。
+
+执行前先阅读：
+1. .specify/memory/constitution.md（项目宪法）
+2. specs/003-cruise-analytics-tenant/spec.md（US5 验收场景，FR-252~FR-255）
+3. specs/003-cruise-analytics-tenant/contracts/marketing-api.md（Banner/推荐位/专题页/C端公开 API 端点定义）
+4. specs/003-cruise-analytics-tenant/data-model.md（banner、campaign_page 表结构）
+5. specs/003-cruise-analytics-tenant/research.md（R5 专题活动页可视化编辑器：JSON Schema 驱动组件化方案）
+6. specs/003-cruise-analytics-tenant/tasks.md（仅 Phase 8 部分，T139-T151）
+7. docs/travel_booking_system_v3.agent.final.md 的以下章节：
+   - §6.5.1 首页/专题配置（Banner 多位置配置+推荐位四种类型+专题活动页可视化编辑器6种组件）
+
+Phase 8 包含：
+- 后端 Domain 层：banner、campaign_page 领域模型 + 迁移脚本
+- 后端 Service 层：BannerService、CampaignPageService（含 Asynq 定时发布/下线+H5链接和二维码生成）
+- 后端 Handler 层：BannerHandler、CampaignPageHandler、PublicHandler（C端公开接口）
+- 前端后台页面：Banner 管理页（拖拽排序）、推荐位管理页、专题活动页可视化编辑器（左侧面板+中间画布+右侧属性面板+实时预览+PC/移动端切换）、专题活动页管理页
+- 前端 C 端渲染：专题活动页 SSR 渲染页（遍历 JSON 组件数组动态渲染）、6种 Vue 组件（Banner/CouponClaim/ProductList/Countdown/Rules/Share）
+
+⚠️ 关键业务规则：
+- 6种可拖拽组件：顶部Banner、优惠券领取、产品列表、倒计时、规则说明、分享配置
+- 专题页组件配置存储为 JSONB 数组，每个元素 {type, props, order}
+- 定时发布/下线通过 Asynq 延迟任务实现
+- 发布后生成 H5 链接和二维码
+- C端公开接口需处理组件数据源失效（产品下架/优惠券过期）→跳过或展示替代内容
+- Banner 支持多位置：home_top/category/channel
+
+完成后：
+1. 将已完成任务标记为 [X]
+2. 运行 quickstart.md 验证场景 V7（营销增强）
+3. Checkpoint：Banner/推荐位/专题页可用，可视化编辑器拖拽和预览正常
+```
+
+### Phase 9：微信小程序邮轮适配 [US2]
+
+```
+/speckit-implement
+
+请基于TDD开发模式实现 tasks.md 中 Phase 9（微信小程序邮轮适配）的全部任务（T152-T156）。
+
+执行前先阅读：
+1. .specify/memory/constitution.md（项目宪法，前端技术栈：Uni-App Vue 3）
+2. specs/003-cruise-analytics-tenant/spec.md（US2 小程序验收场景 #19）
+3. specs/003-cruise-analytics-tenant/tasks.md（仅 Phase 9 部分，T152-T156）
+
+Phase 9 包含：
+- 小程序邮轮搜索页（航线区域/出发港口/日期/行程天数/邮轮公司筛选）
+- 小程序航次详情页（Day-by-Day行程+舱房对比+选择入住人数）
+- 小程序邮轮预订流程（选舱房→填出游人→附加服务→确认支付）
+- 小程序值船指南和船票下载页
+- 小程序与 Web 端 API 层统一（共享 TypeScript 类型定义和 API 客户端）
+
+⚠️ 关键约束：
+- 必须与 Web 端共享业务逻辑层，仅在平台 API 层做条件编译
+- 使用 #ifdef MP-WEIXIN 处理微信特有 API
+- 邮轮搜索/详情/预订功能与 Web 端一致
+
+完成后：
+1. 将已完成任务标记为 [X]
+2. 验证：小程序可完成邮轮搜索→详情→预订全流程
+3. Checkpoint：小程序邮轮功能与 Web 端一致
+```
+
+### Phase 10：微服务完整化（服务拆分部署）
+
+```
+/speckit-implement
+
+请基于TDD开发模式实现 tasks.md 中 Phase 10（微服务完整化）的全部任务（T157-T166）。
+
+执行前先阅读：
+1. specs/003-cruise-analytics-tenant/plan.md（部署架构、服务划分）
+2. specs/003-cruise-analytics-tenant/tasks.md（仅 Phase 10 部分，T157-T166）
+3. .specify/memory/constitution.md（Deployment & Operations Constraints：WinSW、CGO_ENABLED=0、滚动发布零中断）
+4. docs/travel_booking_system_v3.agent.final.md 的以下章节：
+   - §3.1.2 微服务划分（7 个服务的职责范围和核心功能点）
+   - §3.2.3 中间件（Consul 服务发现、Traefik 路由、NATS 消息队列）
+   - §3.4 部署架构（Windows Server、WinSW、Traefik 入口网关）
+
+Phase 10 包含：
+- 服务拆分：cruise-service 独立部署（WinSW+Consul+Traefik /api/v1/cruise/*）、marketing-service 独立部署（/api/v1/marketing/*+/api/v1/analytics/*）、platform/tenant 集成到 API Gateway 或独立部署（/api/v1/platform/*）
+- 已有服务 WinSW 配置更新：user/product/order/payment/file-service
+- 服务间通信：cruise-service↔order-service HTTP/gRPC、cruise-service↔payment-service 集成、NATS 事件总线配置
+- 基础设施配置：Consul 服务发现、Traefik 路由
+
+⚠️ 关键约束：
+- 所有 Go 服务 CGO_ENABLED=0 静态编译
+- WinSW 注册为 Windows 服务，支持开机自启+崩溃重启
+- 单服务重启不影响其他服务可用性
+- Consul 健康检查：/health（存活）+/ready（就绪，校验 DB/Redis 依赖）
+- Traefik 按路径前缀路由，/ready 通过后才接入流量
+
+完成后：
+1. 将已完成任务标记为 [X]
+2. 验证：7 个服务能独立启动、注册 Consul、通过 Traefik 路由访问
+3. Checkpoint：微服务独立部署完成，服务发现和路由正常
+```
+
+### Phase 11：监控体系（Prometheus + Grafana + Jaeger + Loki）
+
+```
+/speckit-implement
+
+请基于TDD开发模式实现 tasks.md 中 Phase 11（监控体系）的全部任务（T167-T173）。
+
+执行前先阅读：
+1. specs/003-cruise-analytics-tenant/plan.md（可观测性架构）
+2. specs/003-cruise-analytics-tenant/tasks.md（仅 Phase 11 部分，T167-T173）
+3. .specify/memory/constitution.md（技术栈约束：Prometheus+Grafana+Jaeger、Zap+Lumberjack）
+4. docs/travel_booking_system_v3.agent.final.md 的以下章节：
+   - §10.4.1 日志管理（结构化 JSON、Trace ID 贯穿、按级别差异化保留：ERROR 180天、INFO 30天、审计 2年）
+   - §10.4.2 监控告警（表9-5，16 项监控指标+P1/P2 分级+通知方式）
+
+Phase 11 包含：
+- Prometheus 配置（抓取各服务 /metrics + Windows Exporter 系统指标）
+- Grafana 仪表盘配置（系统资源/QPS延迟错误率/订单量支付成功率退款率三类）
+- Alertmanager 告警规则（16 项监控指标+P1 电话+短信+钉钉/P2 短信+钉钉）
+- Jaeger 链路追踪（all-in-one 模式+OpenTelemetry SDK+1% 头部采样）
+- Loki+Promtail 日志聚合（结构化 JSON+Trace ID 贯穿+保留策略）
+- 各服务 Prometheus 指标暴露（/metrics + RED 方法：Rate/Errors/Duration）
+- 各服务 OpenTelemetry 追踪集成（Trace ID 注入+Span 创建）
+
+⚠️ 关键约束：
+- 全链路监控覆盖所有 7 个服务
+- P99 告警延迟<15秒
+- 日志保留策略：ERROR/FATAL 180天、INFO/WARN 30天、审计日志 2年
+- 支付成功率<95% 持续 10 分钟触发 P1 告警
+
+完成后：
+1. 将已完成任务标记为 [X]
+2. 验证：Grafana 仪表盘展示四层指标，告警规则生效
+3. Checkpoint：全链路监控体系完成
+```
+
+### Phase 12：等保三级正式测评准备
+
+```
+/speckit-implement
+
+请基于TDD开发模式实现 tasks.md 中 Phase 12（等保三级准备）的全部任务（T174-T183）。
+
+执行前先阅读：
+1. .specify/memory/constitution.md（Principle III Security-by-Design，NON-NEGOTIABLE）
+2. specs/003-cruise-analytics-tenant/tasks.md（仅 Phase 12 部分，T174-T183）
+3. docs/travel_booking_system_v3.agent.final.md 的以下章节：
+   - §10.1 安全需求（认证授权/数据安全/攻击防护/安全审计/等保三级）
+   - §10.1.5 等保三级合规对照表（表9-1，32 项测评要求，6 个控制区域）
+
+Phase 12 包含：
+- TLS 1.3 强制启用（Traefik 配置+HTTP→HTTPS 重定向）
+- AES-256-GCM 字段加密实现（身份证/护照/银行卡/API 密钥）
+- JWT RS256 签名配置（Access Token 15分钟+Refresh Token 7天+Redis 黑名单）
+- RBAC 三维权限实现（功能/数据/字段权限+超级管理员 bypass_rls）
+- MFA 认证实现（密码+短信/TOTP+登录失败 5 次锁定 15 分钟）
+- 审计日志保留策略（ERROR/FATAL 180天+INFO/WARN 30天+审计 2年）
+- 限流熔断配置（全局 10K QPS+单 IP 100次/分钟+登录 10次/分钟+熔断器）
+- 安全事件日志（失败登录/权限提升/异常检测→永久保留）
+- 数据备份策略（日常 pg_basebackup+WAL 归档+按租户粒度恢复）
+- 等保三级自评检查清单（逐项验证+整改记录）
+
+⚠️ 关键约束：
+- 必须覆盖 PRD 表9-1 的全部 32 项测评要求
+- 密码策略：8位+复杂度+90天有效期
+- 登录失败锁定：5次/15分钟
+- 审计日志留存≥6个月
+- 字段级加密 AES-256-GCM
+- JWT RS256 非对称签名
+
+完成后：
+1. 将已完成任务标记为 [X]
+2. 运行 quickstart.md 验证场景 V8（等保三级合规检查）
+3. Checkpoint：等保三级安全控制全部就绪
+```
+
+### Phase 13：性能压测与优化
+
+```
+/speckit-implement
+
+请基于TDD开发模式实现 tasks.md 中 Phase 13（性能压测与优化）的全部任务（T184-T190）。
+
+执行前先阅读：
+1. specs/003-cruise-analytics-tenant/plan.md（Performance Goals：日均1000单、峰值10000并发、P99<1s、搜索<50ms）
+2. specs/003-cruise-analytics-tenant/tasks.md（仅 Phase 13 部分，T184-T190）
+3. docs/travel_booking_system_v3.agent.final.md 的以下章节：
+   - §10.2 性能需求（表9-2，各项 API 响应时间目标）
+   - §10.3 可用性与可靠性（表9-4，可用性指标+限流降级策略）
+
+Phase 13 包含：
+- k6 压测脚本：邮轮搜索（100并发，P99<50ms）、邮轮预订（50并发含库存预扣，P99<1s）、数据分析看板（20并发，P99<2s）、多租户 RLS 查询（100并发跨租户，P99<200ms）
+- 数据库查询优化（EXPLAIN ANALYZE 慢查询+索引优化+分区裁剪验证）
+- Redis 缓存策略优化（热点数据 TTL+缓存穿透/击穿/雪崩防护）
+- 性能压测报告（压测结果+瓶颈分析+优化建议）
+
+⚠️ 关键约束：
+- 邮轮搜索 P99<50ms（Meilisearch 基准）
+- 订单确认 P99<1s
+- 数据库查询 P99<100ms
+- RLS 查询不能成为性能瓶颈（tenant_id 联合索引必须覆盖常用查询）
+
+完成后：
+1. 将已完成任务标记为 [X]
+2. 运行全部 k6 压测脚本，确认 P99 达标
+3. Checkpoint：性能压测通过，系统满足性能目标
+```
+
+---
+
+**全部 Phase 完成后**，运行 `/speckit-converge` 检查是否有遗漏任务，然后进入步骤 19（二期验收检查）或提交 PR。
 
 ---
 
@@ -2229,7 +2782,7 @@ Phase 12 包含：
 请评估当前代码实现与 spec.md、plan.md、tasks.md 的对齐程度。
 
 执行前请先阅读以下文档：
-1. specs/001-domestic-tour-mvp/spec.md, plan.md, tasks.md
+1. specs/002-outbound-supplier-distribution/spec.md, plan.md, tasks.md
 2. .specify/memory/constitution.md（项目宪法）
 3. docs/travel_booking_system_v3.agent.final.md 的对应章节（按阶段参照目录表）
 
