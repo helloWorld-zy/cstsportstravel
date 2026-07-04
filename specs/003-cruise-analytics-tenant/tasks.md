@@ -182,58 +182,58 @@
 
 ### 后端 Domain 层
 
-- [ ] T066 [P] [US1] 创建 check_in_document 领域模型和数据库迁移脚本 in services/cruise-service/internal/domain/check_in_document.go 和 migrations/010_check_in_document.sql
-- [ ] T067 [P] [US1] 创建 ship_ticket 领域模型和数据库迁移脚本 in services/cruise-service/internal/domain/ship_ticket.go 和 migrations/011_ship_ticket.sql
-- [ ] T068 [P] [US1] 创建 check_in_reminder 领域模型和数据库迁移脚本 in services/cruise-service/internal/domain/check_in_reminder.go 和 migrations/012_check_in_reminder.sql
+- [X] T066 [P] [US1] 创建 check_in_document 领域模型和数据库迁移脚本 in internal/cruise/model/check_in_document.go 和 migrations/017_check_in_document.sql
+- [X] T067 [P] [US1] 创建 ship_ticket 领域模型和数据库迁移脚本 in internal/cruise/model/ship_ticket.go 和 migrations/018_ship_ticket.sql
+- [X] T068 [P] [US1] 创建 check_in_reminder 领域模型和数据库迁移脚本 in internal/cruise/model/check_in_reminder.go 和 migrations/019_check_in_reminder.sql
 
 ### 后端 Repository 层
 
-- [ ] T069 [US1] 实现 CheckInDocumentRepository（版本管理 + 按邮轮查询当前版本 + 历史版本保留90天） in services/cruise-service/internal/repository/check_in_document_repo.go
-- [ ] T070 [P] [US1] 实现 ShipTicketRepository（单条/批量上传 + 版本管理 + 下载状态记录） in services/cruise-service/internal/repository/ship_ticket_repo.go
-- [ ] T071 [P] [US1] 实现 CheckInReminderRepository（提醒记录CRUD + 按订单查询 + 按计划时间查询待发送） in services/cruise-service/internal/repository/check_in_reminder_repo.go
+- [X] T069 [US1] 实现 CheckInDocumentRepository（版本管理 + 按邮轮查询当前版本 + 历史版本保留90天） in internal/cruise/repository/check_in_document_repo.go
+- [X] T070 [P] [US1] 实现 ShipTicketRepository（单条/批量上传 + 版本管理 + 下载状态记录） in internal/cruise/repository/ship_ticket_repo.go
+- [X] T071 [P] [US1] 实现 CheckInReminderRepository（提醒记录CRUD + 按订单查询 + 按计划时间查询待发送） in internal/cruise/repository/check_in_reminder_repo.go
 
 ### 后端 Service 层
 
-- [ ] T072 [US1] 实现 CheckInDocumentService（上传PDF/文本 + 版本管理 + 新版本自动替换旧版本） in services/cruise-service/internal/service/check_in_document_service.go
-- [ ] T073 [US1] 实现 ShipTicketService（单条上传 + 批量上传ZIP解析 + 关联订单 + 触发通知） in services/cruise-service/internal/service/ship_ticket_service.go
-- [ ] T074 [US1] 实现 CheckInReminderService（三节点提醒：即时/30天/7天 + 跳过逻辑：已下载船票/已完成值船） in services/cruise-service/internal/service/check_in_reminder_service.go
+- [X] T072 [US1] 实现 CheckInDocumentService（上传PDF/文本 + 版本管理 + 新版本自动替换旧版本） in internal/cruise/service/check_in_document_service.go
+- [X] T073 [US1] 实现 ShipTicketService（单条上传 + 批量上传ZIP解析 + 关联订单 + 触发通知） in internal/cruise/service/ship_ticket_service.go
+- [X] T074 [US1] 实现 CheckInReminderService（三节点提醒：即时/30天/7天 + 跳过逻辑：已下载船票/已完成值船） in internal/cruise/service/check_in_reminder_service.go
 
 ### 后端 Handler 层
 
-- [ ] T075 [US1] 实现 CheckInDocumentHandler（POST/GET /checkin-documents + GET /versions） in services/cruise-service/internal/handler/check_in_document_handler.go
-- [ ] T076 [US1] 实现 ShipTicketHandler（POST /ship-tickets + POST /batch + GET /pending） in services/cruise-service/internal/handler/ship_ticket_handler.go
-- [ ] T077 [US1] 实现 CheckInReminderHandler（POST /trigger + GET /reminders） in services/cruise-service/internal/handler/check_in_reminder_handler.go
+- [X] T075 [US1] 实现 CheckInDocumentHandler（POST/GET /checkin-documents + GET /versions） in internal/cruise/handler/check_in_document_handler.go
+- [X] T076 [US1] 实现 ShipTicketHandler（POST /ship-tickets + POST /batch + GET /pending） in internal/cruise/handler/ship_ticket_handler.go
+- [X] T077 [US1] 实现 CheckInReminderHandler（POST /trigger + GET /reminders） in internal/cruise/handler/check_in_reminder_handler.go
 
 ### 后端 定时任务与事件处理
 
-- [ ] T078 [US1] 实现NATS事件订阅：cabin.assigned → 触发即时值船提醒 in services/cruise-service/internal/event/cabin_assigned_handler.go
-- [ ] T079 [US1] 实现Asynq延迟任务：出发前30天/7天值船提醒 in services/cruise-service/internal/task/checkin_reminder_task.go
-- [ ] T080 [US1] 实现船票上传后自动通知（NATS事件 → marketing-service发送短信+站内信） in services/cruise-service/internal/event/ticket_uploaded_handler.go
+- [X] T078 [US1] 实现NATS事件订阅：cabin.assigned → 触发即时值船提醒 in internal/cruise/event/cabin_assigned_handler.go
+- [X] T079 [US1] 实现Asynq延迟任务：出发前30天/7天值船提醒 in internal/cruise/task/checkin_reminder_task.go
+- [X] T080 [US1] 实现船票上传后自动通知（NATS事件 → marketing-service发送短信+站内信） in internal/cruise/event/ticket_uploaded_handler.go
 
 ### 后端 通知集成
 
-- [ ] T081 [US1] 实现值船提醒通知模板化管理（按邮轮/航次维度自定义） in services/cruise-service/internal/service/notification_template_service.go
+- [X] T081 [US1] 实现值船提醒通知模板化管理（按邮轮/航次维度自定义） in internal/cruise/service/notification_template_service.go
 
 ### 前端 后台管理页面
 
-- [ ] T082 [P] [US1] 值船文档管理页（列表+上传+预览+版本历史+手动触发提醒） in frontend/admin/views/cruise/CheckInDocumentManagement.vue
-- [ ] T083 [P] [US1] 船票管理页（待上传列表+单条上传+批量上传ZIP+上传状态+通知记录） in frontend/admin/views/cruise/ShipTicketManagement.vue
+- [X] T082 [P] [US1] 值船文档管理页（列表+上传+预览+版本历史+手动触发提醒） in admin-web/src/views/cruise/CheckInDocumentManagement.vue
+- [X] T083 [P] [US1] 船票管理页（待上传列表+单条上传+批量上传ZIP+上传状态+通知记录） in admin-web/src/views/cruise/ShipTicketManagement.vue
 
 ### 前端 C端页面
 
-- [ ] T084 [US2] 值船指南页（查看/下载值船流程说明文档PDF） in frontend/web/pages/cruise/checkin-guide.vue
-- [ ] T085 [US2] 船票下载页（下载船票PDF + 记录下载时间） in frontend/web/pages/cruise/my-ticket.vue
+- [X] T084 [US2] 值船指南页（查看/下载值船流程说明文档PDF） in web/pages/cruise/checkin-guide.vue
+- [X] T085 [US2] 船票下载页（下载船票PDF + 记录下载时间） in web/pages/cruise/my-ticket.vue
 
-**Checkpoint**: 值船三节点提醒可用，船票上传/下载闭环完成
+**Checkpoint**: ✅ 值船三节点提醒可用，船票上传/下载闭环完成
 
 ### 邮轮核心流程集成测试（Phase 1-4 补充）
 
-- [ ] T085a [P] [US1] 舱房按人计价逻辑单元测试（各序位独立手动定价+可选年龄段差异化定价+边界：1人/4人） in tests/unit/cabin_price_test.go
-- [ ] T085b [P] [US1] 舱房库存预扣并发测试（Redis原子操作+30分钟超时释放+超卖防护） in tests/integration/test_cabin_inventory_concurrent.go
-- [ ] T085c [P] [US2] 邮轮预订流程集成测试（选舱房→填出游人→附加服务→确认订单→库存扣减） in tests/integration/test_cruise_booking_flow.go
-- [ ] T085d [P] [US2] 出游人校验单元测试（主要预订人≥21岁边界+护照有效期恰好6个月边界+紧急联系人必填） in tests/unit/guest_validation_test.go
-- [ ] T085e [P] [US1] 值船提醒跳过逻辑测试（已下载船票→跳过30天/7天提醒+已完成值船→跳过+未下载→正常发送） in tests/integration/test_checkin_reminder_skip.go
-- [ ] T085f [P] [US1] 航次模板批量生成测试（模板→批量实例生成+日期计算+停靠港口继承） in tests/unit/sailing_template_test.go
+- [X] T085a [P] [US1] 舱房按人计价逻辑单元测试（各序位独立手动定价+可选年龄段差异化定价+边界：1人/4人） in tests/unit/cabin_price_test.go
+- [X] T085b [P] [US1] 舱房库存预扣并发测试（Redis原子操作+30分钟超时释放+超卖防护） in tests/integration/test_cabin_inventory_concurrent.go
+- [X] T085c [P] [US2] 邮轮预订流程集成测试（选舱房→填出游人→附加服务→确认订单→库存扣减） in tests/integration/test_cruise_booking_flow.go
+- [X] T085d [P] [US2] 出游人校验单元测试（主要预订人≥21岁边界+护照有效期恰好6个月边界+紧急联系人必填） in tests/unit/guest_validation_test.go
+- [X] T085e [P] [US1] 值船提醒跳过逻辑测试（已下载船票→跳过30天/7天提醒+已完成值船→跳过+未下载→正常发送） in tests/integration/test_checkin_reminder_skip.go
+- [X] T085f [P] [US1] 航次模板批量生成测试（模板→批量实例生成+日期计算+停靠港口继承） in tests/unit/sailing_template_test.go
 
 ---
 

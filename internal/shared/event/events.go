@@ -105,6 +105,13 @@ const (
 	SubjectCouponClaimed  = "coupon.claimed.v1"
 	SubjectCouponUsed     = "coupon.used.v1"
 	SubjectCouponReturned = "coupon.returned.v1"
+
+	// ── Cruise Check-in Events ──
+	// Published by cruise-service when a cabin room is assigned to an order.
+	// Consumed by cruise-service to trigger instant check-in reminders.
+	SubjectCabinAssigned   = "cabin.assigned.v1"
+	SubjectTicketUploaded  = "ticket.uploaded.v1"
+	SubjectCheckinReminder = "checkin.reminder.v1"
 )
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -185,4 +192,33 @@ type SettlementGeneratedPayload struct {
 	PeriodEnd    string `json:"period_end"`
 	PayableAmount float64 `json:"payable_amount"`
 	GeneratedAt  string `json:"generated_at"`
+}
+
+// CabinAssignedPayload is published when a cabin room is assigned to an order.
+type CabinAssignedPayload struct {
+	TenantID     int64  `json:"tenant_id"`
+	OrderID      int64  `json:"order_id"`
+	CabinRoomID  int64  `json:"cabin_room_id"`
+	SailingID    int64  `json:"sailing_id"`
+	RoomNumber   string `json:"room_number"`
+	AssignedAt   string `json:"assigned_at"`
+}
+
+// TicketUploadedPayload is published when a ship ticket is uploaded for an order.
+type TicketUploadedPayload struct {
+	TenantID  int64  `json:"tenant_id"`
+	OrderID   int64  `json:"order_id"`
+	TicketID  int64  `json:"ticket_id"`
+	FileURL   string `json:"file_url"`
+	Version   int    `json:"version"`
+	IsUpdate  bool   `json:"is_update"`
+	UploadedAt string `json:"uploaded_at"`
+}
+
+// CheckinReminderPayload is published when a check-in reminder needs to be sent.
+type CheckinReminderPayload struct {
+	TenantID     int64  `json:"tenant_id"`
+	OrderID      int64  `json:"order_id"`
+	ReminderType string `json:"reminder_type"` // instant, day30, day7
+	ScheduledAt  string `json:"scheduled_at"`
 }

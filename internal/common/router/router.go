@@ -620,6 +620,63 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 		{
 			cruiseOrder.POST("", cruiseOrderH.CreateOrder)
 		}
+
+		// --- Phase 4: 值船流程与船票管理路由 ---
+		// Initialize Phase 4 repositories
+		checkinDocRepo := cruiserepo.NewCheckInDocumentRepository(r.DB)
+		shipTicketRepo := cruiserepo.NewShipTicketRepository(r.DB)
+		checkinReminderRepo := cruiserepo.NewCheckInReminderRepository(r.DB)
+
+		// Initialize Phase 4 services
+		checkinDocSvc := cruiseservice.NewCheckInDocumentService(checkinDocRepo, cruiseShipRepo, r.Logger)
+		shipTicketSvc := cruiseservice.NewShipTicketService(shipTicketRepo, cruiseShipRepo, nil, r.Logger)
+		checkinReminderSvc := cruiseservice.NewCheckInReminderService(checkinReminderRepo, shipTicketRepo, sailingRepo, nil, r.Logger)
+		notifyTemplateSvc := cruiseservice.NewNotificationTemplateService(r.Logger)
+		_ = notifyTemplateSvc // used by event handlers
+
+		// Initialize Phase 4 handlers
+		checkinDocH := cruisehandler.NewCheckInDocumentHandler(checkinDocSvc, r.Logger)
+		shipTicketH := cruisehandler.NewShipTicketHandler(shipTicketSvc, r.Logger)
+		checkinReminderH := cruisehandler.NewCheckInReminderHandler(checkinReminderSvc, r.Logger)
+
+		// Admin: Check-in document management
+		adminCheckinDoc := admin.Group("/checkin-documents")
+		adminCheckinDoc.Use(middleware.RBACAny("cruise:list", "cruise:manage"))
+		{
+			adminCheckinDoc.GET("", checkinDocH.ListDocuments)
+			adminCheckinDoc.GET("/:id", checkinDocH.GetDocument)
+			adminCheckinDoc.POST("", middleware.RBACRequired("cruise:create"), checkinDocH.UploadDocument)
+			adminCheckinDoc.GET("/:id/versions", checkinDocH.ListVersions)
+		}
+
+		// Admin: Ship ticket management
+		adminShipTicket := admin.Group("/ship-tickets")
+		adminShipTicket.Use(middleware.RBACAny("cruise:list", "cruise:manage"))
+		{
+			adminShipTicket.GET("", shipTicketH.ListTickets)
+			adminShipTicket.POST("", middleware.RBACRequired("cruise:create"), shipTicketH.UploadTicket)
+			adminShipTicket.POST("/batch", middleware.RBACRequired("cruise:update"), shipTicketH.UploadBatch)
+			adminShipTicket.GET("/pending", shipTicketH.ListPending)
+		}
+
+		// Admin: Check-in reminder management
+		adminCheckinReminder := admin.Group("/checkin-reminders")
+		adminCheckinReminder.Use(middleware.RBACAny("cruise:list", "cruise:manage"))
+		{
+			adminCheckinReminder.GET("", checkinReminderH.ListReminders)
+			adminCheckinReminder.POST("/trigger", middleware.RBACRequired("cruise:update"), checkinReminderH.TriggerReminders)
+		}
+
+		// C端: 值船指南（可选认证）
+		cruiseC.GET("/checkin-documents", checkinDocH.ListDocuments)
+
+		// C端: 我的船票（需要登录）
+		cruiseMyTickets := v1.Group("/cruise/my-tickets")
+		cruiseMyTickets.Use(middleware.AuthRequired(r.JWTManager))
+		{
+			cruiseMyTickets.GET("", shipTicketH.ListTickets)
+			cruiseMyTickets.GET("/:id/download", shipTicketH.DownloadTicket)
+		}
 	}
 }
 
