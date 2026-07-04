@@ -19,6 +19,8 @@ const (
 	ContextKeyPerms = "perms"
 	// ContextKeyClaims is the Gin context key for the full JWT claims.
 	ContextKeyClaims = "claims"
+	// ContextKeyTenantID is the Gin context key for the tenant ID (multi-tenant support).
+	ContextKeyTenantID = "tenant_id"
 )
 
 // AuthRequired returns middleware that requires a valid JWT access token.
@@ -126,6 +128,18 @@ func GetPermissions(c *gin.Context) []string {
 		}
 	}
 	return nil
+}
+
+// GetTenantID extracts the tenant ID from Gin context.
+// Returns the tenant ID if set by tenant context middleware, otherwise defaults to 1.
+// Phase 7 will implement full RLS-based tenant isolation.
+func GetTenantID(c *gin.Context) int64 {
+	if id, exists := c.Get(ContextKeyTenantID); exists {
+		if tid, ok := id.(int64); ok && tid > 0 {
+			return tid
+		}
+	}
+	return 1 // Default tenant for single-tenant mode
 }
 
 // extractToken gets the JWT token from the Authorization header.

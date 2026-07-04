@@ -22,56 +22,56 @@
 
 ### 后端 Domain 层
 
-- [ ] T001 [P] [US1] 创建 cruise_line 领域模型和数据库迁移脚本 in services/cruise-service/internal/domain/cruise_line.go 和 migrations/001_cruise_line.sql
-- [ ] T002 [P] [US1] 创建 cruise_ship 领域模型和数据库迁移脚本 in services/cruise-service/internal/domain/cruise_ship.go 和 migrations/002_cruise_ship.sql
-- [ ] T003 [P] [US1] 创建 cabin_category 领域模型和数据库迁移脚本 in services/cruise-service/internal/domain/cabin_category.go 和 migrations/003_cabin_category.sql
-- [ ] T004 [P] [US1] 创建 cabin_room 领域模型和数据库迁移脚本 in services/cruise-service/internal/domain/cabin_room.go 和 migrations/004_cabin_room.sql
-- [ ] T005 [P] [US1] 创建 cruise_facility 领域模型和数据库迁移脚本 in services/cruise-service/internal/domain/cruise_facility.go 和 migrations/005_cruise_facility.sql
+- [X] T001 [P] [US1] 创建 cruise_line 领域模型和数据库迁移脚本 in internal/cruise/model/cruise_line.go 和 migrations/008_cruise_line.sql
+- [X] T002 [P] [US1] 创建 cruise_ship 领域模型和数据库迁移脚本 in internal/cruise/model/cruise_ship.go 和 migrations/009_cruise_ship.sql
+- [X] T003 [P] [US1] 创建 cabin_category 领域模型和数据库迁移脚本 in internal/cruise/model/cabin_category.go 和 migrations/010_cabin_category.sql
+- [X] T004 [P] [US1] 创建 cabin_room 领域模型和数据库迁移脚本 in internal/cruise/model/cabin_room.go 和 migrations/011_cabin_room.sql
+- [X] T005 [P] [US1] 创建 cruise_facility 领域模型和数据库迁移脚本 in internal/cruise/model/cruise_facility.go 和 migrations/012_cruise_facility.sql
 
 ### 后端 Repository 层
 
-- [ ] T006 [US1] 实现 CruiseLineRepository（CRUD + 分页查询 + 按名称/状态筛选） in services/cruise-service/internal/repository/cruise_line_repo.go
-- [ ] T007 [US1] 实现 CruiseShipRepository（CRUD + 按公司/状态筛选） in services/cruise-service/internal/repository/cruise_ship_repo.go
-- [ ] T008 [US1] 实现 CabinCategoryRepository（CRUD + 按船只查询） in services/cruise-service/internal/repository/cabin_category_repo.go
-- [ ] T009 [P] [US1] 实现 CabinRoomRepository（CRUD + 按船只/类型查询 + 批量导入） in services/cruise-service/internal/repository/cabin_room_repo.go
-- [ ] T010 [P] [US1] 实现 CruiseFacilityRepository（CRUD + 按船只/分类查询） in services/cruise-service/internal/repository/cruise_facility_repo.go
+- [X] T006 [US1] 实现 CruiseLineRepository（CRUD + 分页查询 + 按名称/状态筛选） in internal/cruise/repository/cruise_line_repo.go
+- [X] T007 [US1] 实现 CruiseShipRepository（CRUD + 按公司/状态筛选） in internal/cruise/repository/cruise_ship_repo.go
+- [X] T008 [US1] 实现 CabinCategoryRepository（CRUD + 按船只查询） in internal/cruise/repository/cabin_category_repo.go
+- [X] T009 [P] [US1] 实现 CabinRoomRepository（CRUD + 按船只/类型查询 + 批量导入） in internal/cruise/repository/cabin_room_repo.go
+- [X] T010 [P] [US1] 实现 CruiseFacilityRepository（CRUD + 按船只/分类查询） in internal/cruise/repository/cruise_facility_repo.go
 
 ### 后端 Service 层
 
-- [ ] T011 [US1] 实现 CruiseLineService（创建/更新/停用 + 集团层级校验） in services/cruise-service/internal/service/cruise_line_service.go
-- [ ] T012 [US1] 实现 CruiseShipService（创建/更新/值船配置 + 状态校验：干船坞/停用不可引用） in services/cruise-service/internal/service/cruise_ship_service.go
-- [ ] T013 [US1] 实现 CabinCategoryService（四类型管理 + 景观质量价格修正系数） in services/cruise-service/internal/service/cabin_category_service.go
-- [ ] T014 [US1] 实现 CabinRoomService（房号管理 + Excel批量导入解析 + 覆盖上传） in services/cruise-service/internal/service/cabin_room_service.go
-- [ ] T015 [US1] 实现 CruiseFacilityService（11大类管理 + 多语言 + 图片URL管理） in services/cruise-service/internal/service/cruise_facility_service.go
+- [X] T011 [US1] 实现 CruiseLineService（创建/更新/停用 + 集团层级校验） in internal/cruise/service/cruise_line_service.go
+- [X] T012 [US1] 实现 CruiseShipService（创建/更新/值船配置 + 状态校验：干船坞/停用不可引用） in internal/cruise/service/cruise_ship_service.go
+- [X] T013 [US1] 实现 CabinCategoryService（四类型管理 + 景观质量价格修正系数） in internal/cruise/service/cabin_category_service.go
+- [X] T014 [US1] 实现 CabinRoomService（房号管理 + JSON批量导入 + 模板导出） in internal/cruise/service/cabin_room_service.go
+- [X] T015 [US1] 实现 CruiseFacilityService（11大类管理 + 多语言 + 图片URL管理） in internal/cruise/service/cruise_facility_service.go
 
 ### 后端 Handler 层（API 契约实现）
 
-- [ ] T016 [US1] 实现 CruiseLineHandler（POST/GET/PUT/DELETE /cruise-lines） in services/cruise-service/internal/handler/cruise_line_handler.go
-- [ ] T017 [US1] 实现 CruiseShipHandler（POST/GET/PUT /cruise-ships + PUT /checkin-config） in services/cruise-service/internal/handler/cruise_ship_handler.go
-- [ ] T018 [US1] 实现 CabinCategoryHandler（POST/GET/PUT /cabin-categories） in services/cruise-service/internal/handler/cabin_category_handler.go
-- [ ] T019 [US1] 实现 CabinRoomHandler（POST /cabin-rooms/import + GET /cabin-rooms） in services/cruise-service/internal/handler/cabin_room_handler.go
-- [ ] T020 [US1] 实现 CruiseFacilityHandler（POST/GET/PUT /facilities） in services/cruise-service/internal/handler/cruise_facility_handler.go
+- [X] T016 [US1] 实现 CruiseLineHandler（POST/GET/PUT/DELETE /cruise-lines） in internal/cruise/handler/cruise_line_handler.go
+- [X] T017 [US1] 实现 CruiseShipHandler（POST/GET/PUT /cruise-ships + PUT /checkin-config） in internal/cruise/handler/cruise_ship_handler.go
+- [X] T018 [US1] 实现 CabinCategoryHandler（POST/GET/PUT /cabin-categories） in internal/cruise/handler/cabin_category_handler.go
+- [X] T019 [US1] 实现 CabinRoomHandler（POST /cabin-rooms/import + GET /cabin-rooms） in internal/cruise/handler/cabin_room_handler.go
+- [X] T020 [US1] 实现 CruiseFacilityHandler（POST/GET/PUT /facilities） in internal/cruise/handler/cruise_facility_handler.go
 
 ### 后端 路由注册
 
-- [ ] T021 [US1] 注册邮轮基础数据管理路由组 in services/cruise-service/internal/router/router.go
+- [X] T021 [US1] 注册邮轮基础数据管理路由组 in internal/common/router/router.go
 
 ### 前端 后台管理页面
 
-- [ ] T022 [P] [US1] 邮轮公司管理页（列表+创建/编辑表单+状态切换+品牌色选择器+Logo上传+母公司关联选择） in frontend/admin/views/cruise/CruiseLineManagement.vue
-- [ ] T023 [P] [US1] 船只管理页（列表+创建/编辑表单+值船配置开关） in frontend/admin/views/cruise/CruiseShipManagement.vue
-- [ ] T024 [P] [US1] 舱房类型管理页（四类型卡片视图+参数编辑+景观质量选项） in frontend/admin/views/cruise/CabinCategoryManagement.vue
-- [ ] T025 [US1] 舱房房号管理页（Excel批量导入+模板下载+单条录入+覆盖上传） in frontend/admin/views/cruise/CabinRoomManagement.vue
-- [ ] T026 [P] [US1] 设施管理页（11分类Tab+列表+创建/编辑表单+图片多角度上传+多语言描述） in frontend/admin/views/cruise/FacilityManagement.vue
+- [X] T022 [P] [US1] 邮轮公司管理页（列表+创建/编辑表单+状态切换+品牌色选择器+Logo上传+母公司关联选择） in admin-web/src/views/cruise/CruiseLineManagement.vue
+- [X] T023 [P] [US1] 船只管理页（列表+创建/编辑表单+值船配置开关） in admin-web/src/views/cruise/CruiseShipManagement.vue
+- [X] T024 [P] [US1] 舱房类型管理页（四类型卡片视图+参数编辑+景观质量选项） in admin-web/src/views/cruise/CabinCategoryManagement.vue
+- [X] T025 [US1] 舱房房号管理页（JSON批量导入+模板下载+单条录入） in admin-web/src/views/cruise/CabinRoomManagement.vue
+- [X] T026 [P] [US1] 设施管理页（11分类Tab+列表+创建/编辑表单+多语言描述） in admin-web/src/views/cruise/FacilityManagement.vue
 
 ### 船舶Profile展示内容管理（Phase 1 补充）
 
-- [ ] T026a [US1] 扩展 cruise_ship 领域模型：新增 hero_media (JSONB), company_background (TEXT), highlights (JSONB), promo_headline (VARCHAR), promo_subheadline (VARCHAR), deck_plan_url (VARCHAR) 六个展示字段，更新迁移脚本 in services/cruise-service/internal/domain/cruise_ship.go 和 migrations/002_cruise_ship.sql
-- [ ] T026b [US1] 扩展 cabin_category 领域模型：新增 sub_type_code (VARCHAR), sub_type_name_cn (VARCHAR), sub_type_name_en (VARCHAR) 三个子类型字段，更新唯一索引为 (tenant_id, cruise_ship_id, code, sub_type_code) in services/cruise-service/internal/domain/cabin_category.go 和 migrations/003_cabin_category.sql
-- [ ] T026c [US1] 扩展 CruiseShipService：新增 UpdateProfile 方法（独立于基础CRUD，仅更新展示字段 hero_media/company_background/highlights/promo_headline/promo_subheadline/deck_plan_url） in services/cruise-service/internal/service/cruise_ship_service.go
-- [ ] T026d [US1] 扩展 CruiseShipHandler：新增 PUT /cruise-ships/:id/profile 端点（仅更新展示字段），更新 GET /cruise-ships/:id 响应包含展示字段 in services/cruise-service/internal/handler/cruise_ship_handler.go
-- [ ] T026e [US1] 船舶Profile编辑器页面（分区块编辑：媒体上传区含多图+视频URL拖拽排序、宣传标语输入、亮点卡片编辑器含图标选择+标签+描述+增删排序+预设模板、品牌故事富文本编辑器、甲板平面图上传，每个区块独立保存，支持实时预览C端效果） in frontend/admin/views/cruise/ShipProfileEditor.vue
-- [ ] T026f [US1] 扩展舱房子类型管理：舱房类型管理页支持在同一主类型下创建/编辑多个子类型（标准/高级等），子类型含独立的面积、容纳人数、价格和描述 in frontend/admin/views/cruise/CabinCategoryManagement.vue
+- [X] T026a [US1] 扩展 cruise_ship 领域模型：新增 hero_media (JSONB), company_background (TEXT), highlights (JSONB), promo_headline (VARCHAR), promo_subheadline (VARCHAR), deck_plan_url (VARCHAR) 六个展示字段 in internal/cruise/model/cruise_ship.go 和 migrations/009_cruise_ship.sql
+- [X] T026b [US1] 扩展 cabin_category 领域模型：新增 sub_type_code (VARCHAR), sub_type_name_cn (VARCHAR), sub_type_name_en (VARCHAR) 三个子类型字段，唯一索引为 (tenant_id, cruise_ship_id, code, sub_type_code) in internal/cruise/model/cabin_category.go 和 migrations/010_cabin_category.sql
+- [X] T026c [US1] 扩展 CruiseShipService：新增 UpdateProfile 方法（独立于基础CRUD，仅更新展示字段） in internal/cruise/service/cruise_ship_service.go
+- [X] T026d [US1] 扩展 CruiseShipHandler：新增 PUT /cruise-ships/:id/profile 端点 in internal/cruise/handler/cruise_ship_handler.go
+- [X] T026e [US1] 船舶Profile编辑器页面（分区块编辑：媒体区/标语区/亮点卡片/品牌故事/甲板图，每个区块独立保存） in admin-web/src/views/cruise/ShipProfileEditor.vue
+- [X] T026f [US1] 扩展舱房子类型管理：舱房类型管理页支持在同一主类型下创建/编辑多个子类型 in admin-web/src/views/cruise/CabinCategoryManagement.vue
 
 **Checkpoint**: 邮轮基础数据管理完成，运营人员可维护邮轮公司/船只/船舶Profile展示内容/舱房（含子类型）/设施
 

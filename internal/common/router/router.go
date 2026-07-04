@@ -28,6 +28,9 @@ import (
 	"github.com/travel-booking/server/internal/common/middleware"
 	"github.com/travel-booking/server/internal/common/response"
 	"github.com/travel-booking/server/internal/common/service"
+	cruisehandler "github.com/travel-booking/server/internal/cruise/handler"
+	cruiserepo "github.com/travel-booking/server/internal/cruise/repository"
+	cruiseservice "github.com/travel-booking/server/internal/cruise/service"
 	orderhandler "github.com/travel-booking/server/internal/order/handler"
 	orderrepo "github.com/travel-booking/server/internal/order/repository"
 	orderservice "github.com/travel-booking/server/internal/order/service"
@@ -455,6 +458,85 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 		{
 			adminUpload.POST("/image", uploadH.UploadImage)
 			adminUpload.POST("/sts-token", uploadH.GetSTSToken)
+		}
+
+		// --- Cruise domain routes (Phase 1) ---
+		// Initialize cruise repositories
+		cruiseLineRepo := cruiserepo.NewCruiseLineRepository(r.DB)
+		cruiseShipRepo := cruiserepo.NewCruiseShipRepository(r.DB)
+		cabinCatRepo := cruiserepo.NewCabinCategoryRepository(r.DB)
+		cabinRoomRepo := cruiserepo.NewCabinRoomRepository(r.DB)
+		cruiseFacilityRepo := cruiserepo.NewCruiseFacilityRepository(r.DB)
+
+		// Initialize cruise services
+		cruiseLineSvc := cruiseservice.NewCruiseLineService(cruiseLineRepo, r.Logger)
+		cruiseShipSvc := cruiseservice.NewCruiseShipService(cruiseShipRepo, cruiseLineRepo, r.Logger)
+		cabinCatSvc := cruiseservice.NewCabinCategoryService(cabinCatRepo, cruiseShipRepo, r.Logger)
+		cabinRoomSvc := cruiseservice.NewCabinRoomService(cabinRoomRepo, cruiseShipRepo, cabinCatRepo, r.Logger)
+		cruiseFacilitySvc := cruiseservice.NewCruiseFacilityService(cruiseFacilityRepo, cruiseShipRepo, r.Logger)
+
+		// Initialize cruise handlers
+		cruiseLineH := cruisehandler.NewCruiseLineHandler(cruiseLineSvc, r.Logger)
+		cruiseShipH := cruisehandler.NewCruiseShipHandler(cruiseShipSvc, r.Logger)
+		cabinCatH := cruisehandler.NewCabinCategoryHandler(cabinCatSvc, r.Logger)
+		cabinRoomH := cruisehandler.NewCabinRoomHandler(cabinRoomSvc, r.Logger)
+		cruiseFacilityH := cruisehandler.NewCruiseFacilityHandler(cruiseFacilitySvc, r.Logger)
+
+		// Cruise line management
+		adminCruiseLine := admin.Group("/cruise-lines")
+		adminCruiseLine.Use(middleware.RBACAny("cruise:list", "cruise:manage"))
+		{
+			adminCruiseLine.GET("", cruiseLineH.ListCruiseLines)
+			adminCruiseLine.GET("/:id", cruiseLineH.GetCruiseLine)
+			adminCruiseLine.POST("", middleware.RBACRequired("cruise:create"), cruiseLineH.CreateCruiseLine)
+			adminCruiseLine.PUT("/:id", middleware.RBACRequired("cruise:update"), cruiseLineH.UpdateCruiseLine)
+			adminCruiseLine.DELETE("/:id", middleware.RBACRequired("cruise:manage"), cruiseLineH.DeleteCruiseLine)
+		}
+
+		// Cruise ship management
+		adminCruiseShip := admin.Group("/cruise-ships")
+		adminCruiseShip.Use(middleware.RBACAny("cruise:list", "cruise:manage"))
+		{
+			adminCruiseShip.GET("", cruiseShipH.ListCruiseShips)
+			adminCruiseShip.GET("/:id", cruiseShipH.GetCruiseShip)
+			adminCruiseShip.POST("", middleware.RBACRequired("cruise:create"), cruiseShipH.CreateCruiseShip)
+			adminCruiseShip.PUT("/:id", middleware.RBACRequired("cruise:update"), cruiseShipH.UpdateCruiseShip)
+			adminCruiseShip.PUT("/:id/checkin-config", middleware.RBACRequired("cruise:update"), cruiseShipH.UpdateCheckinConfig)
+			adminCruiseShip.PUT("/:id/profile", middleware.RBACRequired("cruise:update"), cruiseShipH.UpdateProfile)
+		}
+
+		// Cabin category management
+		adminCabinCat := admin.Group("/cabin-categories")
+		adminCabinCat.Use(middleware.RBACAny("cruise:list", "cruise:manage"))
+		{
+			adminCabinCat.GET("", cabinCatH.ListCabinCategories)
+			adminCabinCat.GET("/:id", cabinCatH.GetCabinCategory)
+			adminCabinCat.POST("", middleware.RBACRequired("cruise:create"), cabinCatH.CreateCabinCategory)
+			adminCabinCat.PUT("/:id", middleware.RBACRequired("cruise:update"), cabinCatH.UpdateCabinCategory)
+			adminCabinCat.DELETE("/:id", middleware.RBACRequired("cruise:manage"), cabinCatH.DeleteCabinCategory)
+		}
+
+		// Cabin room management
+		adminCabinRoom := admin.Group("/cabin-rooms")
+		adminCabinRoom.Use(middleware.RBACAny("cruise:list", "cruise:manage"))
+		{
+			adminCabinRoom.GET("", cabinRoomH.ListCabinRooms)
+			adminCabinRoom.GET("/:id", cabinRoomH.GetCabinRoom)
+			adminCabinRoom.POST("", middleware.RBACRequired("cruise:create"), cabinRoomH.CreateCabinRoom)
+			adminCabinRoom.POST("/import", middleware.RBACRequired("cruise:update"), cabinRoomH.ImportCabinRooms)
+			adminCabinRoom.GET("/export", cabinRoomH.ExportCabinRooms)
+			adminCabinRoom.DELETE("/:id", middleware.RBACRequired("cruise:manage"), cabinRoomH.DeleteCabinRoom)
+		}
+
+		// Cruise facility management
+		adminFacility := admin.Group("/facilities")
+		adminFacility.Use(middleware.RBACAny("cruise:list", "cruise:manage"))
+		{
+			adminFacility.GET("", cruiseFacilityH.ListFacilities)
+			adminFacility.GET("/:id", cruiseFacilityH.GetFacility)
+			adminFacility.POST("", middleware.RBACRequired("cruise:create"), cruiseFacilityH.CreateFacility)
+			adminFacility.PUT("/:id", middleware.RBACRequired("cruise:update"), cruiseFacilityH.UpdateFacility)
+			adminFacility.DELETE("/:id", middleware.RBACRequired("cruise:manage"), cruiseFacilityH.DeleteFacility)
 		}
 	}
 }
