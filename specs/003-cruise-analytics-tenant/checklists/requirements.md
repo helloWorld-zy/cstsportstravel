@@ -32,6 +32,6 @@
 ## Notes
 
 - All items pass validation. Spec is ready for `/speckit-clarify` or `/speckit-plan`.
-- FR-224 舱房按人计价逻辑（第3/4人优惠）已在Requirements和Acceptance Scenarios中明确描述。
+- FR-224 舱房按人计价逻辑（各序位手动定价+可选年龄段差异化定价）已在Requirements和Acceptance Scenarios中明确描述。
 - FR-211至FR-218 覆盖值船流程说明文档、船票上传分发、提醒通知三个完整节点。
 - FR-242至FR-244 明确定义多租户RLS策略和资源配额。

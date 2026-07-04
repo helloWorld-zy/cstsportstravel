@@ -187,7 +187,7 @@
 批量导入舱房房号（Excel上传）
 
 ### PUT /cabin-prices
-配置舱房价格（按航次×舱房类型×客人序位）
+配置舱房价格（按航次×舱房类型×客人序位，各序位价格手动设置）
 
 **Request Body**:
 ```json
@@ -197,14 +197,32 @@
   "prices": [
     { "guest_ordinal": 1, "price_cents": 500000, "tax_cents": 50000, "service_fee_cents": 20000 },
     { "guest_ordinal": 2, "price_cents": 500000, "tax_cents": 50000, "service_fee_cents": 20000 },
-    { "guest_ordinal": 3, "price_cents": 250000, "tax_cents": 25000, "service_fee_cents": 10000 },
-    { "guest_ordinal": 4, "price_cents": 150000, "tax_cents": 15000, "service_fee_cents": 6000 }
+    { "guest_ordinal": 3, "price_cents": 300000, "tax_cents": 30000, "service_fee_cents": 12000 },
+    { "guest_ordinal": 4, "price_cents": 300000, "tax_cents": 30000, "service_fee_cents": 12000 }
+  ],
+  "age_range_prices": [
+    {
+      "guest_ordinal": 2,
+      "ranges": [
+        { "age_min": 0, "age_max": 2, "price_cents": 50000, "tax_cents": 50000, "service_fee_cents": 0, "label": "婴儿" },
+        { "age_min": 3, "age_max": 11, "price_cents": 250000, "tax_cents": 25000, "service_fee_cents": 10000, "label": "儿童" }
+      ]
+    },
+    {
+      "guest_ordinal": 3,
+      "ranges": [
+        { "age_min": 0, "age_max": 2, "price_cents": 50000, "tax_cents": 50000, "service_fee_cents": 0, "label": "婴儿" },
+        { "age_min": 3, "age_max": 11, "price_cents": 150000, "tax_cents": 15000, "service_fee_cents": 6000, "label": "儿童" }
+      ]
+    }
   ]
 }
 ```
 
+> `age_range_prices` 为可选字段，仅在船方做促销活动时需要配置。未配置时各年龄段价格与 `prices` 中的默认价格相同。
+
 ### GET /cabin-prices?sailing_id=X&cabin_category_id=Y
-获取舱房价格（含第3/4人优惠）
+获取舱房价格（含各序位价格和可选年龄段差异化定价）
 
 ## 值船文档管理
 
@@ -342,9 +360,15 @@
 ```json
 {
   "cabin_category_id": 1,
-  "guest_count": 3
+  "guests": [
+    { "ordinal": 1 },
+    { "ordinal": 2, "age": 35 },
+    { "ordinal": 3, "age": 8 }
+  ]
 }
 ```
+
+> `age` 字段为可选，仅在启用了年龄段差异化定价时需要传入。未传入时使用该序位的默认价格。
 
 **Response**:
 ```json
@@ -354,11 +378,11 @@
     "cabin_category_id": 1,
     "guests": [
       { "ordinal": 1, "price_cents": 500000, "tax_cents": 50000, "service_fee_cents": 20000 },
-      { "ordinal": 2, "price_cents": 500000, "tax_cents": 50000, "service_fee_cents": 20000 },
-      { "ordinal": 3, "price_cents": 250000, "tax_cents": 25000, "service_fee_cents": 10000 }
+      { "ordinal": 2, "price_cents": 500000, "tax_cents": 50000, "service_fee_cents": 20000, "age_range_label": null },
+      { "ordinal": 3, "price_cents": 150000, "tax_cents": 15000, "service_fee_cents": 6000, "age_range_label": "儿童" }
     ],
-    "total_cents": 905000,
-    "total_display": "¥9,050.00"
+    "total_cents": 835000,
+    "total_display": "¥8,350.00"
   },
   "trace_id": "abc123"
 }

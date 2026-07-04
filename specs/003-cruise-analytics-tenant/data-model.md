@@ -145,21 +145,45 @@
 | sailing_id | BIGINT NOT NULL | 是 | 航次ID |
 | cabin_category_id | BIGINT NOT NULL | 是 | 舱房类型ID |
 | guest_ordinal | SMALLINT | 是 | 第几位客人(1/2/3/4) |
-| price_cents | BIGINT | 是 | 人均价格（分） |
-| tax_cents | BIGINT | 否 | 税费（分） |
-| service_fee_cents | BIGINT | 否 | 服务费（分） |
-| is_infant | BOOLEAN | 否 | 是否婴儿价格（2岁以下） |
+| price_cents | BIGINT | 是 | 人均价格（分），运营人员手动设置 |
+| tax_cents | BIGINT | 否 | 税费（分），运营人员手动设置 |
+| service_fee_cents | BIGINT | 否 | 服务费（分），运营人员手动设置 |
 | created_at | TIMESTAMPTZ | 是 | |
 | updated_at | TIMESTAMPTZ | 是 | |
 
 **索引**: `uk_cabin_price_sailing_cat_guest(tenant_id, sailing_id, cabin_category_id, guest_ordinal)` UNIQUE
 
 **计价逻辑说明**:
-- `guest_ordinal=1`: 第1人标准价格
-- `guest_ordinal=2`: 第2人标准价格（通常与第1人相同）
-- `guest_ordinal=3`: 第3人折扣价格（通常为标准价的50%-75%）
-- `guest_ordinal=4`: 第4人折扣价格（通常为标准价的25%-50%）
-- `is_infant=true`: 2岁以下婴儿仅收取税费
+- `guest_ordinal=1`: 第1人价格（运营人员手动设置）
+- `guest_ordinal=2`: 第2人价格（运营人员手动设置）
+- `guest_ordinal=3`: 第3人价格（运营人员手动设置）
+- `guest_ordinal=4`: 第4人价格（运营人员手动设置）
+- 各序位价格独立配置，不使用预设折扣比例或公式
+
+### cabin_price_age_range（舱房按年龄段差异化定价 — 可选）
+
+> 仅在船方做促销活动时启用，用于为第2/3/4人配置不同年龄段的价格。正常情况下不启用此表，所有年龄段价格相同。
+
+| 字段 | 类型 | 必填 | 说明 |
+|------|------|------|------|
+| id | BIGSERIAL PK | 是 | 主键 |
+| tenant_id | BIGINT NOT NULL | 是 | 租户ID |
+| cabin_price_id | BIGINT NOT NULL | 是 | 关联 cabin_price.id（guest_ordinal 必须为 2/3/4） |
+| age_min | SMALLINT | 是 | 年龄下限（含） |
+| age_max | SMALLINT | 是 | 年龄上限（含） |
+| price_cents | BIGINT | 是 | 该年龄段人均价格（分） |
+| tax_cents | BIGINT | 否 | 该年龄段税费（分） |
+| service_fee_cents | BIGINT | 否 | 该年龄段服务费（分） |
+| label | VARCHAR(50) | 否 | 档位标签（如"成人""儿童""婴儿"） |
+| created_at | TIMESTAMPTZ | 是 | |
+| updated_at | TIMESTAMPTZ | 是 | |
+
+**索引**: `idx_cabin_price_age_range(tenant_id, cabin_price_id, age_min, age_max)`
+
+**使用说明**:
+- 当 `cabin_price_age_range` 中存在记录时，系统根据出游人年龄匹配对应档位价格
+- 当未匹配到任何年龄段记录时，回退到 `cabin_price` 中该序位的默认价格
+- 此表仅用于船方促销活动场景（如"儿童半价""婴儿仅收税费"等），正常运营时所有年龄段价格相同
 
 ### cabin_inventory（舱房库存 — 航次×舱房类型矩阵）
 

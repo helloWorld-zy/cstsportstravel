@@ -87,7 +87,7 @@
 
 - [ ] T027 [P] [US1] 创建 sailing 领域模型和数据库迁移脚本 in services/cruise-service/internal/domain/sailing.go 和 migrations/006_sailing.sql
 - [ ] T028 [P] [US1] 创建 port_of_call 领域模型和数据库迁移脚本 in services/cruise-service/internal/domain/port_of_call.go 和 migrations/007_port_of_call.sql
-- [ ] T029 [P] [US1] 创建 cabin_price 领域模型（按人计价：guest_ordinal 1/2/3/4） in services/cruise-service/internal/domain/cabin_price.go 和 migrations/008_cabin_price.sql
+- [ ] T029 [P] [US1] 创建 cabin_price 领域模型（按人计价：guest_ordinal 1/2/3/4，各序位价格手动设置）+ cabin_price_age_range 领域模型（可选年龄段差异化定价） in services/cruise-service/internal/domain/cabin_price.go 和 migrations/008_cabin_price.sql
 - [ ] T030 [P] [US1] 创建 cabin_inventory 领域模型（航次×舱房类型矩阵 + generated column available_count） in services/cruise-service/internal/domain/cabin_inventory.go 和 migrations/009_cabin_inventory.sql
 
 ### 后端 Repository 层
@@ -100,7 +100,7 @@
 ### 后端 Service 层
 
 - [ ] T035 [US1] 实现 SailingService（航次CRUD + 停靠港口明细管理 + 航次模板 + 状态流转：计划中→销售中→即将出航→已完成/取消） in services/cruise-service/internal/service/sailing_service.go
-- [ ] T036 [US1] 实现 CabinPriceService（按人计价配置 + 第3/4人折扣逻辑 + 税费/服务费分项） in services/cruise-service/internal/service/cabin_price_service.go
+- [ ] T036 [US1] 实现 CabinPriceService（按人计价配置 + 各序位手动定价 + 可选年龄段差异化定价 + 税费/服务费分项） in services/cruise-service/internal/service/cabin_price_service.go
 - [ ] T037 [US1] 实现 CabinInventoryService（库存矩阵管理 + 预扣机制 + 30分钟超时自动释放 + 航次取消批量释放） in services/cruise-service/internal/service/cabin_inventory_service.go
 
 ### 后端 Handler 层
@@ -116,7 +116,7 @@
 ### 前端 后台管理页面
 
 - [ ] T042 [US1] 航次管理页（列表+创建/编辑表单+停靠港口明细编辑器+排序+航次模板创建和批量生成） in frontend/admin/views/cruise/SailingManagement.vue
-- [ ] T043 [US1] 舱房价格配置页（按航次×舱房类型×客人序位配置四行价格+税费+服务费） in frontend/admin/views/cruise/CabinPriceConfig.vue
+- [ ] T043 [US1] 舱房价格配置页（按航次×舱房类型×客人序位配置四行价格+税费+服务费+可选年龄段差异化定价） in frontend/admin/views/cruise/CabinPriceConfig.vue
 - [ ] T044 [US1] 库存矩阵视图（航次×舱房类型二维表格，实时显示可用/已售/预留/维护数量） in frontend/admin/views/cruise/CabinInventoryMatrix.vue
 
 **Checkpoint**: 航次管理完成，库存矩阵可用，按人计价逻辑就绪
@@ -135,7 +135,7 @@
 - [ ] T046 [US2] 实现航次日历API（日历视图数据：日期→起价+库存状态） in services/cruise-service/internal/handler/cruise_search_handler.go
 - [ ] T047 [US2] 实现邮轮详情API（船只参数+展示字段hero_media/highlights/company_background/promo标语+设施分类导航+甲板平面图+可预订航次列表） in services/cruise-service/internal/handler/cruise_search_handler.go
 - [ ] T048 [US2] 实现舱房对比API（按主类型分组的子类型面积/窗户/床型/容纳人数/设施/起价对比） in services/cruise-service/internal/handler/cruise_search_handler.go
-- [ ] T049 [US2] 实现实时价格计算API（按人计价：第1/2人标准价+第3/4人折扣价+税费+服务费） in services/cruise-service/internal/handler/cruise_search_handler.go
+- [ ] T049 [US2] 实现实时价格计算API（按人计价：各序位独立价格+可选年龄段匹配+税费+服务费） in services/cruise-service/internal/handler/cruise_search_handler.go
 
 ### 后端 邮轮预订流程
 
@@ -163,7 +163,7 @@
 - [ ] T061 [US2] 航次详情页（Day-by-Day时间轴+航线地图+舱房子类型对比卡片+选择入住人数） in frontend/web/pages/cruise/sailing-detail.vue
 - [ ] T061a [P] [US2] CabinComparison组件（按主类型分组展示子类型卡片并排对比：子类型名称+实景图+面积+窗户/阳台类型+床型配置+容纳人数+设施清单+起价，选择子类型后选入住人数实时更新总价） in frontend/web/components/cruise/CabinComparison.vue
 - [ ] T062 [US2] 邮轮预订流程页（选舱房→填出游人含护照→选附加服务→确认支付） in frontend/web/pages/cruise/booking.vue
-- [ ] T063 [US2] 舱房价格计算组件（实时更新总价：按人计价+第3/4人优惠+税费+服务费） in frontend/web/components/cruise/PriceCalculator.vue
+- [ ] T063 [US2] 舱房价格计算组件（实时更新总价：按人计价+各序位独立价格+可选年龄段匹配+税费+服务费） in frontend/web/components/cruise/PriceCalculator.vue
 
 ### 前端 微信小程序
 
@@ -228,7 +228,7 @@
 
 ### 邮轮核心流程集成测试（Phase 1-4 补充）
 
-- [ ] T085a [P] [US1] 舱房按人计价逻辑单元测试（第1/2人标准价+第3/4人折扣价+婴儿仅税费+边界：1人/4人） in tests/unit/cabin_price_test.go
+- [ ] T085a [P] [US1] 舱房按人计价逻辑单元测试（各序位独立手动定价+可选年龄段差异化定价+边界：1人/4人） in tests/unit/cabin_price_test.go
 - [ ] T085b [P] [US1] 舱房库存预扣并发测试（Redis原子操作+30分钟超时释放+超卖防护） in tests/integration/test_cabin_inventory_concurrent.go
 - [ ] T085c [P] [US2] 邮轮预订流程集成测试（选舱房→填出游人→附加服务→确认订单→库存扣减） in tests/integration/test_cruise_booking_flow.go
 - [ ] T085d [P] [US2] 出游人校验单元测试（主要预订人≥21岁边界+护照有效期恰好6个月边界+紧急联系人必填） in tests/unit/guest_validation_test.go

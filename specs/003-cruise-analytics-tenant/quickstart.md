@@ -46,7 +46,7 @@ curl -X POST http://localhost:8080/api/v1/cruise/cabin-categories \
 
 curl -X PUT http://localhost:8080/api/v1/cruise/cabin-prices \
   -H "Authorization: Bearer $TOKEN" \
-  -d '{"sailing_id":1,"cabin_category_id":1,"prices":[{"guest_ordinal":1,"price_cents":500000},{"guest_ordinal":3,"price_cents":250000}]}'
+  -d '{"sailing_id":1,"cabin_category_id":1,"prices":[{"guest_ordinal":1,"price_cents":500000,"tax_cents":50000,"service_fee_cents":20000},{"guest_ordinal":2,"price_cents":500000,"tax_cents":50000,"service_fee_cents":20000},{"guest_ordinal":3,"price_cents":300000,"tax_cents":30000,"service_fee_cents":12000},{"guest_ordinal":4,"price_cents":300000,"tax_cents":30000,"service_fee_cents":12000}]}'
 
 # 5. 上传值船文档
 curl -X POST http://localhost:8080/api/v1/cruise/checkin-documents \
@@ -72,13 +72,13 @@ curl "http://localhost:8080/api/v1/cruise/sailings/1/cabin-comparison"
 # 3. 实时计算价格（3人入住阳台房）
 curl -X POST "http://localhost:8080/api/v1/cruise/sailings/1/calculate-price" \
   -H "Content-Type: application/json" \
-  -d '{"cabin_category_id":1,"guest_count":3}'
+  -d '{"cabin_category_id":1,"guests":[{"ordinal":1},{"ordinal":2,"age":35},{"ordinal":3,"age":8}]}'
 ```
 
 **预期结果**:
 - 搜索返回符合条件的航次列表
 - 舱房对比返回四种类型的面积/设施/价格数据
-- 价格计算返回第1/2人标准价 + 第3人折扣价，总价正确
+- 价格计算返回各序位独立配置的价格，总价正确
 
 ### V3: 值船提醒三节点
 
