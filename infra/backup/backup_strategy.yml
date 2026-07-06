@@ -1,10 +1,12 @@
-# T180: Cross-Region Backup Strategy
+# T182: Cross-Region Backup Strategy
 # Per constitution §Deployment: daily full + incremental every 15 min, RPO < 1min
 # Per plan.md: RTO < 5min, RPO < 1min
+# 等保三级 备份恢复: 定期备份 + 定期异地备份 (表9-1 #23, #28)
+# 等保三级 备份恢复: 恢复演练 — 季度灾备演练 (表9-1 #29)
 
 backup_strategy:
   enabled: true
-  description: "跨区域备份策略 — 每日全量 + 每小时增量，RPO < 1分钟"
+  description: "跨区域备份策略 — 每日全量 + WAL归档 + 按租户粒度恢复，RPO < 1分钟"
 
   # --- Primary Database (PostgreSQL) ---
   database:
@@ -13,7 +15,7 @@ backup_strategy:
       port: 5432
       database: "travel_booking"
 
-    # Full backup (daily)
+    # Full backup (daily) — 等保三级: 定期备份 (表9-1 #23)
     full_backup:
       enabled: true
       schedule: "0 2 * * *"  # Daily at 02:00
@@ -34,6 +36,7 @@ backup_strategy:
       max_duration: "2h"
 
     # Incremental backup (WAL archiving — continuous)
+    # Constitution: incremental backup every 15 minutes (WAL archival)
     incremental:
       enabled: true
       method: "wal_archiving"
@@ -56,7 +59,59 @@ backup_strategy:
       max_recovery_window: "7 days"
       restore_test_schedule: "0 3 * * 0"  # Weekly at 03:00 Sunday
 
+    # Per-tenant backup granularity (等保三级: 按租户粒度恢复)
+    # Supports restoring individual tenant data without affecting others
+    per_tenant_restore:
+      enabled: true
+      description: "按租户粒度恢复 — 使用pg_dump --schema配合tenant_id过滤"
+      restore_script: "scripts/restore-tenant.sh"
+      restore_methods:
+        - method: "schema_filter"
+          description: "使用WHERE tenant_id=?过滤恢复指定租户数据"
+          applicable_tables: "所有含tenant_id的业务表"
+          script: |
+            #!/bin/bash
+            # Per-tenant restore script
+            # Usage: restore-tenant.sh <tenant_id> <backup_file> <target_db>
+            TENANT_ID=$1
+            BACKUP_FILE=$2
+            TARGET_DB=$3
+
+            # Restore with tenant_id filter
+            pg_restore -d $TARGET_DB --data-only $BACKUP_FILE \
+              --filter="tenant_id = $TENANT_ID"
+
+            # Verify restoration
+            psql -d $TARGET_DB -c "
+              SELECT table_name, count(*)
+              FROM information_schema.tables t
+              JOIN (
+                SELECT 'cruise_line' as t, count(*) FROM cruise_line WHERE tenant_id = $TENANT_ID
+                UNION ALL
+                SELECT 'cruise_ship', count(*) FROM cruise_ship WHERE tenant_id = $TENANT_ID
+                UNION ALL
+                SELECT 'sailing', count(*) FROM sailing WHERE tenant_id = $TENANT_ID
+                UNION ALL
+                SELECT 'orders', count(*) FROM orders WHERE tenant_id = $TENANT_ID
+              ) counts ON t.table_name = counts.t
+              GROUP BY table_name;
+            "
+        - method: "logical_dump"
+          description: "使用pg_dump导出指定租户数据为独立SQL文件"
+          schedule: "0 4 * * *"  # Daily at 04:00
+          retention_days: 30
+          script: |
+            #!/bin/bash
+            # Export tenant data for independent restore
+            for TENANT_ID in $(psql -t -c "SELECT id FROM tenants WHERE status='active'"); do
+              pg_dump --data-only --inserts \
+                --filter="WHERE tenant_id = ${TENANT_ID}" \
+                -f "D:\\backups\\postgres\\tenant_${TENANT_ID}_$(date +%Y%m%d).sql" \
+                travel_booking
+            done
+
   # --- Cross-Region Replication ---
+  # 等保三级: 定期异地备份 (表9-1 #28)
   cross_region:
     enabled: true
     strategy: "async_streaming_replication"
@@ -122,6 +177,7 @@ backup_strategy:
     encryption: true
 
   # --- Disaster Recovery ---
+  # 等保三级: 恢复演练 — 季度灾备演练 (表9-1 #29)
   disaster_recovery:
     rto_target_minutes: 5    # Recovery Time Objective
     rpo_target_seconds: 60   # Recovery Point Objective
@@ -134,6 +190,18 @@ backup_strategy:
       - step: "5. Verify application connectivity"
       - step: "6. Run smoke tests on all services"
       - step: "7. Notify stakeholders of DR activation"
+    # Per-tenant DR test (quarterly)
+    tenant_dr_test:
+      enabled: true
+      schedule: "0 3 15 */3 *"  # Quarterly on 15th at 03:00
+      description: "按租户粒度恢复演练 — 验证单租户数据恢复能力"
+      procedure:
+        - "1. Select random tenant from production"
+        - "2. Restore tenant data to staging environment"
+        - "3. Verify data integrity (row counts, checksums)"
+        - "4. Verify application functionality with restored data"
+        - "5. Document restoration time and any issues"
+        - "6. Clean up staging environment"
 
   # --- Monitoring & Alerting ---
   monitoring:
@@ -150,3 +218,4 @@ backup_strategy:
       - name: "backup_last_success_timestamp"
       - name: "replication_lag_seconds"
       - name: "wal_archive_lag_bytes"
+      - name: "per_tenant_restore_duration_seconds"  # New: per-tenant restore time

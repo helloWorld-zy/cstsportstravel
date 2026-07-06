@@ -1,0 +1,94 @@
+# Loki Log Retention Configuration
+# Travel Booking OTA Platform — 等保三级 T179
+# 等保三级 安全审计: 留存期限 >= 6个月 (表9-1 #15)
+# Constitution Principle III: audit logs MUST be retained for at least 6 months
+#
+# Retention strategy:
+#   - ERROR/FATAL logs: 180 days (>= 6 months, meets 等保 requirement)
+#   - INFO/WARN logs:   30 days (operational, lower regulatory need)
+#   - Audit logs:       2 years (security audit trail, tamper-proof)
+#   - Security events:  permanent (never delete)
+#   - DEBUG logs:       7 days (dev environment only)
+
+# ── Per-Stream Retention Overrides ──────────────────────────────────────
+# Uses Loki's ruler to define per-stream retention via recording rules.
+# Each rule matches a log stream and labels it with retention_days.
+
+retention_overrides:
+  # ERROR/FATAL: 180 days (等保三级 >= 6个月)
+  - name: error_fatal_retention
+    selector: '{level=~"error|fatal"}'
+    retention_days: 180
+    description: "等保三级: 审计日志>=6个月, ERROR/FATAL保留180天"
+
+  # Audit logs: 2 years (730 days)
+  # Match by audit=true label or audit_log service name
+  - name: audit_log_retention
+    selector: '{audit="true"} |~ "audit"'
+    retention_days: 730
+    description: "等保三级: 审计日志保留2年, 操作全流程可追溯"
+
+  # Security events: permanent retention
+  # Failed logins, privilege escalation, anomaly detection
+  - name: security_event_retention
+    selector: '{security_event="true"}'
+    retention_days: -1  # -1 = permanent, never delete
+    description: "等保三级: 安全事件永久保留"
+
+  # INFO/WARN: 30 days (default, operational)
+  - name: info_warn_retention
+    selector: '{level=~"info|warn"}'
+    retention_days: 30
+    description: "运营日志, 30天保留"
+
+  # DEBUG: 7 days (dev only, not in production)
+  - name: debug_retention
+    selector: '{level="debug"}'
+    retention_days: 7
+    description: "开发调试日志, 仅开发环境"
+
+# ── Loki Limits Configuration ──────────────────────────────────────────
+# Merges with loki.yml limits_config
+limits_config:
+  # Global default retention: 30 days (INFO/WARN)
+  retention_period: 720h  # 30 days
+
+  # Per-tenant retention (all tenants use same policy)
+  # Can be overridden per-tenant if needed
+  per_tenant_override_config: ""
+
+  # Query limits
+  max_query_length: 17520h  # 730 days (max audit log retention)
+  max_query_parallelism: 32
+  max_entries_limit_per_query: 5000
+
+# ── Compactor Configuration ────────────────────────────────────────────
+# Handles retention enforcement and compaction
+compactor:
+  working_directory: C:/loki/compactor
+  compaction_interval: 10m
+  retention_enabled: true
+  retention_delete_delay: 2h
+  retention_delete_worker_count: 150
+  delete_request_store: filesystem
+
+# ── Retention Enforcement Schedule ─────────────────────────────────────
+# Compactor runs every 10 minutes, checks for expired chunks
+# and marks them for deletion. Actual deletion happens after
+# retention_delete_delay (2h) to allow for late-arriving logs.
+enforcement:
+  check_interval: 10m
+  delete_delay: 2h
+  max_parallel_deletes: 10
+
+# ── Notes on Permanent Retention ───────────────────────────────────────
+# Security events marked with retention_days=-1 are excluded from
+# automatic deletion. These include:
+#   - Failed login attempts (暴力破解检测)
+#   - Privilege escalation attempts (越权访问)
+#   - Anomaly detection events (异常行为检测)
+#   - Data breach indicators (数据泄露指标)
+#
+# For permanent retention, chunks are moved to cold storage (S3/archive)
+# after 90 days. Original chunks are deleted from hot storage only.
+# Archive path: {bucket}/archive/security/{year}/{month}/

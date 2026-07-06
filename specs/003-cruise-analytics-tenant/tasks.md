@@ -469,16 +469,16 @@
 
 **Independent Test**: 逐项验证安全控制清单，所有检查项通过
 
-- [ ] T174 [P] TLS 1.3强制启用（Traefik配置 + HTTP→HTTPS重定向） in infra/traefik/tls.yml
-- [ ] T175 [P] AES-256-GCM字段加密实现（敏感字段：身份证/护照/银行卡/API密钥） in platform/shared/encryption/aes_gcm.go
-- [ ] T176 [P] JWT RS256签名配置（Access Token 15分钟 + Refresh Token 7天 + Redis黑名单） in platform/shared/auth/jwt.go
-- [ ] T177 [P] RBAC三维权限实现（功能权限/数据权限/字段权限 + 超级管理员bypass_rls） in platform/shared/auth/rbac.go
-- [ ] T178 [P] MFA认证实现（密码+短信/TOTP + 登录失败5次锁定15分钟） in platform/shared/auth/mfa.go
-- [ ] T179 审计日志保留策略（ERROR/FATAL 180天 + INFO/WARN 30天 + 审计日志2年） in infra/loki/retention.yml
-- [ ] T180 限流熔断配置（全局10K QPS + 单IP 100次/分钟 + 登录10次/分钟 + 熔断器） in platform/shared/middleware/ratelimit.go
-- [ ] T181 [P] 安全事件日志（失败登录/权限提升/异常检测 → 永久保留） in platform/shared/audit/security_event.go
-- [ ] T182 数据备份策略配置（日常pg_basebackup + WAL归档 + 按租户粒度恢复） in infra/backup/
-- [ ] T183 等保三级自评检查清单（逐项验证+整改记录） in docs/security/compliance_checklist.md
+- [X] T174 [P] TLS 1.3强制启用（Traefik配置 + HTTP→HTTPS重定向） in infra/traefik/tls.yml
+- [X] T175 [P] AES-256-GCM字段加密实现（敏感字段：身份证/护照/银行卡/API密钥） in internal/shared/encryption/aes_gcm.go
+- [X] T176 [P] JWT RS256签名配置（Access Token 15分钟 + Refresh Token 7天 + Redis黑名单） in internal/shared/auth/jwt.go
+- [X] T177 [P] RBAC三维权限实现（功能权限/数据权限/字段权限 + 超级管理员bypass_rls） in internal/shared/auth/rbac.go
+- [X] T178 [P] MFA认证实现（密码+短信/TOTP + 登录失败5次锁定15分钟） in internal/shared/auth/mfa.go
+- [X] T179 审计日志保留策略（ERROR/FATAL 180天 + INFO/WARN 30天 + 审计日志2年） in infra/loki/retention.yml
+- [X] T180 限流熔断配置（全局10K QPS + 单IP 100次/分钟 + 登录10次/分钟 + 熔断器） in internal/shared/middleware/ratelimit.go
+- [X] T181 [P] 安全事件日志（失败登录/权限提升/异常检测 → 永久保留） in internal/shared/audit/security_event.go
+- [X] T182 数据备份策略配置（日常pg_basebackup + WAL归档 + 按租户粒度恢复） in infra/backup/
+- [X] T183 等保三级自评检查清单（逐项验证+整改记录） in docs/security/compliance_checklist.md
 
 **Checkpoint**: 等保三级安全控制全部就绪
 
