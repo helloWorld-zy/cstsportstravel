@@ -677,6 +677,38 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 			cruiseMyTickets.GET("", shipTicketH.ListTickets)
 			cruiseMyTickets.GET("/:id/download", shipTicketH.DownloadTicket)
 		}
+
+		// --- Phase 5: 邮轮退改规则管理路由 ---
+		// Initialize Phase 5 repositories and services
+		refundRuleRepo := cruiserepo.NewCruiseRefundRuleRepository(r.DB)
+		refundRuleSvc := cruiseservice.NewCruiseRefundRuleService(refundRuleRepo, sailingRepo, r.Logger)
+		cruiseRefundSvc := cruiseservice.NewCruiseRefundService(r.DB, refundRuleSvc, cabinInvRepo, sailingRepo, r.Logger)
+		refundRuleH := cruisehandler.NewCruiseRefundRuleHandler(refundRuleSvc, cruiseRefundSvc, r.Logger)
+
+		// Admin: Refund rule management
+		adminRefundRule := admin.Group("/cruise-refund-rules")
+		adminRefundRule.Use(middleware.RBACAny("cruise:list", "cruise:manage"))
+		{
+			adminRefundRule.GET("", refundRuleH.ListRules)
+			adminRefundRule.GET("/:id", refundRuleH.GetRule)
+			adminRefundRule.POST("", middleware.RBACRequired("cruise:create"), refundRuleH.CreateRule)
+			adminRefundRule.PUT("/:id", middleware.RBACRequired("cruise:update"), refundRuleH.UpdateRule)
+			adminRefundRule.DELETE("/:id", middleware.RBACRequired("cruise:manage"), refundRuleH.DeleteRule)
+			adminRefundRule.GET("/by-sailing/:sailing_id", refundRuleH.GetBySailingID)
+			adminRefundRule.POST("/by-sailing/:sailing_id", middleware.RBACRequired("cruise:update"), refundRuleH.SetSailingRules)
+			adminRefundRule.POST("/by-sailing/:sailing_id/init-defaults", middleware.RBACRequired("cruise:create"), refundRuleH.InitDefaultRules)
+			adminRefundRule.POST("/calculate", refundRuleH.CalculateRefund)
+		}
+
+		// Admin: Cruise refund request management
+		adminCruiseRefund := admin.Group("/cruise-refunds")
+		adminCruiseRefund.Use(middleware.RBACAny("cruise:list", "cruise:manage"))
+		{
+			adminCruiseRefund.GET("", refundRuleH.ListRefundRequests)
+			adminCruiseRefund.GET("/:id", refundRuleH.GetRefundRequest)
+			adminCruiseRefund.POST("", middleware.RBACRequired("cruise:create"), refundRuleH.SubmitRefund)
+			adminCruiseRefund.PUT("/:id/review", middleware.RBACRequired("cruise:manage"), refundRuleH.ReviewRefund)
+		}
 	}
 }
 

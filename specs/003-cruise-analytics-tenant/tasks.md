@@ -245,12 +245,12 @@
 
 ### 后端
 
-- [ ] T086 [US2] 创建邮轮退改规则领域模型（按航次独立配置 + 阶梯式时间窗口：91天以上/90-61天/60-31天/30天以内） in services/cruise-service/internal/domain/cruise_refund_rule.go 和 migrations/013_cruise_refund_rule.sql
-- [ ] T087 [US2] 实现 CruiseRefundRuleRepository in services/cruise-service/internal/repository/cruise_refund_rule_repo.go
-- [ ] T088 [US2] 实现 CruiseRefundRuleService（规则CRUD + 按航次查询 + 退款金额计算） in services/cruise-service/internal/service/cruise_refund_rule_service.go
-- [ ] T089 [US2] 实现邮轮退改申请处理（与order-service退款流程集成 + 库存释放） in services/cruise-service/internal/service/cruise_refund_service.go
-- [ ] T090 [US2] 实现退改规则管理Handler（POST/GET/PUT /cruise-refund-rules） in services/cruise-service/internal/handler/cruise_refund_rule_handler.go
-- [ ] T091 [P] [US2] 前端：退改规则配置页（按航次配置阶梯费率+时间窗口+退款比例） in frontend/admin/views/cruise/RefundRuleConfig.vue
+- [X] T086 [US2] 创建邮轮退改规则领域模型（按航次独立配置 + 阶梯式时间窗口：91天以上/90-61天/60-31天/30天以内） in internal/cruise/model/cruise_refund_rule.go 和 migrations/020_cruise_refund_rule.sql
+- [X] T087 [US2] 实现 CruiseRefundRuleRepository in internal/cruise/repository/cruise_refund_rule_repo.go
+- [X] T088 [US2] 实现 CruiseRefundRuleService（规则CRUD + 按航次查询 + 退款金额计算） in internal/cruise/service/cruise_refund_rule_service.go
+- [X] T089 [US2] 实现邮轮退改申请处理（与order-service退款流程集成 + 库存释放） in internal/cruise/service/cruise_refund_service.go
+- [X] T090 [US2] 实现退改规则管理Handler（POST/GET/PUT /cruise-refund-rules） in internal/cruise/handler/cruise_refund_rule_handler.go
+- [X] T091 [P] [US2] 前端：退改规则配置页（按航次配置阶梯费率+时间窗口+退款比例） in admin-web/src/views/cruise/RefundRuleConfig.vue
 
 **Checkpoint**: 邮轮退改规则体系完成
 
