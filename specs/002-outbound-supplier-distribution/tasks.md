@@ -429,7 +429,7 @@ Phase 10 (分销商前端)    ← frontend team (after Phase 4)
 
 ## Notes
 
-- Total tasks: 202 (193 original + 6 convergence Phase 13 + 3 convergence Phase 14)
+- Total tasks: 209 (193 original + 6 convergence Phase 13 + 3 convergence Phase 14 + 7 convergence Phase 15)
 - Phase 1: 20 tasks (infrastructure)
 - Phase 2 (US1): 34 tasks (outbound + visa)
 - Phase 3 (US2): 22 tasks (supplier)
@@ -465,3 +465,17 @@ Phase 10 (分销商前端)    ← frontend team (after Phase 4)
 - [X] T200 Create outbound booking handler with passport validation (≥6 months after return), visa service selection, and outbound-specific order creation logic in `internal/order/handler/outbound_booking_handler.go` and register route `POST /api/v2/orders/outbound` per T033/FR-120~FR-124 (partial)
 - [X] T201 Add "行前信息服务" link/button to outbound product detail page (`web/pages/outbound/[id].vue`) navigating to `/outbound/pretrip?country=...&departureDate=...` per T047/FR-104 (partial)
 - [X] T202 Wire visa materials page from visa progress page — add "管理材料" button in `miniapp/pages/visa/progress.vue` navigating to `/pages/visa/materials?id=...` per T052/FR-108 (partial)
+
+---
+
+## Phase 15: Convergence
+
+**Purpose**: Close remaining gaps from third convergence pass — 6 missing web distributor center pages and 1 missing web outbound booking page.
+
+- [X] T203 [P] Create web outbound booking 5-step wizard page (select departure → fill passport with OCR → visa service selection → addons → confirm payment) in `web/pages/outbound/booking.vue` per T045/FR-120~FR-124/US2/AC17 (missing)
+- [X] T204 [P] Create distributor center layout with sidebar navigation (overview/promote/team/commission/withdraw/performance) in `web/pages/distributor/Layout.vue` per T163 (missing)
+- [X] T205 [P] Create distributor "我的推广" page (promotion product list, link/QR generation and management, click/order stats per product) in `web/pages/distributor/promote.vue` per T165/FR-154/US4/AC22 (missing)
+- [X] T206 [P] Create distributor "我的团队" page (team member list, team performance summary, invite link/code/share, leaderboard — L1 distributors only) in `web/pages/distributor/team.vue` per T166/FR-155/US4/AC23 (missing)
+- [X] T207 [P] Create distributor "佣金明细" page (commission record list with order/product/category/amount/status, time/category/status filters, Excel export, L1 self+team tags) in `web/pages/distributor/commission.vue` per T167/FR-156/US4/AC24 (missing)
+- [X] T208 [P] Create distributor "佣金提现" page (withdrawable balance display, withdrawal form ≥100 CNY, bank card selection, application history with status) in `web/pages/distributor/withdraw.vue` per T168/FR-151/US4/AC25 (missing)
+- [X] T209 [P] Create distributor "业绩看板" page (30-day trend charts for visitors/orders/revenue/commission, today/week/month summary with comparison, TOP10 product ranking, channel conversion analysis) in `web/pages/distributor/performance.vue` per T169/FR-154/US4/AC26 (missing)
