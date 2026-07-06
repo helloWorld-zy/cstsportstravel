@@ -2,6 +2,7 @@ package handler
 
 import (
 	"github.com/gin-gonic/gin"
+	"github.com/hibiken/asynq"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
@@ -16,6 +17,8 @@ func RegisterMarketingRoutes(
 	db *gorm.DB,
 	jwtValidator middleware.JWTValidator,
 	logger *zap.Logger,
+	asynqClient *asynq.Client,
+	baseURL string,
 ) {
 	// Initialize repositories
 	couponRepo := repository.NewCouponRepository(db)
@@ -24,6 +27,9 @@ func RegisterMarketingRoutes(
 
 	// Initialize services
 	activityEngine := service.NewActivityEngine(activityRepo, db, logger)
+	bannerSvc := service.NewBannerService(db, logger)
+	recSvc := service.NewRecommendationService(db, logger)
+	campaignSvc := service.NewCampaignPageService(db, asynqClient, logger, baseURL)
 
 	// Initialize handlers
 	couponHandler := NewCouponHandler(couponRepo, db, logger)
@@ -31,6 +37,10 @@ func RegisterMarketingRoutes(
 	usageHandler := NewCouponUsageHandler(couponRepo, claimRepo, db, logger)
 	analyticsHandler := NewCouponAnalyticsHandler(db, logger)
 	activityHandler := NewActivityHandler(activityRepo, db, logger)
+	bannerHandler := NewBannerHandler(bannerSvc, logger)
+	recHandler := NewRecommendationHandler(recSvc, logger)
+	campaignHandler := NewCampaignPageHandler(campaignSvc, logger)
+	publicHandler := NewPublicHandler(bannerSvc, recSvc, campaignSvc, logger)
 
 	// ── Admin Coupon Routes ──────────────────────────────────────────────
 	adminCoupon := rg.Group("/admin/marketing/coupons")
@@ -54,6 +64,53 @@ func RegisterMarketingRoutes(
 		adminActivity.GET("/:id", activityHandler.GetActivityDetail)
 		adminActivity.PUT("/:id", activityHandler.UpdateActivity)
 		adminActivity.POST("/:id/cancel", activityHandler.CancelActivity)
+	}
+
+	// ── Admin Banner Routes ──────────────────────────────────────────────
+	adminBanner := rg.Group("/admin/marketing/banners")
+	adminBanner.Use(middleware.AuthRequired(jwtValidator))
+	adminBanner.Use(middleware.TenantIsolation())
+	{
+		adminBanner.POST("", bannerHandler.CreateBanner)
+		adminBanner.GET("", bannerHandler.ListBanners)
+		adminBanner.GET("/:id", bannerHandler.GetBanner)
+		adminBanner.PUT("/:id", bannerHandler.UpdateBanner)
+		adminBanner.DELETE("/:id", bannerHandler.DeleteBanner)
+		adminBanner.PUT("/sort", bannerHandler.UpdateBannerSort)
+	}
+
+	// ── Admin Recommendation Routes ──────────────────────────────────────
+	adminRec := rg.Group("/admin/marketing/recommendations")
+	adminRec.Use(middleware.AuthRequired(jwtValidator))
+	adminRec.Use(middleware.TenantIsolation())
+	{
+		adminRec.POST("", recHandler.CreateRecommendation)
+		adminRec.GET("", recHandler.ListRecommendations)
+		adminRec.GET("/:id", recHandler.GetRecommendation)
+		adminRec.PUT("/:id", recHandler.UpdateRecommendation)
+		adminRec.DELETE("/:id", recHandler.DeleteRecommendation)
+	}
+
+	// ── Admin Campaign Page Routes ───────────────────────────────────────
+	adminCampaign := rg.Group("/admin/marketing/campaign-pages")
+	adminCampaign.Use(middleware.AuthRequired(jwtValidator))
+	adminCampaign.Use(middleware.TenantIsolation())
+	{
+		adminCampaign.POST("", campaignHandler.CreateCampaignPage)
+		adminCampaign.GET("", campaignHandler.ListCampaignPages)
+		adminCampaign.GET("/:id", campaignHandler.GetCampaignPage)
+		adminCampaign.PUT("/:id", campaignHandler.UpdateCampaignPage)
+		adminCampaign.POST("/:id/publish", campaignHandler.PublishCampaignPage)
+		adminCampaign.POST("/:id/offline", campaignHandler.OfflineCampaignPage)
+		adminCampaign.GET("/:id/preview", campaignHandler.PreviewCampaignPage)
+	}
+
+	// ── Public Marketing Routes (no auth required) ───────────────────────
+	publicMarketing := rg.Group("/marketing/public")
+	{
+		publicMarketing.GET("/banners", publicHandler.GetPublicBanners)
+		publicMarketing.GET("/recommendations", publicHandler.GetPublicRecommendations)
+		publicMarketing.GET("/campaign-pages/:slug", publicHandler.GetPublicCampaignPage)
 	}
 
 	// ── User Coupon Routes ───────────────────────────────────────────────

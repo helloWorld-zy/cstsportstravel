@@ -370,33 +370,33 @@
 
 ### 后端 Domain 层
 
-- [ ] T139 [P] [US5] 创建 banner 领域模型和迁移（多位置：home_top/category/channel + 展示时间+排序） in services/marketing-service/internal/domain/banner.go 和 migrations/040_banner.sql
-- [ ] T140 [P] [US5] 创建 campaign_page 领域模型和迁移（组件配置JSON + H5链接 + 二维码 + 定时发布/下线） in services/marketing-service/internal/domain/campaign_page.go 和 migrations/041_campaign_page.sql
+- [X] T139 [P] [US5] 创建 banner 领域模型和迁移（多位置：home_top/category/channel + 展示时间+排序） in internal/marketing/domain/banner.go 和 migrations/040_banner.sql
+- [X] T140 [P] [US5] 创建 campaign_page 领域模型和迁移（组件配置JSON + H5链接 + 二维码 + 定时发布/下线） in internal/marketing/domain/campaign_page.go 和 migrations/041_campaign_page.sql
 
 ### 后端 Service 层
 
-- [ ] T141 [US5] 实现 BannerService（CRUD + 多位置配置 + 按展示时间和排序号返回active状态） in services/marketing-service/internal/service/banner_service.go
-- [ ] T142 [US5] 实现 CampaignPageService（CRUD + 组件配置JSON存储 + 定时发布/下线 via Asynq + H5链接和二维码生成） in services/marketing-service/internal/service/campaign_page_service.go
+- [X] T141 [US5] 实现 BannerService（CRUD + 多位置配置 + 按展示时间和排序号返回active状态） in internal/marketing/service/banner_service.go
+- [X] T142 [US5] 实现 CampaignPageService（CRUD + 组件配置JSON存储 + 定时发布/下线 via Asynq + H5链接和二维码生成） in internal/marketing/service/campaign_page_service.go
 
 ### 后端 Handler 层
 
-- [ ] T143 [US5] 实现 BannerHandler（POST/GET/PUT/DELETE /banners + PUT /sort） in services/marketing-service/internal/handler/banner_handler.go
-- [ ] T144 [US5] 实现 CampaignPageHandler（POST/GET/PUT /campaign-pages + POST /publish + POST /offline + GET /preview） in services/marketing-service/internal/handler/campaign_page_handler.go
-- [ ] T145 [US5] 实现C端公开接口（GET /public/banners + /public/recommendations + /public/campaign-pages/:slug） in services/marketing-service/internal/handler/public_handler.go
+- [X] T143 [US5] 实现 BannerHandler（POST/GET/PUT/DELETE /banners + PUT /sort） in internal/marketing/handler/banner_handler.go
+- [X] T144 [US5] 实现 CampaignPageHandler（POST/GET/PUT /campaign-pages + POST /publish + POST /offline + GET /preview） in internal/marketing/handler/campaign_page_handler.go
+- [X] T145 [US5] 实现C端公开接口（GET /public/banners + /public/recommendations + /public/campaign-pages/:slug） in internal/marketing/handler/public_handler.go
 
 ### 前端 后台管理页面
 
-- [ ] T146 [P] [US5] Banner管理页（列表+创建/编辑表单+图片裁剪+展示时间+拖拽排序） in frontend/admin/views/marketing/BannerManagement.vue
-- [ ] T147 [P] [US5] 推荐位管理页（列表+选择类型+关联目标内容+智能推荐算法配置） in frontend/admin/views/marketing/RecommendationManagement.vue
-- [ ] T148 [US5] 专题活动页可视化编辑器（左侧组件面板+中间画布拖拽+右侧属性面板+实时预览+PC/移动端切换） in frontend/admin/views/marketing/CampaignPageEditor.vue
-- [ ] T149 [US5] 专题活动页管理页（列表+发布/下线+H5链接+二维码） in frontend/admin/views/marketing/CampaignPageManagement.vue
+- [X] T146 [P] [US5] Banner管理页（列表+创建/编辑表单+图片裁剪+展示时间+拖拽排序） in admin-web/src/views/marketing/BannerManagement.vue
+- [X] T147 [P] [US5] 推荐位管理页（列表+选择类型+关联目标内容+智能推荐算法配置） in admin-web/src/views/marketing/RecommendationManagement.vue
+- [X] T148 [US5] 专题活动页可视化编辑器（左侧组件面板+中间画布拖拽+右侧属性面板+实时预览+PC/移动端切换） in admin-web/src/views/marketing/CampaignPageEditor.vue
+- [X] T149 [US5] 专题活动页管理页（列表+发布/下线+H5链接+二维码） in admin-web/src/views/marketing/CampaignPageManagement.vue
 
 ### 前端 C端渲染
 
-- [ ] T150 [US5] 专题活动页C端SSR渲染（遍历JSON组件数组动态渲染6种Vue组件） in frontend/web/pages/campaign/[slug].vue
-- [ ] T151 [P] [US5] 专题页组件库（Banner组件/CouponClaim组件/ProductList组件/Countdown组件/Rules组件/Share组件） in frontend/web/components/campaign/
+- [X] T150 [US5] 专题活动页C端SSR渲染（遍历JSON组件数组动态渲染6种Vue组件） in web/pages/campaign/[slug].vue
+- [X] T151 [P] [US5] 专题页组件库（Banner组件/CouponClaim组件/ProductList组件/Countdown组件/Rules组件/Share组件） in web/components/campaign/
 
-**Checkpoint**: 营销增强完成，Banner/推荐位/专题页可用
+**Checkpoint**: ✅ 营销增强完成，Banner/推荐位/专题页可用
 
 ---
 
