@@ -133,6 +133,24 @@
       }
     },
     {
+      "path": "pages/cruise/sailing-detail",
+      "style": {
+        "navigationBarTitleText": "航次详情"
+      }
+    },
+    {
+      "path": "pages/cruise/booking",
+      "style": {
+        "navigationBarTitleText": "邮轮预订"
+      }
+    },
+    {
+      "path": "pages/cruise/checkin",
+      "style": {
+        "navigationBarTitleText": "值船与船票"
+      }
+    },
+    {
       "path": "pages-douyin/login",
       "style": {
         "navigationBarTitleText": "抖音登录",

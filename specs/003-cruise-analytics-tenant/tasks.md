@@ -406,11 +406,11 @@
 
 **Independent Test**: 用户可在微信小程序中完成邮轮搜索→详情→预订全流程
 
-- [ ] T152 [US2] 小程序邮轮搜索页（航线区域/出发港口/日期/行程天数/邮轮公司筛选） in frontend/miniprogram/pages/cruise/search.vue
-- [ ] T153 [US2] 小程序航次详情页（Day-by-Day行程+舱房对比+选择入住人数） in frontend/miniprogram/pages/cruise/sailing-detail.vue
-- [ ] T154 [US2] 小程序邮轮预订流程（选舱房→填出游人→附加服务→确认支付） in frontend/miniprogram/pages/cruise/booking.vue
-- [ ] T155 [US2] 小程序值船指南和船票下载页 in frontend/miniprogram/pages/cruise/checkin.vue
-- [ ] T156 [US2] 小程序与Web端API层统一（共享TypeScript类型定义和API客户端） in frontend/miniprogram/api/cruise.ts
+- [X] T152 [US2] 小程序邮轮搜索页（航线区域/出发港口/日期/行程天数/邮轮公司筛选） in miniapp/pages/cruise/search.vue
+- [X] T153 [US2] 小程序航次详情页（Day-by-Day行程+舱房对比+选择入住人数） in miniapp/pages/cruise/sailing-detail.vue
+- [X] T154 [US2] 小程序邮轮预订流程（选舱房→填出游人→附加服务→确认支付） in miniapp/pages/cruise/booking.vue
+- [X] T155 [US2] 小程序值船指南和船票下载页 in miniapp/pages/cruise/checkin.vue
+- [X] T156 [US2] 小程序与Web端API层统一（共享TypeScript类型定义和API客户端） in miniapp/api/cruise.ts
 
 **Checkpoint**: 小程序邮轮功能与Web端一致
 

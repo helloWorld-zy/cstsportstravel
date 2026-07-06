@@ -6,7 +6,7 @@
       <text class="subtitle">探索全球精选邮轮航线</text>
     </view>
 
-    <!-- Filter Tags -->
+    <!-- Filter: Route Area -->
     <scroll-view scroll-x class="filter-scroll">
       <view class="filter-tags">
         <view
@@ -21,6 +21,7 @@
       </view>
     </scroll-view>
 
+    <!-- Filter: Departure Port -->
     <scroll-view scroll-x class="filter-scroll">
       <view class="filter-tags">
         <view
@@ -35,6 +36,55 @@
       </view>
     </scroll-view>
 
+    <!-- Filter: Duration & Cruise Line -->
+    <view class="filter-row">
+      <scroll-view scroll-x class="filter-scroll-inline">
+        <view class="filter-tags">
+          <view
+            v-for="opt in durationOptions"
+            :key="opt.value"
+            class="tag-item tag-sm"
+            :class="{ active: filters.duration_days === opt.value }"
+            @tap="toggleDuration(opt.value)"
+          >
+            <text>{{ opt.label }}</text>
+          </view>
+        </view>
+      </scroll-view>
+    </view>
+
+    <view v-if="cruiseLines.length" class="filter-row">
+      <scroll-view scroll-x class="filter-scroll-inline">
+        <view class="filter-tags">
+          <view
+            v-for="line in cruiseLines"
+            :key="line.id"
+            class="tag-item tag-sm"
+            :class="{ active: filters.cruise_line_id === line.id }"
+            @tap="toggleCruiseLine(line.id)"
+          >
+            <text>{{ line.name_cn }}</text>
+          </view>
+        </view>
+      </scroll-view>
+    </view>
+
+    <!-- Date Range Picker -->
+    <view class="date-picker-row">
+      <view class="date-field" @tap="pickDate('date_from')">
+        <text class="date-label">出发起</text>
+        <text class="date-value">{{ filters.date_from || '选择日期' }}</text>
+      </view>
+      <text class="date-sep">—</text>
+      <view class="date-field" @tap="pickDate('date_to')">
+        <text class="date-label">出发止</text>
+        <text class="date-value">{{ filters.date_to || '选择日期' }}</text>
+      </view>
+      <view v-if="hasDateFilter" class="date-clear" @tap="clearDates">
+        <text>清除</text>
+      </view>
+    </view>
+
     <!-- Sort Bar -->
     <view class="sort-bar">
       <view
@@ -42,19 +92,24 @@
         :key="opt.value"
         class="sort-item"
         :class="{ active: filters.sort_by === opt.value }"
-        @tap="filters.sort_by = opt.value; doSearch()"
+        @tap="changeSort(opt.value)"
       >
         <text>{{ opt.label }}</text>
+      </view>
+      <view class="result-count">
+        <text>{{ total }}条航线</text>
       </view>
     </view>
 
     <!-- Results -->
-    <view v-if="isLoading" class="loading">
+    <view v-if="isLoading && results.length === 0" class="loading">
       <view v-for="i in 3" :key="i" class="skeleton-card" />
     </view>
 
     <view v-else-if="results.length === 0" class="empty">
-      <text>暂无符合条件的邮轮航次</text>
+      <text class="empty-icon">🚢</text>
+      <text class="empty-text">暂无符合条件的邮轮航次</text>
+      <text class="empty-tip">请尝试调整筛选条件</text>
     </view>
 
     <view v-else class="sailing-list">
@@ -62,7 +117,7 @@
         v-for="item in results"
         :key="item.sailing_id"
         class="sailing-card"
-        @tap="goToDetail(item.sailing_id)"
+        @tap="goToDetail(item)"
       >
         <image
           class="card-map"
@@ -93,98 +148,170 @@
     <view v-if="hasMore && !isLoading" class="load-more" @tap="loadMore">
       <text>加载更多</text>
     </view>
+    <view v-if="isLoading && results.length > 0" class="loading-more">
+      <text>加载中...</text>
+    </view>
   </view>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, onMounted } from 'vue'
+import { ref, reactive, computed, onMounted } from 'vue'
+import { searchSailings, getCruiseLines } from '../../api/cruise'
+import type { SailingItem, CruiseLine, CruiseSearchFilters } from '../../shared/types/cruise'
 
-interface SailingItem {
-  sailing_id: number
-  sailing_number: string
-  route_name: string
-  ship_name_cn: string
-  departure_date: string
-  duration_days: number
-  departure_port: string
-  min_price_display: string
-  route_map_url?: string
-  promo_tag?: string
-}
-
+// ----------------------------------------------------------------
+// Static option lists
+// ----------------------------------------------------------------
 const routeAreas = ['东南亚', '东北亚', '地中海', '加勒比海', '北欧', '阿拉斯加']
 const departurePorts = ['上海', '天津', '深圳', '新加坡']
+const durationOptions = [
+  { label: '2-4天', value: 3 },
+  { label: '5-7天', value: 6 },
+  { label: '8-14天', value: 10 },
+  { label: '15天+', value: 15 },
+]
 const sortOptions = [
   { label: '默认', value: '' },
   { label: '价格↑', value: 'price_asc' },
   { label: '价格↓', value: 'price_desc' },
   { label: '日期', value: 'date_asc' },
+  { label: '天数', value: 'duration_asc' },
 ]
 
-const filters = reactive({
+// ----------------------------------------------------------------
+// State
+// ----------------------------------------------------------------
+const filters = reactive<CruiseSearchFilters>({
   route_area: '',
   departure_port: '',
+  date_from: '',
+  date_to: '',
+  duration_days: 0,
+  cruise_line_id: 0,
   sort_by: '',
   page: 1,
   page_size: 20,
 })
 
 const results = ref<SailingItem[]>([])
+const cruiseLines = ref<CruiseLine[]>([])
 const isLoading = ref(false)
 const total = ref(0)
-const hasMore = ref(false)
+const hasMore = computed(() => results.value.length < total.value)
 
-const toggleFilter = (key: string, value: string) => {
-  if ((filters as any)[key] === value) {
-    ;(filters as any)[key] = ''
+const hasDateFilter = computed(() => !!filters.date_from || !!filters.date_to)
+
+// ----------------------------------------------------------------
+// Filter helpers
+// ----------------------------------------------------------------
+const toggleFilter = (key: 'route_area' | 'departure_port', value: string) => {
+  if (filters[key] === value) {
+    filters[key] = ''
   } else {
-    ;(filters as any)[key] = value
+    filters[key] = value
   }
   filters.page = 1
   doSearch()
 }
 
+const toggleDuration = (value: number) => {
+  filters.duration_days = filters.duration_days === value ? 0 : value
+  filters.page = 1
+  doSearch()
+}
+
+const toggleCruiseLine = (id: number) => {
+  filters.cruise_line_id = filters.cruise_line_id === id ? 0 : id
+  filters.page = 1
+  doSearch()
+}
+
+const changeSort = (value: string) => {
+  filters.sort_by = value as any
+  filters.page = 1
+  doSearch()
+}
+
+// ----------------------------------------------------------------
+// Date picker
+// ----------------------------------------------------------------
+const pickDate = (field: 'date_from' | 'date_to') => {
+  // #ifdef MP-WEIXIN
+  uni.chooseDate({
+    success: (res) => {
+      ;(filters as any)[field] = res.value
+      filters.page = 1
+      doSearch()
+    },
+  })
+  // #endif
+
+  // #ifdef H5
+  // H5 fallback — use input[type=date] or simple prompt
+  const today = new Date().toISOString().split('T')[0]
+  ;(filters as any)[field] = today
+  filters.page = 1
+  doSearch()
+  // #endif
+}
+
+const clearDates = () => {
+  filters.date_from = ''
+  filters.date_to = ''
+  filters.page = 1
+  doSearch()
+}
+
+// ----------------------------------------------------------------
+// Search
+// ----------------------------------------------------------------
 const doSearch = async () => {
   isLoading.value = true
   try {
-    const params = new URLSearchParams()
-    if (filters.route_area) params.append('route_area', filters.route_area)
-    if (filters.departure_port) params.append('departure_port', filters.departure_port)
-    if (filters.sort_by) params.append('sort_by', filters.sort_by)
-    params.append('page', String(filters.page))
-    params.append('page_size', String(filters.page_size))
-
-    const res = await uni.request({
-      url: `/api/v1/cruise/search?${params.toString()}`,
-      method: 'GET',
-    })
-
-    const data = (res as any).data
+    const res = await searchSailings(filters)
     if (filters.page === 1) {
-      results.value = data?.items || []
+      results.value = res.items || []
     } else {
-      results.value = [...results.value, ...(data?.items || [])]
+      results.value = [...results.value, ...(res.items || [])]
     }
-    total.value = data?.total || 0
-    hasMore.value = results.value.length < total.value
+    total.value = res.total || 0
   } catch (e) {
-    console.error('search error', e)
+    console.error('[cruise/search] error', e)
+    if (filters.page === 1) {
+      results.value = []
+      total.value = 0
+    }
   } finally {
     isLoading.value = false
   }
 }
 
 const loadMore = () => {
-  filters.page++
+  filters.page = (filters.page || 1) + 1
   doSearch()
 }
 
-const goToDetail = (id: number) => {
-  uni.navigateTo({ url: `/pages/cruise/detail?sailing_id=${id}` })
+// ----------------------------------------------------------------
+// Navigation
+// ----------------------------------------------------------------
+const goToDetail = (item: SailingItem) => {
+  uni.navigateTo({
+    url: `/pages/cruise/sailing-detail?sailing_id=${item.sailing_id}`,
+  })
 }
 
-onMounted(() => {
-  doSearch()
+// ----------------------------------------------------------------
+// Init
+// ----------------------------------------------------------------
+onMounted(async () => {
+  // Fetch cruise lines in parallel with first search
+  const [_lines] = await Promise.allSettled([
+    getCruiseLines(),
+    doSearch(),
+  ])
+  if (_lines.status === 'fulfilled') {
+    cruiseLines.value = _lines.value
+  }
 })
 </script>
 
@@ -193,9 +320,11 @@ onMounted(() => {
   background: #f5f5f5;
   min-height: 100vh;
 }
+
+/* Header */
 .header {
-  background: linear-gradient(135deg, #4a6cf7 0%, #6b8cff 100%);
-  padding: 40rpx 30rpx;
+  background: linear-gradient(135deg, #0e7490 0%, #06b6d4 100%);
+  padding: 40rpx 30rpx 30rpx;
 }
 .title {
   display: block;
@@ -206,17 +335,28 @@ onMounted(() => {
 .subtitle {
   display: block;
   font-size: 26rpx;
-  color: rgba(255,255,255,0.8);
+  color: rgba(255, 255, 255, 0.8);
   margin-top: 8rpx;
 }
+
+/* Filter rows */
 .filter-scroll {
   white-space: nowrap;
   background: #fff;
-  padding: 20rpx 0;
+  padding: 16rpx 0;
+  border-bottom: 1rpx solid #f0f0f0;
+}
+.filter-scroll-inline {
+  white-space: nowrap;
+}
+.filter-row {
+  background: #fff;
+  padding: 12rpx 0;
+  border-bottom: 1rpx solid #f0f0f0;
 }
 .filter-tags {
   display: inline-flex;
-  gap: 16rpx;
+  gap: 14rpx;
   padding: 0 24rpx;
 }
 .tag-item {
@@ -226,13 +366,62 @@ onMounted(() => {
   background: #f0f2f5;
   font-size: 24rpx;
   color: #666;
+  flex-shrink: 0;
 }
 .tag-item.active {
-  background: #4a6cf7;
+  background: #0e7490;
   color: #fff;
 }
+.tag-sm {
+  padding: 8rpx 20rpx;
+  font-size: 22rpx;
+}
+
+/* Date picker */
+.date-picker-row {
+  display: flex;
+  align-items: center;
+  background: #fff;
+  padding: 20rpx 24rpx;
+  gap: 16rpx;
+  border-bottom: 1rpx solid #f0f0f0;
+}
+.date-field {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  padding: 16rpx 20rpx;
+  background: #f8f9fa;
+  border-radius: 12rpx;
+  border: 1rpx solid #e8e8e8;
+}
+.date-label {
+  font-size: 20rpx;
+  color: #999;
+}
+.date-value {
+  font-size: 26rpx;
+  color: #333;
+  margin-top: 4rpx;
+}
+.date-sep {
+  color: #ccc;
+  font-size: 28rpx;
+}
+.date-clear {
+  padding: 12rpx 20rpx;
+  background: #fff0e6;
+  border-radius: 8rpx;
+}
+.date-clear text {
+  font-size: 22rpx;
+  color: #ff6b35;
+}
+
+/* Sort bar */
 .sort-bar {
   display: flex;
+  align-items: center;
   background: #fff;
   padding: 16rpx 24rpx;
   gap: 24rpx;
@@ -243,9 +432,16 @@ onMounted(() => {
   color: #999;
 }
 .sort-item.active {
-  color: #4a6cf7;
+  color: #0e7490;
   font-weight: 600;
 }
+.result-count {
+  margin-left: auto;
+  font-size: 22rpx;
+  color: #bbb;
+}
+
+/* Sailing cards */
 .sailing-list {
   padding: 24rpx;
 }
@@ -254,7 +450,7 @@ onMounted(() => {
   border-radius: 16rpx;
   overflow: hidden;
   margin-bottom: 24rpx;
-  box-shadow: 0 2rpx 12rpx rgba(0,0,0,0.05);
+  box-shadow: 0 2rpx 12rpx rgba(0, 0, 0, 0.05);
 }
 .card-map {
   width: 100%;
@@ -274,6 +470,9 @@ onMounted(() => {
   font-size: 26rpx;
   color: #666;
   margin-top: 8rpx;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .card-info {
   display: flex;
@@ -282,11 +481,17 @@ onMounted(() => {
   font-size: 24rpx;
   color: #999;
 }
+.card-info .duration {
+  color: #0e7490;
+  font-weight: 600;
+}
 .card-footer {
   display: flex;
   justify-content: space-between;
   align-items: center;
   margin-top: 16rpx;
+  padding-top: 16rpx;
+  border-top: 1rpx solid #f0f0f0;
 }
 .price {
   display: flex;
@@ -295,39 +500,67 @@ onMounted(() => {
 }
 .price-label {
   font-size: 22rpx;
-  color: #ff6b35;
+  color: #dc2626;
 }
 .price-value {
   font-size: 36rpx;
   font-weight: 700;
-  color: #ff6b35;
+  color: #dc2626;
 }
 .price-unit {
   font-size: 22rpx;
   color: #999;
 }
 .promo-tag {
-  background: #fff0e6;
-  color: #ff6b35;
+  background: linear-gradient(135deg, #dc2626, #f59e0b);
+  color: #fff;
   padding: 4rpx 16rpx;
   border-radius: 8rpx;
   font-size: 22rpx;
+  font-weight: 600;
 }
-.loading, .empty {
+
+/* Loading / Empty */
+.loading, .loading-more {
   text-align: center;
-  padding: 80rpx 0;
+  padding: 40rpx 0;
   color: #999;
 }
 .skeleton-card {
   height: 300rpx;
-  background: #eee;
+  background: linear-gradient(90deg, #f0f0f0 25%, #e0e0e0 50%, #f0f0f0 75%);
+  background-size: 200% 100%;
+  animation: shimmer 1.5s infinite;
   border-radius: 16rpx;
   margin: 24rpx;
+}
+@keyframes shimmer {
+  0% { background-position: 200% 0; }
+  100% { background-position: -200% 0; }
+}
+.empty {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 120rpx 0;
+}
+.empty-icon {
+  font-size: 80rpx;
+  margin-bottom: 24rpx;
+}
+.empty-text {
+  font-size: 30rpx;
+  color: #666;
+}
+.empty-tip {
+  font-size: 24rpx;
+  color: #999;
+  margin-top: 12rpx;
 }
 .load-more {
   text-align: center;
   padding: 30rpx;
-  color: #4a6cf7;
+  color: #0e7490;
   font-size: 28rpx;
 }
 </style>
