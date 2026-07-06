@@ -1,0 +1,16 @@
+<service>
+  <id>loki</id>
+  <name>Grafana Loki</name>
+  <description>Log aggregation system for Travel Booking OTA Platform</description>
+  <executable>C:\loki\loki-windows-amd64.exe</executable>
+  <arguments>--config.file=C:\loki\loki.yml</arguments>
+  <logpath>C:\loki\logs</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>5</keepFiles>
+  </log>
+  <onfailure action="restart" delay="10 sec"/>
+  <onfailure action="restart" delay="20 sec"/>
+  <onfailure action="none"/>
+  <resetfailure>1 hour</resetfailure>
+</service>

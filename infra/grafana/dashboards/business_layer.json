@@ -21,7 +21,7 @@
       },
       "targets": [
         {
-          "expr": "sum(increase(order_created_total[24h]))",
+          "expr": "sum(increase(travel_orders_total[24h]))",
           "legendFormat": "Orders"
         }
       ]
@@ -44,7 +44,7 @@
       },
       "targets": [
         {
-          "expr": "sum(increase(order_amount_total[24h]))",
+          "expr": "sum(increase(travel_order_amount_total[24h]))",
           "legendFormat": "GMV"
         }
       ]
@@ -71,7 +71,7 @@
       },
       "targets": [
         {
-          "expr": "rate(payment_success_total[1h]) / rate(payment_attempt_total[1h])",
+          "expr": "rate(travel_payments_success_total[1h]) / (rate(travel_payments_success_total[1h]) + rate(travel_payments_failure_total[1h]))",
           "legendFormat": "Success Rate"
         }
       ]
@@ -94,7 +94,7 @@
       },
       "targets": [
         {
-          "expr": "sum(increase(commission_total[24h]))",
+          "expr": "sum(increase(travel_commission_total[24h]))",
           "legendFormat": "Commission"
         }
       ]
@@ -121,7 +121,7 @@
       },
       "targets": [
         {
-          "expr": "rate(visa_completed_total[24h]) / rate(visa_submitted_total[24h])",
+          "expr": "rate(travel_visa_completed_total[24h]) / rate(travel_visa_submitted_total[24h])",
           "legendFormat": "Completion Rate"
         }
       ]
@@ -148,7 +148,7 @@
       },
       "targets": [
         {
-          "expr": "rate(order_refunded_total[24h]) / rate(order_completed_total[24h])",
+          "expr": "rate(travel_refunds_total[24h]) / rate(travel_orders_total[24h])",
           "legendFormat": "Refund Rate"
         }
       ]
@@ -160,7 +160,7 @@
       "gridPos": { "h": 8, "w": 12, "x": 0, "y": 6 },
       "targets": [
         {
-          "expr": "sum by(product_type) (increase(order_created_total[1h]))",
+          "expr": "sum by(product_type) (increase(travel_orders_total[1h]))",
           "legendFormat": "{{product_type}}"
         }
       ]
@@ -172,7 +172,7 @@
       "gridPos": { "h": 8, "w": 6, "x": 12, "y": 6 },
       "targets": [
         {
-          "expr": "sum by(channel) (increase(payment_success_total[24h]))",
+          "expr": "sum by(channel) (increase(travel_payments_success_total[24h]))",
           "legendFormat": "{{channel}}"
         }
       ]
@@ -184,7 +184,7 @@
       "gridPos": { "h": 4, "w": 6, "x": 18, "y": 6 },
       "targets": [
         {
-          "expr": "sum(increase(supplier_applied_total[24h]))",
+          "expr": "sum(increase(travel_supplier_applied_total[24h]))",
           "legendFormat": "New Suppliers"
         }
       ]
@@ -196,7 +196,7 @@
       "gridPos": { "h": 4, "w": 6, "x": 18, "y": 10 },
       "targets": [
         {
-          "expr": "count(distributor_active_today == 1)",
+          "expr": "count(travel_distributor_active_today == 1)",
           "legendFormat": "Active Distributors"
         }
       ]
@@ -211,7 +211,7 @@
       },
       "targets": [
         {
-          "expr": "sum by(level) (increase(commission_total[1d]))",
+          "expr": "sum by(level) (increase(travel_commission_total[1d]))",
           "legendFormat": "L{{level}} 佣金"
         }
       ]
@@ -223,7 +223,7 @@
       "gridPos": { "h": 8, "w": 6, "x": 12, "y": 14 },
       "targets": [
         {
-          "expr": "count by(status) (visa_order_status)",
+          "expr": "count by(status) (travel_visa_order_status)",
           "legendFormat": "{{status}}"
         }
       ]
@@ -235,11 +235,11 @@
       "gridPos": { "h": 8, "w": 6, "x": 18, "y": 14 },
       "targets": [
         {
-          "expr": "sum(increase(coupon_claimed_total[1h]))",
+          "expr": "sum(increase(travel_coupon_claimed_total[1h]))",
           "legendFormat": "领取"
         },
         {
-          "expr": "sum(increase(coupon_used_total[1h]))",
+          "expr": "sum(increase(travel_coupon_used_total[1h]))",
           "legendFormat": "使用"
         }
       ]
@@ -254,7 +254,7 @@
       },
       "targets": [
         {
-          "expr": "sum(increase(order_amount_total[1d])) / sum(increase(order_created_total[1d]))",
+          "expr": "sum(increase(travel_order_amount_total[1d])) / sum(increase(travel_orders_total[1d]))",
           "legendFormat": "客单价"
         }
       ]
@@ -271,7 +271,7 @@
       },
       "targets": [
         {
-          "expr": "sum(increase(settlement_paid_total[30d]))",
+          "expr": "sum(increase(travel_settlement_paid_total[30d]))",
           "legendFormat": "Settlement"
         }
       ]
@@ -296,7 +296,7 @@
       },
       "targets": [
         {
-          "expr": "sum(withdrawal_pending_amount)",
+          "expr": "sum(travel_withdrawal_pending_amount)",
           "legendFormat": "Pending"
         }
       ]

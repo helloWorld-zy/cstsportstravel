@@ -23,7 +23,7 @@
       },
       "targets": [
         {
-          "expr": "sum by(job) (rate(http_requests_total[5m]))",
+          "expr": "sum by(job) (rate(travel_http_requests_total[5m]))",
           "legendFormat": "{{job}}"
         }
       ]
@@ -48,11 +48,11 @@
       },
       "targets": [
         {
-          "expr": "histogram_quantile(0.99, sum by(job, le) (rate(http_request_duration_seconds_bucket[5m]))) * 1000",
+          "expr": "histogram_quantile(0.99, sum by(job, le) (rate(travel_http_request_duration_seconds_bucket[5m]))) * 1000",
           "legendFormat": "{{job}} P99"
         },
         {
-          "expr": "histogram_quantile(0.95, sum by(job, le) (rate(http_request_duration_seconds_bucket[5m]))) * 1000",
+          "expr": "histogram_quantile(0.95, sum by(job, le) (rate(travel_http_request_duration_seconds_bucket[5m]))) * 1000",
           "legendFormat": "{{job}} P95"
         }
       ]
@@ -78,7 +78,7 @@
       },
       "targets": [
         {
-          "expr": "sum by(job) (rate(http_requests_total{code=~\"5..\"}[5m])) / sum by(job) (rate(http_requests_total[5m]))",
+          "expr": "sum by(job) (rate(travel_http_requests_total{code=~\"5..\"}[5m])) / sum by(job) (rate(travel_http_requests_total[5m]))",
           "legendFormat": "{{job}}"
         }
       ]
@@ -136,7 +136,7 @@
       "gridPos": { "h": 8, "w": 12, "x": 12, "y": 16 },
       "targets": [
         {
-          "expr": "sum by(le) (rate(http_request_duration_seconds_bucket[5m]))",
+          "expr": "sum by(le) (rate(travel_http_request_duration_seconds_bucket[5m]))",
           "legendFormat": "{{le}}"
         }
       ]

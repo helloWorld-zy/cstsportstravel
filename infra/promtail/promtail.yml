@@ -40,6 +40,8 @@ scrape_configs:
             caller: caller
             ts: ts
             trace_id: trace_id
+            span_id: span_id
+            tenant_id: tenant_id
       - labels:
           level:
       - timestamp:
@@ -59,8 +61,11 @@ scrape_configs:
           expressions:
             level: level
             msg: msg
+            caller: caller
             ts: ts
             trace_id: trace_id
+            span_id: span_id
+            tenant_id: tenant_id
       - labels:
           level:
       - timestamp:
@@ -80,8 +85,11 @@ scrape_configs:
           expressions:
             level: level
             msg: msg
+            caller: caller
             ts: ts
             trace_id: trace_id
+            span_id: span_id
+            tenant_id: tenant_id
       - labels:
           level:
       - timestamp:
@@ -101,8 +109,11 @@ scrape_configs:
           expressions:
             level: level
             msg: msg
+            caller: caller
             ts: ts
             trace_id: trace_id
+            span_id: span_id
+            tenant_id: tenant_id
       - labels:
           level:
       - timestamp:
@@ -122,8 +133,11 @@ scrape_configs:
           expressions:
             level: level
             msg: msg
+            caller: caller
             ts: ts
             trace_id: trace_id
+            span_id: span_id
+            tenant_id: tenant_id
       - labels:
           level:
       - timestamp:
@@ -147,3 +161,98 @@ scrape_configs:
             Duration: Duration
       - labels:
           OriginStatus:
+
+  # ── Cruise Service Logs ──
+  - job_name: cruise-service
+    static_configs:
+      - targets: ["localhost"]
+        labels:
+          job: cruise-service
+          service: cruise-service
+          __path__: "C:/travel-booking/logs/cruise-service/*.log"
+    pipeline_stages:
+      - json:
+          expressions:
+            level: level
+            msg: msg
+            caller: caller
+            ts: ts
+            trace_id: trace_id
+            span_id: span_id
+            tenant_id: tenant_id
+      - labels:
+          level:
+      - timestamp:
+          source: ts
+          format: "2006-01-02T15:04:05.000Z07:00"
+
+  # ── Marketing Service Logs ──
+  - job_name: marketing-service
+    static_configs:
+      - targets: ["localhost"]
+        labels:
+          job: marketing-service
+          service: marketing-service
+          __path__: "C:/travel-booking/logs/marketing-service/*.log"
+    pipeline_stages:
+      - json:
+          expressions:
+            level: level
+            msg: msg
+            caller: caller
+            ts: ts
+            trace_id: trace_id
+            span_id: span_id
+            tenant_id: tenant_id
+      - labels:
+          level:
+      - timestamp:
+          source: ts
+          format: "2006-01-02T15:04:05.000Z07:00"
+
+  # ── Tenant Service Logs ──
+  - job_name: tenant-service
+    static_configs:
+      - targets: ["localhost"]
+        labels:
+          job: tenant-service
+          service: tenant-service
+          __path__: "C:/travel-booking/logs/tenant-service/*.log"
+    pipeline_stages:
+      - json:
+          expressions:
+            level: level
+            msg: msg
+            caller: caller
+            ts: ts
+            trace_id: trace_id
+            span_id: span_id
+            tenant_id: tenant_id
+      - labels:
+          level:
+      - timestamp:
+          source: ts
+          format: "2006-01-02T15:04:05.000Z07:00"
+
+  # ── File Service Logs ──
+  - job_name: file-service
+    static_configs:
+      - targets: ["localhost"]
+        labels:
+          job: file-service
+          service: file-service
+          __path__: "C:/travel-booking/logs/file-service/*.log"
+    pipeline_stages:
+      - json:
+          expressions:
+            level: level
+            msg: msg
+            caller: caller
+            ts: ts
+            trace_id: trace_id
+            span_id: span_id
+      - labels:
+          level:
+      - timestamp:
+          source: ts
+          format: "2006-01-02T15:04:05.000Z07:00"

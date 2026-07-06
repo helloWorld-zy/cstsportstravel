@@ -17,9 +17,9 @@ groups:
       - alert: HighErrorRate
         expr: |
           (
-            sum by(job) (rate(http_requests_total{code=~"5.."}[5m]))
+            sum by(job) (rate(travel_http_requests_total{code=~"5.."}[5m]))
             /
-            sum by(job) (rate(http_requests_total[5m]))
+            sum by(job) (rate(travel_http_requests_total[5m]))
           ) > 0.01
         for: 5m
         labels:
@@ -35,9 +35,9 @@ groups:
       - alert: QPSDropSignificant
         expr: |
           (
-            sum by(job) (rate(http_requests_total[5m]))
+            sum by(job) (rate(travel_http_requests_total[5m]))
             <
-            sum by(job) (rate(http_requests_total[30m] offset 1h)) * 0.5
+            sum by(job) (rate(travel_http_requests_total[30m] offset 1h)) * 0.5
           )
         for: 5m
         labels:
@@ -63,6 +63,19 @@ groups:
           summary: "PostgreSQL 连接池使用率超过 80%"
           description: "当前连接数: {{ $value | humanize }}，可能需扩容或排查连接泄漏。"
 
+      # ── DB Replication Lag > 5 seconds ──
+      # Table 9-5: 主从复制延迟 > 5s
+      - alert: DBReplicationLag
+        expr: |
+          pg_replication_lag_seconds > 5
+        for: 2m
+        labels:
+          severity: critical
+          priority: P1
+        annotations:
+          summary: "PostgreSQL 主从复制延迟超过 5 秒"
+          description: "当前复制延迟: {{ $value | humanizeDuration }}。数据一致性风险。"
+
       # ── NATS Consumer Lag > 1000 for 5 minutes ──
       # Table 9-5: NATS 消费堆积数 > 1000 条持续 5min
       - alert: NATSConsumerLag
@@ -81,7 +94,7 @@ groups:
       - alert: P99LatencyHigh
         expr: |
           histogram_quantile(0.99,
-            sum by(job, le) (rate(http_request_duration_seconds_bucket[5m]))
+            sum by(job, le) (rate(travel_http_request_duration_seconds_bucket[5m]))
           ) > 1
         for: 5m
         labels:
@@ -95,9 +108,9 @@ groups:
       # Table 9-5: 每分钟订单量 < 基线 50% 持续 15min
       - alert: OrderVolumeDrop
         expr: |
-          rate(order_created_total[5m]) * 60
+          rate(travel_orders_total[5m]) * 60
           <
-          rate(order_created_total[30m] offset 1h) * 60 * 0.5
+          rate(travel_orders_total[30m] offset 1h) * 60 * 0.5
         for: 15m
         labels:
           severity: critical
@@ -111,9 +124,9 @@ groups:
       - alert: PaymentSuccessRateLow
         expr: |
           (
-            rate(payment_success_total[10m])
+            rate(travel_payments_success_total[10m])
             /
-            rate(payment_attempt_total[10m])
+            (rate(travel_payments_success_total[10m]) + rate(travel_payments_failure_total[10m]))
           ) < 0.95
         for: 10m
         labels:
@@ -173,9 +186,9 @@ groups:
       - alert: HighRefundRate
         expr: |
           (
-            rate(order_refunded_total[30m])
+            rate(travel_refunds_total[30m])
             /
-            rate(order_completed_total[30m])
+            rate(travel_orders_total[30m])
           ) > 0.20
         for: 30m
         labels:
@@ -215,7 +228,7 @@ groups:
       # Table 9-5: 5 分钟登录失败次数 > 100 次
       - alert: LoginFailuresHigh
         expr: |
-          increase(login_failure_total[5m]) > 100
+          increase(travel_login_failure_total[5m]) > 100
         for: 2m
         labels:
           severity: warning
@@ -228,7 +241,7 @@ groups:
       # Table 9-5: 5 分钟 ERROR 日志条数 > 100 条
       - alert: ErrorLogCountHigh
         expr: |
-          sum by(job) (increase(log_lines_total{level="error"}[5m])) > 100
+          sum by(job) (increase(travel_log_lines_total{level="error"}[5m])) > 100
         for: 2m
         labels:
           severity: warning

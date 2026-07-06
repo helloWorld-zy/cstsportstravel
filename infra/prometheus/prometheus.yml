@@ -85,6 +85,42 @@ scrape_configs:
           service: "distribution-service"
           port: "8085"
 
+  - job_name: "cruise-service"
+    metrics_path: "/metrics"
+    scrape_interval: 15s
+    static_configs:
+      - targets: ["localhost:9096"]
+        labels:
+          service: "cruise-service"
+          port: "8086"
+
+  - job_name: "marketing-service"
+    metrics_path: "/metrics"
+    scrape_interval: 15s
+    static_configs:
+      - targets: ["localhost:9097"]
+        labels:
+          service: "marketing-service"
+          port: "8087"
+
+  - job_name: "tenant-service"
+    metrics_path: "/metrics"
+    scrape_interval: 15s
+    static_configs:
+      - targets: ["localhost:9098"]
+        labels:
+          service: "tenant-service"
+          port: "8088"
+
+  - job_name: "file-service"
+    metrics_path: "/metrics"
+    scrape_interval: 15s
+    static_configs:
+      - targets: ["localhost:9099"]
+        labels:
+          service: "file-service"
+          port: "8089"
+
   # ── Windows System Metrics (via windows_exporter) ──
   # Download: https://github.com/prometheus-community/windows_exporter
   - job_name: "windows-exporter"

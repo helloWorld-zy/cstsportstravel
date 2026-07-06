@@ -19,7 +19,7 @@ collector:
 
   # Zipkin receiver (backward compatibility)
   zipkin:
-    host-port: "":9411""
+    host-port: ":9411"
 
   # Queue and batch settings
   queue-size: 2000
@@ -65,6 +65,18 @@ sampling:
       type: "probabilistic"
       param: 0.05            # 5% for payment (higher value, more tracing)
     - service: "distribution-service"
+      type: "probabilistic"
+      param: 0.01
+    - service: "cruise-service"
+      type: "probabilistic"
+      param: 0.01
+    - service: "marketing-service"
+      type: "probabilistic"
+      param: 0.01
+    - service: "tenant-service"
+      type: "probabilistic"
+      param: 0.01
+    - service: "file-service"
       type: "probabilistic"
       param: 0.01
 

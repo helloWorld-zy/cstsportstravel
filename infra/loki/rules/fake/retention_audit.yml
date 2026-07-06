@@ -1,0 +1,10 @@
+groups:
+  - name: retention_audit
+    interval: 1h
+    rules:
+      # 审计日志保留2年
+      - record: retention_audit
+        expr: |
+          {service=~".*"} | logfmt | audit="true"
+        labels:
+          retention_days: "730"

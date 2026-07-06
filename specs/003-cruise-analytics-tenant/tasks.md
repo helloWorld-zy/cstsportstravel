@@ -451,13 +451,13 @@
 
 **Independent Test**: 监控仪表盘展示四层指标（基础设施/中间件/应用/业务），告警规则生效
 
-- [ ] T167 [P] Prometheus配置（抓取各服务/metrics端点 + Windows Exporter系统指标） in infra/prometheus/prometheus.yml
-- [ ] T168 [P] Grafana仪表盘配置（系统资源/QPS延迟错误率/订单量支付成功率退款率三类仪表盘） in infra/grafana/dashboards/
-- [ ] T169 [P] Alertmanager告警规则配置（16项监控指标+P1/P2分级+电话/短信/钉钉通知） in infra/prometheus/alert_rules.yml
-- [ ] T170 [P] Jaeger链路追踪部署（all-in-one模式 + OpenTelemetry SDK集成 + 1%头部采样） in infra/jaeger/
-- [ ] T171 [P] Loki + Promtail日志聚合部署（结构化JSON日志采集 + Trace ID贯穿） in infra/loki/
-- [ ] T172 各服务Prometheus指标暴露（/metrics端点 + RED方法：Rate/Errors/Duration） in services/*/internal/middleware/metrics.go
-- [ ] T173 各服务OpenTelemetry追踪集成（Trace ID注入 + Span创建） in services/*/internal/middleware/tracing.go
+- [X] T167 [P] Prometheus配置（抓取各服务/metrics端点 + Windows Exporter系统指标） in infra/prometheus/prometheus.yml
+- [X] T168 [P] Grafana仪表盘配置（系统资源/QPS延迟错误率/订单量支付成功率退款率三类仪表盘） in infra/grafana/dashboards/
+- [X] T169 [P] Alertmanager告警规则配置（16项监控指标+P1/P2分级+电话/短信/钉钉通知） in infra/prometheus/alert_rules.yml
+- [X] T170 [P] Jaeger链路追踪部署（all-in-one模式 + OpenTelemetry SDK集成 + 1%头部采样） in infra/jaeger/
+- [X] T171 [P] Loki + Promtail日志聚合部署（结构化JSON日志采集 + Trace ID贯穿） in infra/loki/
+- [X] T172 各服务Prometheus指标暴露（/metrics端点 + RED方法：Rate/Errors/Duration） in internal/common/middleware/metrics.go
+- [X] T173 各服务OpenTelemetry追踪集成（Trace ID注入 + Span创建） in internal/common/middleware/tracing.go
 
 **Checkpoint**: 全链路监控体系完成
 

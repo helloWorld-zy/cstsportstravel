@@ -1,0 +1,10 @@
+groups:
+  - name: retention_error_fatal
+    interval: 1h
+    rules:
+      # ERROR/FATAL logs保留180天（等保要求≥6个月）
+      - record: retention_error_fatal
+        expr: |
+          {level=~"error|fatal"} | logfmt
+        labels:
+          retention_days: "180"

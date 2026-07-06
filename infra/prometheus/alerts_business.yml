@@ -9,7 +9,7 @@ groups:
       # ── Zero Orders for 15 Minutes ──
       - alert: ZeroOrderVolume
         expr: |
-          rate(order_created_total[15m]) == 0
+          rate(travel_orders_total[15m]) == 0
         for: 15m
         labels:
           severity: critical
@@ -21,7 +21,7 @@ groups:
       # ── Commission Spend Anomaly (> 2x daily average) ──
       - alert: CommissionSpendAnomaly
         expr: |
-          increase(commission_total[1h]) > 2 * avg_over_time(increase(commission_total[1h])[7d:1h])
+          increase(travel_commission_total[1h]) > 2 * avg_over_time(increase(travel_commission_total[1h])[7d:1h])
         for: 30m
         labels:
           severity: warning
@@ -34,9 +34,9 @@ groups:
       - alert: VisaCompletionRateLow
         expr: |
           (
-            rate(visa_completed_total[24h])
+            rate(travel_visa_completed_total[24h])
             /
-            rate(visa_submitted_total[24h])
+            rate(travel_visa_submitted_total[24h])
           ) < 0.70
         for: 1h
         labels:
@@ -49,7 +49,7 @@ groups:
       # ── Coupon Abuse Detection ──
       - alert: CouponAbuseDetected
         expr: |
-          increase(coupon_claimed_total[1h]) / increase(coupon_used_total[1h]) > 10
+          increase(travel_coupon_claimed_total[1h]) / increase(travel_coupon_used_total[1h]) > 10
         for: 30m
         labels:
           severity: warning
