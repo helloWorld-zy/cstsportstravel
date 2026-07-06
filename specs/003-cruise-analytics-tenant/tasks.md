@@ -264,37 +264,37 @@
 
 ### 后端 Domain 层
 
-- [ ] T092 [P] [US3] 创建 analytics_daily_sales 聚合表领域模型和迁移 in services/marketing-service/internal/domain/analytics_daily_sales.go 和 migrations/020_analytics_daily_sales.sql
-- [ ] T093 [P] [US3] 创建 user_rfm 用户分层领域模型和迁移 in services/marketing-service/internal/domain/user_rfm.go 和 migrations/021_user_rfm.sql
+- [X] T092 [P] [US3] 创建 analytics_daily_sales 聚合表领域模型和迁移 in internal/marketing/domain/analytics_daily_sales.go 和 migrations/021_analytics_daily_sales.sql
+- [X] T093 [P] [US3] 创建 user_rfm 用户分层领域模型和迁移 in internal/marketing/domain/user_rfm.go 和 migrations/022_user_rfm.sql
 
 ### 后端 事件驱动聚合
 
-- [ ] T094 [US3] 实现NATS事件订阅：订单/支付/退款状态变更 → Redis准实时指标聚合（5分钟延迟） in services/marketing-service/internal/event/sales_aggregator.go
-- [ ] T095 [US3] 实现T+1批处理：每日凌晨从订单库聚合至 analytics_daily_sales 表 in services/marketing-service/internal/task/daily_aggregation_task.go
-- [ ] T096 [US3] 实现RFM计算任务：每日凌晨批量计算用户R/F/M评分和分层 in services/marketing-service/internal/task/rfm_calculation_task.go
-- [ ] T097 [US3] 实现转化率漏斗数据收集（曝光→点击→浏览详情→下单→支付→完成出行） in services/marketing-service/internal/event/funnel_tracker.go
+- [X] T094 [US3] 实现NATS事件订阅：订单/支付/退款状态变更 → Redis准实时指标聚合（5分钟延迟） in internal/marketing/event/sales_aggregator.go
+- [X] T095 [US3] 实现T+1批处理：每日凌晨从订单库聚合至 analytics_daily_sales 表 in internal/marketing/task/daily_aggregation_task.go
+- [X] T096 [US3] 实现RFM计算任务：每日凌晨批量计算用户R/F/M评分和分层 in internal/marketing/task/rfm_calculation_task.go
+- [X] T097 [US3] 实现转化率漏斗数据收集（曝光→点击→浏览详情→下单→支付→完成出行） in internal/marketing/event/sales_aggregator.go (FunnelTracker)
 
 ### 后端 Service 层
 
-- [ ] T098 [US3] 实现 SalesDashboardService（订单量/GMV/退款率/客单价 + 按产品类型/目的地/供应商/时间下钻） in services/marketing-service/internal/service/sales_dashboard_service.go
-- [ ] T099 [US3] 实现 FunnelService（全链路转化漏斗 + 按渠道/产品类型对比） in services/marketing-service/internal/service/funnel_service.go
-- [ ] T100 [US3] 实现 UserAnalyticsService（注册量/DAU/MAU/复购率/画像 + RFM分层 + 留存分析） in services/marketing-service/internal/service/user_analytics_service.go
-- [ ] T101 [US3] 实现 FinanceReportService（营收日报/月报/年报 + 毛利分析 + 退改分析 + 供应商绩效） in services/marketing-service/internal/service/finance_report_service.go
-- [ ] T102 [US3] 实现 ReportExportService（Excel/PDF导出 + 异步生成 + 站内信通知下载） in services/marketing-service/internal/service/report_export_service.go
+- [X] T098 [US3] 实现 SalesDashboardService（订单量/GMV/退款率/客单价 + 按产品类型/目的地/供应商/时间下钻） in internal/marketing/service/sales_dashboard_service.go
+- [X] T099 [US3] 实现 FunnelService（全链路转化漏斗 + 按渠道/产品类型对比） in internal/marketing/service/funnel_service.go
+- [X] T100 [US3] 实现 UserAnalyticsService（注册量/DAU/MAU/复购率/画像 + RFM分层 + 留存分析） in internal/marketing/service/user_analytics_service.go
+- [X] T101 [US3] 实现 FinanceReportService（营收日报/月报/年报 + 毛利分析 + 退改分析 + 供应商绩效） in internal/marketing/service/finance_report_service.go
+- [X] T102 [US3] 实现 ReportExportService（Excel/PDF导出 + 异步生成 + 站内信通知下载） in internal/marketing/service/report_export_service.go
 
 ### 后端 Handler 层
 
-- [ ] T103 [US3] 实现 AnalyticsHandler（GET /sales/dashboard + /funnel + /users/dashboard + /users/rfm + /users/retention + /finance/* + /export） in services/marketing-service/internal/handler/analytics_handler.go
+- [X] T103 [US3] 实现 AnalyticsHandler（GET /sales/dashboard + /funnel + /users/dashboard + /users/rfm + /users/retention + /finance/* + /export） in internal/marketing/handler/analytics_handler.go
 
 ### 前端 后台看板
 
-- [ ] T104 [P] [US3] ECharts图表基础组件封装（折线图/柱状图/饼图/漏斗图/散点图/热力图） in frontend/admin/components/charts/BaseChart.vue
-- [ ] T105 [P] [US3] 数据看板首页（核心指标卡片+趋势折线图+热销TOP10+渠道对比） in frontend/admin/views/analytics/DashboardHome.vue
-- [ ] T106 [P] [US3] 销售数据看板页（按产品类型/目的地/供应商/时间维度下钻+排序） in frontend/admin/views/analytics/SalesDashboard.vue
-- [ ] T107 [P] [US3] 转化率漏斗页（漏斗图+按渠道/产品类型对比） in frontend/admin/views/analytics/FunnelAnalysis.vue
-- [ ] T108 [US3] RFM分析页（三维散点图/矩阵图+用户分层占比+特征描述+运营建议） in frontend/admin/views/analytics/RFMAnalysis.vue
-- [ ] T109 [US3] 用户数据看板页（注册量/DAU/MAU/复购率/画像分布+留存分析） in frontend/admin/views/analytics/UserDashboard.vue
-- [ ] T110 [US3] 财务报表页（营收日报/月报/年报+毛利+退改+供应商绩效+导出） in frontend/admin/views/analytics/FinanceReport.vue
+- [X] T104 [P] [US3] ECharts图表基础组件封装（折线图/柱状图/饼图/漏斗图/散点图/热力图） in admin-web/src/components/charts/BaseChart.vue
+- [X] T105 [P] [US3] 数据看板首页（核心指标卡片+趋势折线图+热销TOP10+渠道对比） in admin-web/src/views/analytics/DashboardHome.vue
+- [X] T106 [P] [US3] 销售数据看板页（按产品类型/目的地/供应商/时间维度下钻+排序） in admin-web/src/views/analytics/SalesDashboard.vue
+- [X] T107 [P] [US3] 转化率漏斗页（漏斗图+按渠道/产品类型对比） in admin-web/src/views/analytics/FunnelAnalysis.vue
+- [X] T108 [US3] RFM分析页（三维散点图/矩阵图+用户分层占比+特征描述+运营建议） in admin-web/src/views/analytics/RFMAnalysis.vue
+- [X] T109 [US3] 用户数据看板页（注册量/DAU/MAU/复购率/画像分布+留存分析） in admin-web/src/views/analytics/UserDashboard.vue
+- [X] T110 [US3] 财务报表页（营收日报/月报/年报+毛利+退改+供应商绩效+导出） in admin-web/src/views/analytics/FinanceReport.vue
 
 **Checkpoint**: 数据分析四维看板可用，RFM分层正确，报表导出可用
 

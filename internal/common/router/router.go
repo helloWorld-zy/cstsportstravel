@@ -31,6 +31,9 @@ import (
 	cruisehandler "github.com/travel-booking/server/internal/cruise/handler"
 	cruiserepo "github.com/travel-booking/server/internal/cruise/repository"
 	cruiseservice "github.com/travel-booking/server/internal/cruise/service"
+	marketingevent "github.com/travel-booking/server/internal/marketing/event"
+	marketinghandler "github.com/travel-booking/server/internal/marketing/handler"
+	marketingservice "github.com/travel-booking/server/internal/marketing/service"
 	orderhandler "github.com/travel-booking/server/internal/order/handler"
 	orderrepo "github.com/travel-booking/server/internal/order/repository"
 	orderservice "github.com/travel-booking/server/internal/order/service"
@@ -708,6 +711,52 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 			adminCruiseRefund.GET("/:id", refundRuleH.GetRefundRequest)
 			adminCruiseRefund.POST("", middleware.RBACRequired("cruise:create"), refundRuleH.SubmitRefund)
 			adminCruiseRefund.PUT("/:id/review", middleware.RBACRequired("cruise:manage"), refundRuleH.ReviewRefund)
+		}
+
+		// --- Phase 6: 数据分析与报表路由 ---
+		// Initialize analytics services
+		salesAggregator := marketingevent.NewSalesAggregator(r.Redis.Client(), r.Logger)
+		funnelTracker := marketingevent.NewFunnelTracker(r.Redis.Client(), r.Logger)
+		_ = funnelTracker // used by NATS event handlers
+
+		salesDashboardSvc := marketingservice.NewSalesDashboardService(r.DB, salesAggregator, r.Logger)
+		funnelSvc := marketingservice.NewFunnelService(r.Redis.Client(), r.Logger)
+		userAnalyticsSvc := marketingservice.NewUserAnalyticsService(r.DB, r.Logger)
+		financeReportSvc := marketingservice.NewFinanceReportService(r.DB, r.Logger)
+		reportExportSvc := marketingservice.NewReportExportService(r.DB, r.Redis.Client(), r.Logger)
+
+		analyticsH := marketinghandler.NewAnalyticsHandler(
+			salesDashboardSvc, funnelSvc, userAnalyticsSvc, financeReportSvc, reportExportSvc, r.Logger,
+		)
+
+		// Admin: Analytics routes
+		adminAnalytics := admin.Group("/analytics")
+		adminAnalytics.Use(middleware.RBACAny("analytics:view", "analytics:manage"))
+		{
+			// Sales dashboard
+			adminAnalytics.GET("/sales/dashboard", analyticsH.GetSalesDashboard)
+			adminAnalytics.GET("/sales/hot-products", analyticsH.GetHotProducts)
+
+			// Funnel
+			adminAnalytics.GET("/funnel", analyticsH.GetFunnel)
+			adminAnalytics.GET("/channels", analyticsH.GetChannelTraffic)
+
+			// User analytics
+			adminAnalytics.GET("/users/dashboard", analyticsH.GetUserDashboard)
+			adminAnalytics.GET("/users/rfm", analyticsH.GetRFMAnalysis)
+			adminAnalytics.GET("/users/retention", analyticsH.GetRetention)
+
+			// Finance reports
+			adminAnalytics.GET("/finance/revenue-report", analyticsH.GetRevenueReport)
+			adminAnalytics.GET("/finance/gross-profit", analyticsH.GetGrossProfit)
+			adminAnalytics.GET("/finance/refund-analysis", analyticsH.GetRefundAnalysis)
+
+			// Supplier performance
+			adminAnalytics.GET("/suppliers/performance", analyticsH.GetSupplierPerformance)
+
+			// Export
+			adminAnalytics.POST("/export", analyticsH.SubmitExport)
+			adminAnalytics.GET("/export/:task_id", analyticsH.GetExportStatus)
 		}
 	}
 }
