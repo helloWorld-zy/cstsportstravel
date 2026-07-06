@@ -1,0 +1,53 @@
+<!--
+  WinSW Service Configuration: tenant-service
+  Service: Multi-tenant management — lifecycle, quotas, brand, payment config, audit
+  Port: 8088 | Metrics: 9098
+  Constitution: CGO_ENABLED=0 static binary, crash recovery, auto-start
+-->
+<service>
+  <id>tenant-service</id>
+  <name>Travel Booking Tenant Service</name>
+  <description>Multi-tenant management: lifecycle, quotas, brand customization, payment config, audit logging</description>
+
+  <executable>%BASE%\cmd\tenant-service\tenant-service.exe</executable>
+  <arguments>-port 8088 -consul localhost:8500</arguments>
+
+  <workingdirectory>%BASE%\cmd\tenant-service</workingdirectory>
+
+  <env name="CGO_ENABLED" value="0"/>
+  <env name="GIN_MODE" value="release"/>
+  <env name="LOG_LEVEL" value="info"/>
+  <env name="LOG_FORMAT" value="json"/>
+  <env name="LOG_DIR" value="%BASE%\logs\tenant-service"/>
+  <env name="CONSUL_ADDR" value="localhost:8500"/>
+  <env name="NATS_URL" value="nats://localhost:4222"/>
+  <env name="DB_HOST" value="%DB_HOST%"/>
+  <env name="DB_PORT" value="%DB_PORT%"/>
+  <env name="DB_NAME" value="%DB_NAME%"/>
+  <env name="REDIS_ADDR" value="%REDIS_ADDR%"/>
+  <env name="JAEGER_ENDPOINT" value="http://localhost:14268/api/traces"/>
+  <env name="JAEGER_SAMPLER_TYPE" value="probabilistic"/>
+  <env name="JAEGER_SAMPLER_PARAM" value="0.01"/>
+
+  <startmode>Automatic</startmode>
+
+  <logpath>%BASE%\logs\tenant-service</logpath>
+  <log mode="roll-by-size">
+    <sizeThreshold>10240</sizeThreshold>
+    <keepFiles>5</keepFiles>
+  </log>
+
+  <onfailure action="restart" delay="10 sec"/>
+  <onfailure action="restart" delay="20 sec"/>
+  <onfailure action="restart" delay="40 sec"/>
+  <onfailure action="none"/>
+  <resetfailure>1 hour</resetfailure>
+
+  <stoptimeout>30sec</stoptimeout>
+
+  <healthcheck>
+    <url>http://localhost:8088/health</url>
+    <interval>10000</interval>
+    <responseTimeout>5000</responseTimeout>
+  </healthcheck>
+</service>

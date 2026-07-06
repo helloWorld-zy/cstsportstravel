@@ -4,8 +4,19 @@
     Install all Travel Booking services via WinSW.
 
 .DESCRIPTION
-    Registers 5 microservices as Windows services with auto-start and crash recovery.
+    Registers 8 microservices as Windows services with auto-start and crash recovery.
     Run as Administrator. Requires WinSW binary at $PSScriptRoot\winsw.exe.
+
+    Services:
+      - user-service         :8081 (user auth, profiles, travellers)
+      - product-service      :8082 (product catalog, categories, suppliers)
+      - order-service        :8083 (order lifecycle, visa, bookings)
+      - payment-service      :8084 (payment processing, refunds)
+      - distribution-service :8085 (distribution, commissions)
+      - cruise-service       :8086 (cruise lines, ships, sailings, cabins)
+      - marketing-service    :8087 (coupons, banners, campaigns, analytics)
+      - tenant-service       :8088 (multi-tenant management)
+      - file-service         :8089 (file uploads, cruise docs, ship tickets)
 
 .PARAMETER Uninstall
     If specified, uninstalls all services instead of installing them.
@@ -25,7 +36,11 @@ $services = @(
     "product-service",
     "order-service",
     "payment-service",
-    "distribution-service"
+    "distribution-service",
+    "cruise-service",
+    "marketing-service",
+    "tenant-service",
+    "file-service"
 )
 
 $winswPath = Join-Path $PSScriptRoot "winsw.exe"
@@ -76,4 +91,8 @@ if ($Uninstall) {
     Write-Host "  order-service:        :8083 (metrics :9093)"
     Write-Host "  payment-service:      :8084 (metrics :9094)"
     Write-Host "  distribution-service: :8085 (metrics :9095)"
+    Write-Host "  cruise-service:       :8086 (metrics :9096)"
+    Write-Host "  marketing-service:    :8087 (metrics :9097)"
+    Write-Host "  tenant-service:       :8088 (metrics :9098)"
+    Write-Host "  file-service:         :8089 (metrics :9099)"
 }

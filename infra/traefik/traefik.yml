@@ -1,5 +1,6 @@
 # Traefik Static Configuration
 # API Gateway for Travel Booking microservices
+# 9 services: user, product, order, payment, distribution, cruise, marketing, tenant, file
 # Constitution: TLS 1.3 mandatory, rate limiting, SSL termination
 
 api:
@@ -31,9 +32,21 @@ certificatesResolvers:
         entryPoint: web
 
 providers:
+  # File provider for dynamic routing rules (dynamic.yml)
   file:
     directory: /etc/traefik/dynamic
     watch: true
+
+  # Consul Catalog provider for automatic service discovery
+  # Services registered in Consul with tag "traefik.enable=true" are auto-discovered
+  consulCatalog:
+    endpoint:
+      address: "http://localhost:8500"
+      scheme: "http"
+    prefix: "traefik"
+    exposedByDefault: false
+    defaultRule: "PathPrefix(`/api/{{ normalize .Name }}`)"
+    connectAware: false
 
 log:
   level: INFO

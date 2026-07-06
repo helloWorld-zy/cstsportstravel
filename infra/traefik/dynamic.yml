@@ -1,12 +1,13 @@
 # Traefik Dynamic Configuration
 # Service routing rules for Travel Booking microservices
+# 9 services: user, product, order, payment, distribution, cruise, marketing, tenant, file
 # Services register with Consul; Traefik discovers them via file provider
 
 http:
   routers:
-    # ── User Service ──
+    # ── User Service ─────────────────────────────────────────────────────
     user-service:
-      rule: "PathPrefix(`/api/v2/users`) || PathPrefix(`/api/v1/users`)"
+      rule: "PathPrefix(`/api/v2/users`) || PathPrefix(`/api/v1/users`) || PathPrefix(`/api/v1/admin`)"
       service: user-service
       entryPoints:
         - websecure
@@ -14,9 +15,9 @@ http:
         - rate-limit
         - compress
 
-    # ── Product Service ──
+    # ── Product Service ──────────────────────────────────────────────────
     product-service:
-      rule: "PathPrefix(`/api/v2/products`) || PathPrefix(`/api/v1/products`)"
+      rule: "PathPrefix(`/api/v2/products`) || PathPrefix(`/api/v1/products`) || PathPrefix(`/api/v1/categories`) || PathPrefix(`/api/v1/destinations`)"
       service: product-service
       entryPoints:
         - websecure
@@ -24,7 +25,7 @@ http:
         - rate-limit
         - compress
 
-    # ── Order Service ──
+    # ── Order Service ────────────────────────────────────────────────────
     order-service:
       rule: "PathPrefix(`/api/v2/orders`) || PathPrefix(`/api/v1/orders`)"
       service: order-service
@@ -34,7 +35,7 @@ http:
         - rate-limit
         - compress
 
-    # ── Payment Service ──
+    # ── Payment Service ──────────────────────────────────────────────────
     payment-service:
       rule: "PathPrefix(`/api/v2/payments`) || PathPrefix(`/api/v1/payments`)"
       service: payment-service
@@ -44,7 +45,7 @@ http:
         - rate-limit
         - compress
 
-    # ── Distribution Service ──
+    # ── Distribution Service ─────────────────────────────────────────────
     distribution-service:
       rule: "PathPrefix(`/api/v2/distributors`) || PathPrefix(`/api/v2/commissions`)"
       service: distribution-service
@@ -54,7 +55,7 @@ http:
         - rate-limit
         - compress
 
-    # ── Supplier (part of product-service) ──
+    # ── Supplier (part of product-service) ───────────────────────────────
     supplier-service:
       rule: "PathPrefix(`/api/v2/suppliers`)"
       service: product-service
@@ -64,7 +65,7 @@ http:
         - rate-limit
         - compress
 
-    # ── Visa (part of order-service) ──
+    # ── Visa (part of order-service) ─────────────────────────────────────
     visa-service:
       rule: "PathPrefix(`/api/v2/visa`)"
       service: order-service
@@ -74,33 +75,64 @@ http:
         - rate-limit
         - compress
 
-    # ── Marketing ──
+    # ── Cruise Service (NEW in Phase 10) ─────────────────────────────────
+    cruise-service:
+      rule: "PathPrefix(`/api/v1/cruise`)"
+      service: cruise-service
+      entryPoints:
+        - websecure
+      middlewares:
+        - rate-limit
+        - compress
+
+    # ── Marketing Service (NEW in Phase 10) ──────────────────────────────
     marketing-service:
-      rule: "PathPrefix(`/api/v2/coupons`) || PathPrefix(`/api/v2/promotions`)"
-      service: product-service
+      rule: "PathPrefix(`/api/v1/marketing`) || PathPrefix(`/api/v1/analytics`)"
+      service: marketing-service
       entryPoints:
         - websecure
       middlewares:
         - rate-limit
         - compress
 
-    # ── Admin API ──
-    admin-service:
-      rule: "PathPrefix(`/api/v1/admin`)"
-      service: user-service
+    # ── Marketing Public (no auth) ───────────────────────────────────────
+    marketing-public:
+      rule: "PathPrefix(`/api/v1/marketing/public`) || PathPrefix(`/api/v1/public/banners`) || PathPrefix(`/api/v1/public/recommendations`) || PathPrefix(`/api/v1/public/campaign-pages`)"
+      service: marketing-service
       entryPoints:
         - websecure
       middlewares:
         - rate-limit
         - compress
 
+    # ── Tenant/Platform Service (NEW in Phase 10) ────────────────────────
+    tenant-service:
+      rule: "PathPrefix(`/api/v1/platform`)"
+      service: tenant-service
+      entryPoints:
+        - websecure
+      middlewares:
+        - rate-limit
+        - compress
+
+    # ── File Service (NEW in Phase 10) ───────────────────────────────────
+    file-service:
+      rule: "PathPrefix(`/api/v1/files`)"
+      service: file-service
+      entryPoints:
+        - websecure
+      middlewares:
+        - rate-limit
+        - compress
+
+  # ── Service Definitions ────────────────────────────────────────────────
   services:
     user-service:
       loadBalancer:
         servers:
           - url: "http://localhost:8081"
         healthCheck:
-          path: /health
+          path: /ready
           interval: 10s
 
     product-service:
@@ -108,7 +140,7 @@ http:
         servers:
           - url: "http://localhost:8082"
         healthCheck:
-          path: /health
+          path: /ready
           interval: 10s
 
     order-service:
@@ -116,7 +148,7 @@ http:
         servers:
           - url: "http://localhost:8083"
         healthCheck:
-          path: /health
+          path: /ready
           interval: 10s
 
     payment-service:
@@ -124,7 +156,7 @@ http:
         servers:
           - url: "http://localhost:8084"
         healthCheck:
-          path: /health
+          path: /ready
           interval: 10s
 
     distribution-service:
@@ -132,9 +164,42 @@ http:
         servers:
           - url: "http://localhost:8085"
         healthCheck:
-          path: /health
+          path: /ready
           interval: 10s
 
+    cruise-service:
+      loadBalancer:
+        servers:
+          - url: "http://localhost:8086"
+        healthCheck:
+          path: /ready
+          interval: 10s
+
+    marketing-service:
+      loadBalancer:
+        servers:
+          - url: "http://localhost:8087"
+        healthCheck:
+          path: /ready
+          interval: 10s
+
+    tenant-service:
+      loadBalancer:
+        servers:
+          - url: "http://localhost:8088"
+        healthCheck:
+          path: /ready
+          interval: 10s
+
+    file-service:
+      loadBalancer:
+        servers:
+          - url: "http://localhost:8089"
+        healthCheck:
+          path: /ready
+          interval: 10s
+
+  # ── Middlewares ─────────────────────────────────────────────────────────
   middlewares:
     rate-limit:
       rateLimit:
@@ -149,3 +214,17 @@ http:
       retry:
         attempts: 3
         initialInterval: 100ms
+
+    # Cruise-specific rate limit (higher for search)
+    cruise-rate-limit:
+      rateLimit:
+        average: 200
+        burst: 500
+        period: 1s
+
+    # Auth endpoints rate limit (stricter)
+    auth-rate-limit:
+      rateLimit:
+        average: 10
+        burst: 20
+        period: 1s

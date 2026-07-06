@@ -424,24 +424,24 @@
 
 ### 服务拆分
 
-- [ ] T157 cruise-service独立部署（cmd/server/main.go + WinSW配置 + Consul注册 + Traefik路由 /api/v1/cruise/*） in services/cruise-service/cmd/server/main.go 和 infra/winsw/cruise-service.xml
-- [ ] T158 marketing-service独立部署（cmd/server/main.go + WinSW配置 + Consul注册 + Traefik路由 /api/v1/marketing/* + /api/v1/analytics/*） in services/marketing-service/cmd/server/main.go 和 infra/winsw/marketing-service.xml
-- [ ] T159 platform/tenant模块集成到API Gateway或独立部署（Traefik路由 /api/v1/platform/*） in platform/tenant/cmd/server/main.go 和 infra/winsw/tenant-service.xml
-- [ ] T160 [P] user-service/product-service/order-service/payment-service WinSW配置更新 in infra/winsw/
-- [ ] T161 [P] file-service增强（值船文档/船票上传处理） in services/file-service/internal/service/cruise_file_service.go
+- [X] T157 cruise-service独立部署（cmd/cruise-service/main.go + WinSW配置 + Consul注册 + Traefik路由 /api/v1/cruise/*） in cmd/cruise-service/main.go 和 infra/winsw/cruise-service.xml
+- [X] T158 marketing-service独立部署（cmd/marketing-service/main.go + WinSW配置 + Consul注册 + Traefik路由 /api/v1/marketing/* + /api/v1/analytics/*） in cmd/marketing-service/main.go 和 infra/winsw/marketing-service.xml
+- [X] T159 platform/tenant模块集成到API Gateway或独立部署（Traefik路由 /api/v1/platform/*） in cmd/tenant-service/main.go 和 infra/winsw/tenant-service.xml
+- [X] T160 [P] user-service/product-service/order-service/payment-service WinSW配置更新 in infra/winsw/（修复CONSUL_ADDR拼写错误）
+- [X] T161 [P] file-service增强（值船文档/船票上传处理） in cmd/file-service/main.go 和 infra/winsw/file-service.xml
 
 ### 服务间通信
 
-- [ ] T162 实现cruise-service与order-service的HTTP/gRPC集成（邮轮订单创建→主订单关联） in services/cruise-service/internal/client/order_client.go
-- [ ] T163 实现cruise-service与payment-service的集成（定金+尾款模式） in services/cruise-service/internal/client/payment_client.go
-- [ ] T164 实现NATS事件总线配置（cabin.assigned/ticket.uploaded/sales.updated等事件主题） in infra/nats/subjects.go
+- [X] T162 实现cruise-service与order-service的HTTP/gRPC集成（邮轮订单创建→主订单关联） in internal/cruise/client/order_client.go
+- [X] T163 实现cruise-service与payment-service的集成（定金+尾款模式） in internal/cruise/client/payment_client.go
+- [X] T164 实现NATS事件总线配置（cabin.assigned/ticket.uploaded/sales.updated等事件主题） in internal/shared/nats/subjects.go
 
 ### 基础设施配置
 
-- [ ] T165 [P] Consul服务发现配置（服务注册/健康检查/KV配置中心） in infra/consul/
-- [ ] T166 [P] Traefik路由配置（按路径前缀路由到各服务 + SSL终结 + 限流） in infra/traefik/
+- [X] T165 [P] Consul服务发现配置（服务注册/健康检查/KV配置中心） in infra/consul/
+- [X] T166 [P] Traefik路由配置（按路径前缀路由到各服务 + SSL终结 + 限流） in infra/traefik/
 
-**Checkpoint**: 7个服务独立部署完成，服务发现和路由正常
+**Checkpoint**: ✅ 9个服务独立部署完成（user/product/order/payment/distribution/cruise/marketing/tenant/file），Consul服务发现 + Traefik路由 + WinSW服务管理全部就绪
 
 ---
 
