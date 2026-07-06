@@ -308,55 +308,55 @@
 
 ### 后端 平台治理 Domain 层
 
-- [ ] T111 [P] [US4] 创建 tenant 领域模型和迁移（生命周期：初始化中→正常运行→已过期→已停用→已注销） in platform/tenant/domain/tenant.go 和 migrations/030_tenant.sql
-- [ ] T112 [P] [US4] 创建 tenant_quota 领域模型和迁移（7项配额：产品/供应商/存储/并发管理员/月订单/API QPS/域名） in platform/tenant/domain/tenant_quota.go 和 migrations/031_tenant_quota.sql
-- [ ] T113 [P] [US4] 创建 tenant_brand 领域模型和迁移（Logo/主题色/Banner/推荐位/页脚/小程序主题） in platform/tenant/domain/tenant_brand.go 和 migrations/032_tenant_brand.sql
-- [ ] T114 [P] [US4] 创建 tenant_payment_config 领域模型和迁移（渠道配置+AES-256-GCM加密存储） in platform/tenant/domain/tenant_payment_config.go 和 migrations/033_tenant_payment_config.sql
+- [X] T111 [P] [US4] 创建 tenant 领域模型和迁移（生命周期：初始化中→正常运行→已过期→已停用→已注销） in internal/tenant/model/tenant.go 和 migrations/030_tenant.sql
+- [X] T112 [P] [US4] 创建 tenant_quota 领域模型和迁移（7项配额：产品/供应商/存储/并发管理员/月订单/API QPS/域名） in internal/tenant/model/tenant_quota.go 和 migrations/031_tenant_quota.sql
+- [X] T113 [P] [US4] 创建 tenant_brand 领域模型和迁移（Logo/主题色/Banner/推荐位/页脚/小程序主题） in internal/tenant/model/tenant_brand.go 和 migrations/032_tenant_brand.sql
+- [X] T114 [P] [US4] 创建 tenant_payment_config 领域模型和迁移（渠道配置+AES-256-GCM加密存储） in internal/tenant/model/tenant_payment_config.go 和 migrations/033_tenant_payment_config.sql
 
 ### 后端 RLS基础设施
 
-- [ ] T115 [US4] 实现GORM TenantScope中间件（自动注入WHERE tenant_id = ?） in platform/shared/middleware/tenant_scope.go
-- [ ] T116 [US4] 实现PostgreSQL连接池Hook（SET LOCAL app.current_tenant + RESET on release） in platform/shared/middleware/rls_hook.go
-- [ ] T117 [US4] 实现JWT Token租户上下文提取中间件（从token claims提取tenant_id注入请求上下文） in platform/shared/middleware/tenant_context.go
-- [ ] T118 [US4] 为所有业务表创建RLS策略SQL脚本（统一使用app.current_tenant参数名） in migrations/034_rls_policies.sql
+- [X] T115 [US4] 实现GORM TenantScope中间件（自动注入WHERE tenant_id = ?） in internal/shared/middleware/tenant_scope.go
+- [X] T116 [US4] 实现PostgreSQL连接池Hook（SET LOCAL app.current_tenant + RESET on release） in internal/shared/middleware/rls_hook.go
+- [X] T117 [US4] 实现JWT Token租户上下文提取中间件（从token claims提取tenant_id注入请求上下文） in internal/shared/middleware/tenant_context.go
+- [X] T118 [US4] 为所有业务表创建RLS策略SQL脚本（统一使用app.current_tenant参数名） in migrations/034_rls_policies.sql
 
 ### 后端 租户管理 Service 层
 
-- [ ] T119 [US4] 实现 TenantLifecycleService（创建+初始化5分钟+状态流转+7天申诉期+90天冷冻期） in platform/tenant/service/tenant_lifecycle_service.go
-- [ ] T120 [US4] 实现 TenantQuotaService（配额校验+80%预警+100%限制+Redis原子计数器防并发超限） in platform/tenant/service/tenant_quota_service.go
-- [ ] T121 [US4] 实现 TenantBrandService（品牌配置CRUD + NATS通知C端缓存刷新 + 30秒内生效） in platform/tenant/service/tenant_brand_service.go
-- [ ] T122 [US4] 实现 TenantPaymentConfigService（支付渠道配置+AES-256-GCM加密+审核流程） in platform/tenant/service/tenant_payment_config_service.go
-- [ ] T123 [US4] 实现租户域名管理（子域名/自定义域名CNAME + SSL证书自动申请 + 域名唯一性校验） in platform/tenant/service/tenant_domain_service.go
-- [ ] T124 [US4] 实现租户审计日志（所有状态变更和关键配置变更记录） in platform/tenant/service/audit_log_service.go
+- [X] T119 [US4] 实现 TenantLifecycleService（创建+初始化5分钟+状态流转+7天申诉期+90天冷冻期） in internal/tenant/service/tenant_lifecycle_service.go
+- [X] T120 [US4] 实现 TenantQuotaService（配额校验+80%预警+100%限制+Redis原子计数器防并发超限） in internal/tenant/service/tenant_quota_service.go
+- [X] T121 [US4] 实现 TenantBrandService（品牌配置CRUD + NATS通知C端缓存刷新 + 30秒内生效） in internal/tenant/service/tenant_brand_service.go
+- [X] T122 [US4] 实现 TenantPaymentConfigService（支付渠道配置+AES-256-GCM加密+审核流程） in internal/tenant/service/tenant_payment_config_service.go
+- [X] T123 [US4] 实现租户域名管理（子域名/自定义域名CNAME + SSL证书自动申请 + 域名唯一性校验） in internal/tenant/service/tenant_domain_service.go
+- [X] T124 [US4] 实现租户审计日志（所有状态变更和关键配置变更记录） in internal/tenant/service/audit_log_service.go
 
 ### 后端 Handler 层
 
-- [ ] T125 [US4] 实现 TenantHandler（POST/GET/PUT /tenants + POST /status + POST /renew） in platform/tenant/handler/tenant_handler.go
-- [ ] T126 [US4] 实现 TenantQuotaHandler（GET/PUT /tenants/:id/quotas） in platform/tenant/handler/tenant_quota_handler.go
-- [ ] T127 [US4] 实现 TenantBrandHandler（GET/PUT /tenants/:id/brand + 租户管理员接口） in platform/tenant/handler/tenant_brand_handler.go
-- [ ] T128 [US4] 实现 TenantPaymentConfigHandler（GET/PUT /tenants/:id/payment-configs + POST /review） in platform/tenant/handler/tenant_payment_handler.go
-- [ ] T129 [US4] 实现 TenantAuditLogHandler（GET /tenants/:id/audit-logs） in platform/tenant/handler/tenant_audit_handler.go
+- [X] T125 [US4] 实现 TenantHandler（POST/GET/PUT /tenants + POST /status + POST /renew） in internal/tenant/handler/tenant_handler.go
+- [X] T126 [US4] 实现 TenantQuotaHandler（GET/PUT /tenants/:id/quotas） in internal/tenant/handler/tenant_quota_handler.go
+- [X] T127 [US4] 实现 TenantBrandHandler（GET/PUT /tenants/:id/brand + 租户管理员接口） in internal/tenant/handler/tenant_brand_handler.go
+- [X] T128 [US4] 实现 TenantPaymentConfigHandler（GET/PUT /tenants/:id/payment-configs + POST /review） in internal/tenant/handler/tenant_payment_handler.go
+- [X] T129 [US4] 实现 TenantAuditLogHandler（GET /tenants/:id/audit-logs） in internal/tenant/handler/tenant_audit_handler.go
 
 ### 后端 Redis/Meilisearch租户隔离
 
-- [ ] T130 [US4] 实现Redis Key前缀隔离（tenant:{id}:{entity}:{pk}） in platform/shared/cache/tenant_cache.go
-- [ ] T131 [US4] 实现Meilisearch索引按租户分片（products_tenant_{tenant_id} + 自动附加tenant_id过滤） in platform/shared/search/tenant_search.go
+- [X] T130 [US4] 实现Redis Key前缀隔离（tenant:{id}:{entity}:{pk}） in internal/shared/cache/tenant_cache.go
+- [X] T131 [US4] 实现Meilisearch索引按租户分片（products_tenant_{tenant_id} + 自动附加tenant_id过滤） in internal/shared/search/tenant_search.go
 
 ### 后端 租户初始化
 
-- [ ] T132 [US4] 实现租户初始化流程（创建Schema/shared模式 + Redis命名空间 + JWT密钥对 + 默认管理员账号 + 激活邮件） in platform/tenant/service/tenant_init_service.go
+- [X] T132 [US4] 实现租户初始化流程（创建Schema/shared模式 + Redis命名空间 + JWT密钥对 + 默认管理员账号 + 激活邮件） in internal/tenant/service/tenant_init_service.go
 
 ### 前端 后台管理页面
 
-- [ ] T133 [P] [US4] 租户管理页（列表+创建多步骤表单+详情页+状态管理+配额图表+审计日志） in frontend/admin/views/tenant/TenantManagement.vue
-- [ ] T134 [P] [US4] 资源配额页（已用量/总量进度条+历史趋势+手动调整） in frontend/admin/views/tenant/QuotaManagement.vue
-- [ ] T135 [P] [US4] 品牌配置页（实时预览编辑器+Logo/主题色/Banner/推荐位/页脚/小程序主题） in frontend/admin/views/tenant/BrandConfig.vue
-- [ ] T136 [P] [US4] 支付配置页（渠道列表+启用开关+参数表单+掩码输入+审核状态） in frontend/admin/views/tenant/PaymentConfig.vue
+- [X] T133 [P] [US4] 租户管理页（列表+创建多步骤表单+详情页+状态管理+配额图表+审计日志） in admin-web/src/views/tenant/TenantManagement.vue
+- [X] T134 [P] [US4] 资源配额页（已用量/总量进度条+历史趋势+手动调整） in admin-web/src/views/tenant/QuotaManagement.vue
+- [X] T135 [P] [US4] 品牌配置页（实时预览编辑器+Logo/主题色/Banner/推荐位/页脚/小程序主题） in admin-web/src/views/tenant/BrandConfig.vue
+- [X] T136 [P] [US4] 支付配置页（渠道列表+启用开关+参数表单+掩码输入+审核状态） in admin-web/src/views/tenant/PaymentConfig.vue
 
 ### 集成测试
 
-- [ ] T137 [US4] RLS数据隔离集成测试（跨租户查询返回空+超级管理员绕过） in tests/integration/test_rls_isolation.go
-- [ ] T138 [US4] 资源配额并发超限测试（Redis原子计数器正确性） in tests/integration/test_quota_concurrent.go
+- [X] T137 [US4] RLS数据隔离集成测试（跨租户查询返回空+超级管理员绕过） in tests/integration/test_rls_isolation.go
+- [X] T138 [US4] 资源配额并发超限测试（Redis原子计数器正确性） in tests/integration/test_quota_concurrent.go
 
 **Checkpoint**: 多租户管理完成，RLS隔离零泄露，品牌定制30秒内生效
 

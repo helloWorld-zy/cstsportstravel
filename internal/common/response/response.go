@@ -56,6 +56,16 @@ func OKMessage(c *gin.Context, message string) {
 	})
 }
 
+// Created sends a 201 success response with data.
+func Created(c *gin.Context, data interface{}) {
+	c.JSON(http.StatusCreated, Response{
+		Code:    CodeSuccess,
+		Message: "created",
+		Data:    data,
+		TraceID: getTraceID(c),
+	})
+}
+
 // Fail sends an error response with a specific code.
 func Fail(c *gin.Context, httpStatus int, code int, message string) {
 	c.JSON(httpStatus, Response{

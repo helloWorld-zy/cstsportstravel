@@ -27,10 +27,12 @@ const (
 // Claims extends jwt.RegisteredClaims with application-specific fields.
 type Claims struct {
 	jwt.RegisteredClaims
-	UserID   int64    `json:"user_id"`
-	UserType string   `json:"user_type"` // "user" or "admin"
-	Roles    []string `json:"roles,omitempty"`
-	Perms    []string `json:"perms,omitempty"`
+	UserID    int64    `json:"user_id"`
+	UserType  string   `json:"user_type"` // "user" or "admin"
+	TenantID  int64    `json:"tenant_id,omitempty"` // multi-tenant: tenant ID (0 for platform admins)
+	BypassRLS bool     `json:"bypass_rls,omitempty"` // multi-tenant: super_admin bypasses RLS
+	Roles     []string `json:"roles,omitempty"`
+	Perms     []string `json:"perms,omitempty"`
 	TokenType TokenType `json:"token_type"`
 }
 
@@ -92,6 +94,12 @@ func NewJWTManager(cfg config.JWTConfig, revoker ...TokenRevoker) (*JWTManager, 
 
 // GenerateAccessToken creates a signed RS256 access token.
 func (m *JWTManager) GenerateAccessToken(userID int64, userType string, roles, perms []string) (string, error) {
+	return m.GenerateAccessTokenWithTenant(userID, userType, 0, false, roles, perms)
+}
+
+// GenerateAccessTokenWithTenant creates a signed RS256 access token with tenant context.
+// tenantID=0 and bypassRLS=false for non-tenant (platform) users.
+func (m *JWTManager) GenerateAccessTokenWithTenant(userID int64, userType string, tenantID int64, bypassRLS bool, roles, perms []string) (string, error) {
 	now := time.Now()
 	claims := Claims{
 		RegisteredClaims: jwt.RegisteredClaims{
@@ -104,6 +112,8 @@ func (m *JWTManager) GenerateAccessToken(userID int64, userType string, roles, p
 		},
 		UserID:    userID,
 		UserType:  userType,
+		TenantID:  tenantID,
+		BypassRLS: bypassRLS,
 		Roles:     roles,
 		Perms:     perms,
 		TokenType: TokenTypeAccess,
