@@ -490,13 +490,13 @@
 
 **Independent Test**: k6压测脚本覆盖核心场景，P99延迟<1s，搜索<50ms
 
-- [ ] T184 [P] k6压测脚本：邮轮搜索场景（100并发，P99<50ms） in tests/load/cruise_search.js
-- [ ] T185 [P] k6压测脚本：邮轮预订场景（50并发，含库存预扣，P99<1s） in tests/load/cruise_booking.js
-- [ ] T186 [P] k6压测脚本：数据分析看板查询（20并发，P99<2s） in tests/load/analytics_dashboard.js
-- [ ] T187 [P] k6压测脚本：多租户RLS查询性能（100并发跨租户查询，P99<200ms） in tests/load/tenant_rls.js
-- [ ] T188 数据库查询优化（EXPLAIN ANALYZE慢查询 + 索引优化 + 分区裁剪验证） in docs/performance/query_optimization.md
-- [ ] T189 Redis缓存策略优化（热点数据TTL + 缓存穿透/击穿/雪崩防护） in platform/shared/cache/strategy.go
-- [ ] T190 性能压测报告（压测结果+瓶颈分析+优化建议） in docs/performance/load_test_report.md
+- [X] T184 [P] k6压测脚本：邮轮搜索场景（100并发，P99<50ms） in tests/load/cruise_search.js
+- [X] T185 [P] k6压测脚本：邮轮预订场景（50并发，含库存预扣，P99<1s） in tests/load/cruise_booking.js
+- [X] T186 [P] k6压测脚本：数据分析看板查询（20并发，P99<2s） in tests/load/analytics_dashboard.js
+- [X] T187 [P] k6压测脚本：多租户RLS查询性能（100并发跨租户查询，P99<200ms） in tests/load/tenant_rls.js
+- [X] T188 数据库查询优化（EXPLAIN ANALYZE慢查询 + 索引优化 + 分区裁剪验证） in docs/performance/query_optimization.md
+- [X] T189 Redis缓存策略优化（热点数据TTL + 缓存穿透/击穿/雪崩防护） in platform/shared/cache/strategy.go
+- [X] T190 性能压测报告（压测结果+瓶颈分析+优化建议） in docs/performance/load_test_report.md
 
 **Checkpoint**: 性能压测通过，系统满足性能目标
 
