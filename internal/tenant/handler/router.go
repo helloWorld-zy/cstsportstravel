@@ -36,6 +36,7 @@ func RegisterTenantRoutes(
 	brandRepo := repository.NewTenantBrandRepository(db)
 	paymentRepo := repository.NewTenantPaymentConfigRepository(db)
 	auditRepo := repository.NewAuditLogRepository(db)
+	domainRepo := repository.NewTenantDomainRepository(db)
 
 	// Services
 	auditSvc := service.NewAuditLogService(auditRepo, logger)
@@ -78,6 +79,9 @@ func RegisterTenantRoutes(
 			adminTenants.POST("/:id/payment-configs/:channel/review", middleware.RBACRequired("tenant:manage"), paymentH.ReviewPaymentConfig)
 
 			adminTenants.GET("/:id/audit-logs", auditH.GetAuditLogs)
+
+			// Multiple-domain support (R146)
+			RegisterDomainRoutes(adminTenants, domainRepo, logger)
 		}
 
 		// ── Tenant-admin self-service (current tenant resolved from JWT) ─

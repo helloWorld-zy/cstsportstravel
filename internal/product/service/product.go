@@ -12,6 +12,7 @@ import (
 	"github.com/travel-booking/server/internal/common/cache"
 	"github.com/travel-booking/server/internal/product/model"
 	"github.com/travel-booking/server/internal/product/repository"
+	"github.com/travel-booking/server/internal/shared/utils"
 )
 
 // ProductService provides business logic for product listing, detail, and search.
@@ -255,11 +256,11 @@ func (s *ProductService) GetProductDetail(ctx context.Context, tenantID, id int6
 		_ = json.Unmarshal(product.Images, &images)
 	}
 
-	// Get review summary
-	reviewSummary, _ := s.reviewSvc.ListReviews(product.ID, nil, 1, 1)
+	// Get review summary directly from repository (R155: avoid loading full review list).
+	reviewSummary, _ := s.reviewRepo.GetReviewSummary(product.ID)
 
 	// Build destination cities
-	destCities := parseStringArray(product.DestinationCities)
+	destCities := utils.ParseStringArray(product.DestinationCities)
 
 	detail := &ProductDetailResponse{
 		ProductSummaryResponse: ProductSummaryResponse{
@@ -290,7 +291,20 @@ func (s *ProductService) GetProductDetail(ctx context.Context, tenantID, id int6
 	}
 
 	if reviewSummary != nil {
-		detail.ReviewSummary = reviewSummary.Summary
+		dist := make(map[string]int64)
+		for k, v := range reviewSummary.RatingDistribution {
+			dist[fmt.Sprintf("%d", k)] = v
+		}
+		detail.ReviewSummary = &ReviewSummaryResponse{
+			TotalCount:                   reviewSummary.TotalCount,
+			AverageRating:                reviewSummary.AverageRating,
+			AverageServiceRating:       reviewSummary.AverageServiceRating,
+			AverageItineraryRating:     reviewSummary.AverageItineraryRating,
+			AverageAccommodationRating: reviewSummary.AverageAccommodationRating,
+			AverageTransportRating:     reviewSummary.AverageTransportRating,
+			AverageGuideRating:         reviewSummary.AverageGuideRating,
+			RatingDistribution:         dist,
+		}
 	}
 
 	// CHK054: Cache the product detail in local cache (L3)
@@ -391,7 +405,7 @@ func (s *ProductService) SearchAutocomplete(ctx context.Context, tenantID int64,
 
 // toProductSummary converts a product model to summary response.
 func (s *ProductService) toProductSummary(p model.Product) ProductSummaryResponse {
-	destCities := parseStringArray(p.DestinationCities)
+	destCities := utils.ParseStringArray(p.DestinationCities)
 
 	// Get min price from departure dates (if loaded)
 	minPrice := 0
@@ -428,14 +442,4 @@ func (s *ProductService) getMinPrice(departures []model.DepartureDate) int {
 		}
 	}
 	return min
-}
-
-// parseStringArray parses a JSON raw message to string slice.
-func parseStringArray(raw json.RawMessage) []string {
-	if raw == nil {
-		return nil
-	}
-	var arr []string
-	_ = json.Unmarshal(raw, &arr)
-	return arr
 }

@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/travel-booking/server/internal/distribution/repository"
+	"github.com/travel-booking/server/internal/shared/middleware"
 )
 
 // CommissionDetailHandler handles commission detail operations.
@@ -37,8 +38,8 @@ func NewCommissionDetailHandler(
 // ListCommissions handles GET /api/v2/distributor/commissions
 // PRD §8.5.4: 佣金明细列表
 func (h *CommissionDetailHandler) ListCommissions(c *gin.Context) {
-	userID, _ := c.Get("user_id")
-	uid, _ := userID.(int64)
+	uid := middleware.GetUserID(c)
+	tenantID := middleware.GetTenantID(c)
 
 	status := c.DefaultQuery("status", "")
 	page := c.DefaultQuery("page", "1")
@@ -48,7 +49,7 @@ func (h *CommissionDetailHandler) ListCommissions(c *gin.Context) {
 	fmt.Sscanf(page, "%d", &pageNum)
 	fmt.Sscanf(pageSize, "%d", &pageSizeNum)
 
-	distributor, err := h.distributorRepo.FindByUserID(uid)
+	distributor, err := h.distributorRepo.FindByUserID(tenantID, uid)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "Distributor not found"})
@@ -59,7 +60,7 @@ func (h *CommissionDetailHandler) ListCommissions(c *gin.Context) {
 		return
 	}
 
-	details, total, err := h.commissionRepo.FindByDistributorID(distributor.ID, status, pageNum, pageSizeNum)
+	details, total, err := h.commissionRepo.FindByDistributorID(tenantID, distributor.ID, status, pageNum, pageSizeNum)
 	if err != nil {
 		h.logger.Error("failed to list commissions", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Internal server error"})
@@ -67,7 +68,7 @@ func (h *CommissionDetailHandler) ListCommissions(c *gin.Context) {
 	}
 
 	// Calculate summary
-	sums, _ := h.commissionRepo.SumByStatus(distributor.ID)
+	sums, _ := h.commissionRepo.SumByStatus(tenantID, distributor.ID)
 
 	c.JSON(http.StatusOK, gin.H{
 		"code":    200,

@@ -2,6 +2,7 @@
 package repository
 
 import (
+	"errors"
 	"fmt"
 	"strings"
 
@@ -147,6 +148,19 @@ func (r *AdminProductRepository) NextProductSeq(dateStr string) (int, error) {
 		return 0, err
 	}
 	return int(count) + 1, nil
+}
+
+// FindCategoryCodeByID returns the business code for a category, or an empty string
+// if the category has no code configured. Used for product number generation (R120).
+func (r *AdminProductRepository) FindCategoryCodeByID(id int64) (string, error) {
+	var category productmodel.Category
+	if err := r.db.First(&category, id).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return "", nil
+		}
+		return "", err
+	}
+	return category.Code, nil
 }
 
 // --- DepartureDate operations ---

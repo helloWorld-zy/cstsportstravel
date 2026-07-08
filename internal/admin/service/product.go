@@ -158,13 +158,20 @@ func (s *AdminProductService) CreateProduct(supplierID *int64, req CreateProduct
 		return nil, ErrMissingRequiredFields
 	}
 
-	// Generate product number: DOM-{category_id}-{YYYYMMDD}-{seq}
+	// Generate product number using business category code when available (R120).
 	dateStr := time.Now().Format("20060102")
 	seq, err := s.productRepo.NextProductSeq(dateStr)
 	if err != nil {
 		return nil, fmt.Errorf("generate product seq: %w", err)
 	}
-	productNo := fmt.Sprintf("DOM-%d-%s-%04d", req.CategoryID, dateStr, seq)
+	categoryCode, err := s.productRepo.FindCategoryCodeByID(req.CategoryID)
+	if err != nil {
+		return nil, fmt.Errorf("find category code: %w", err)
+	}
+	if categoryCode == "" {
+		categoryCode = fmt.Sprintf("CAT%d", req.CategoryID)
+	}
+	productNo := fmt.Sprintf("%s-%s-%04d", categoryCode, dateStr, seq)
 
 	// Set defaults
 	nights := req.Nights
@@ -227,7 +234,7 @@ func (s *AdminProductService) CreateProduct(supplierID *int64, req CreateProduct
 
 // UpdateProduct updates a product. If the product is approved and key fields change,
 // status transitions to change_pending_review.
-func (s *AdminProductService) UpdateProduct(id int64, req UpdateProductRequest) (*AdminProductResponse, error) {
+func (s *AdminProductService) UpdateProduct(id, operatorID int64, req UpdateProductRequest) (*AdminProductResponse, error) {
 	product, err := s.productRepo.FindByID(id)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
@@ -430,7 +437,7 @@ func (s *AdminProductService) RejectProduct(id int64, reason string) (*AdminProd
 }
 
 // SuspendProduct suspends an approved product.
-func (s *AdminProductService) SuspendProduct(id int64, reason string) (*AdminProductResponse, error) {
+func (s *AdminProductService) SuspendProduct(id, operatorID int64, reason string) (*AdminProductResponse, error) {
 	product, err := s.productRepo.FindByIDBasic(id)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {

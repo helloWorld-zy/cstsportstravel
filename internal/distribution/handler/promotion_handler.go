@@ -11,6 +11,7 @@ import (
 
 	"github.com/travel-booking/server/internal/distribution/domain"
 	"github.com/travel-booking/server/internal/distribution/repository"
+	"github.com/travel-booking/server/internal/shared/middleware"
 )
 
 // PromotionHandler handles promotion link operations.
@@ -53,7 +54,8 @@ func (h *PromotionHandler) CreatePromotionLink(c *gin.Context) {
 		return
 	}
 
-	distributor, err := h.distributorRepo.FindByUserID(uid)
+	tenantID := middleware.GetTenantID(c)
+	distributor, err := h.distributorRepo.FindByUserID(tenantID, uid)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "Distributor not found"})
@@ -135,8 +137,8 @@ func respondWithPromotionLink(c *gin.Context, link *domain.PromotionLink, messag
 
 // ListPromotionLinks handles GET /api/v2/distributor/promotion-links
 func (h *PromotionHandler) ListPromotionLinks(c *gin.Context) {
-	userID, _ := c.Get("user_id")
-	uid, _ := userID.(int64)
+	uid := middleware.GetUserID(c)
+	tenantID := middleware.GetTenantID(c)
 
 	page := c.DefaultQuery("page", "1")
 	pageSize := c.DefaultQuery("pageSize", "20")
@@ -145,7 +147,7 @@ func (h *PromotionHandler) ListPromotionLinks(c *gin.Context) {
 	fmt.Sscanf(page, "%d", &pageNum)
 	fmt.Sscanf(pageSize, "%d", &pageSizeNum)
 
-	distributor, err := h.distributorRepo.FindByUserID(uid)
+	distributor, err := h.distributorRepo.FindByUserID(tenantID, uid)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "Distributor not found"})

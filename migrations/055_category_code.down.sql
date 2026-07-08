@@ -1,0 +1,6 @@
+BEGIN;
+
+DROP INDEX IF EXISTS uk_category_code;
+ALTER TABLE category DROP COLUMN IF EXISTS code;
+
+COMMIT;

@@ -2,42 +2,103 @@ package repository
 
 import (
 	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 
 	"github.com/travel-booking/server/internal/product/model"
 )
 
-func TestCountryRepository_FindAll_NoDB(t *testing.T) {
-	// Test that the function signature is correct and compiles
-	// Actual DB tests would require test database setup
-	countries := []model.Country{
-		{ID: 1, NameCN: "日本", Continent: model.ContinentAsia, VisaType: model.VisaTypeRequired},
-		{ID: 2, NameCN: "泰国", Continent: model.ContinentAsia, VisaType: model.VisaTypeOnArrival},
-	}
+func TestCountryRepository_FindAll(t *testing.T) {
+	db := setupProductTestDB(t)
+	repo := NewCountryRepository(db)
 
-	// Verify the ContinentTree logic
-	tree := make(map[string][]model.Country)
-	for _, c := range countries {
-		tree[c.Continent] = append(tree[c.Continent], c)
-	}
+	seedCountry(t, db, 1, "日本", "Japan", model.ContinentAsia, model.VisaTypeRequired)
+	seedCountry(t, db, 1, "泰国", "Thailand", model.ContinentAsia, model.VisaTypeOnArrival)
+	seedCountry(t, db, 1, "法国", "France", model.ContinentEurope, model.VisaTypeRequired)
 
-	if len(tree) != 1 {
-		t.Errorf("expected 1 continent, got %d", len(tree))
-	}
-	if len(tree[model.ContinentAsia]) != 2 {
-		t.Errorf("expected 2 countries in asia, got %d", len(tree[model.ContinentAsia]))
-	}
+	countries, err := repo.FindAll("")
+	require.NoError(t, err)
+	assert.Len(t, countries, 3)
+
+	asian, err := repo.FindAll(model.ContinentAsia)
+	require.NoError(t, err)
+	assert.Len(t, asian, 2)
 }
 
-func TestVisaMaterialTemplate_OccupationTypes(t *testing.T) {
-	occupations := []string{
-		model.OccupationEmployed,
-		model.OccupationFreelance,
-		model.OccupationRetired,
-		model.OccupationStudent,
-		model.OccupationChild,
-	}
+func TestCountryRepository_FindByVisaType(t *testing.T) {
+	db := setupProductTestDB(t)
+	repo := NewCountryRepository(db)
 
-	if len(occupations) != 5 {
-		t.Errorf("expected 5 occupation types, got %d", len(occupations))
+	seedCountry(t, db, 1, "新加坡", "Singapore", model.ContinentAsia, model.VisaTypeFreeOnArrival)
+	seedCountry(t, db, 1, "日本", "Japan", model.ContinentAsia, model.VisaTypeRequired)
+
+	countries, err := repo.FindByVisaType(model.VisaTypeFreeOnArrival)
+	require.NoError(t, err)
+	require.Len(t, countries, 1)
+	assert.Equal(t, "新加坡", countries[0].NameCN)
+}
+
+func TestCountryRepository_FindByID(t *testing.T) {
+	db := setupProductTestDB(t)
+	repo := NewCountryRepository(db)
+
+	c := seedCountry(t, db, 1, "日本", "Japan", model.ContinentAsia, model.VisaTypeRequired)
+
+	found, err := repo.FindByID(c.ID)
+	require.NoError(t, err)
+	assert.Equal(t, c.NameCN, found.NameCN)
+}
+
+func TestCountryRepository_ContinentTree(t *testing.T) {
+	db := setupProductTestDB(t)
+	repo := NewCountryRepository(db)
+
+	seedCountry(t, db, 1, "日本", "Japan", model.ContinentAsia, model.VisaTypeRequired)
+	seedCountry(t, db, 1, "泰国", "Thailand", model.ContinentAsia, model.VisaTypeOnArrival)
+	seedCountry(t, db, 1, "法国", "France", model.ContinentEurope, model.VisaTypeRequired)
+
+	tree, err := repo.ContinentTree()
+	require.NoError(t, err)
+	assert.Len(t, tree, 2)
+	assert.Len(t, tree[model.ContinentAsia], 2)
+	assert.Len(t, tree[model.ContinentEurope], 1)
+}
+
+func TestCountryRepository_FindByIDsWithPreload(t *testing.T) {
+	db := setupProductTestDB(t)
+	repo := NewCountryRepository(db)
+
+	c := seedCountry(t, db, 1, "日本", "Japan", model.ContinentAsia, model.VisaTypeRequired)
+
+	countries, err := repo.FindByIDsWithPreload([]int64{c.ID})
+	require.NoError(t, err)
+	require.Len(t, countries, 1)
+	assert.Equal(t, c.NameCN, countries[0].NameCN)
+}
+
+func TestCountryRepository_StatusFilter(t *testing.T) {
+	db := setupProductTestDB(t)
+	repo := NewCountryRepository(db)
+
+	active := seedCountry(t, db, 1, "日本", "Japan", model.ContinentAsia, model.VisaTypeRequired)
+
+	inactive := &model.Country{
+		TenantID:               1,
+		NameCN:                 "泰国",
+		NameEN:                 "Thailand",
+		Continent:              model.ContinentAsia,
+		VisaType:               model.VisaTypeOnArrival,
+		PassportValidityMonths: 6,
+		Status:                 model.CountryStatusInactive,
+		CreatedAt:              time.Now(),
+		UpdatedAt:              time.Now(),
 	}
+	require.NoError(t, db.Create(inactive).Error)
+
+	countries, err := repo.FindAll("")
+	require.NoError(t, err)
+	assert.Len(t, countries, 1)
+	assert.Equal(t, active.NameCN, countries[0].NameCN)
 }

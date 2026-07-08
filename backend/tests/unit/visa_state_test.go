@@ -13,7 +13,7 @@ import (
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
-	"github.com/travel-booking/server/internal/order/domain"
+	"github.com/travel-booking/server/backend/internal/order/domain"
 )
 
 type VisaStateMachineTestSuite struct {

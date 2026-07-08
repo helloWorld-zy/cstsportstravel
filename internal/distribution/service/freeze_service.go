@@ -35,8 +35,8 @@ func NewFreezeService(
 }
 
 // FreezeCommission transitions a commission from pending to frozen status.
-func (s *FreezeService) FreezeCommission(commissionID int64) error {
-	commission, err := s.commissionRepo.FindByID(commissionID)
+func (s *FreezeService) FreezeCommission(commissionID, tenantID int64) error {
+	commission, err := s.commissionRepo.FindByID(tenantID, commissionID)
 	if err != nil {
 		return fmt.Errorf("commission not found: %w", err)
 	}
@@ -54,14 +54,14 @@ func (s *FreezeService) FreezeCommission(commissionID int64) error {
 		}
 
 		// Update distributor frozen amount
-		if err := s.distributorRepo.UpdateCommissionTotals(commission.DistributorID); err != nil {
+		if err := s.distributorRepo.UpdateCommissionTotalsWithTx(tx, commission.TenantID, commission.DistributorID); err != nil {
 			return fmt.Errorf("failed to update distributor totals: %w", err)
 		}
 
 		s.logger.Info("commission frozen",
 			zap.Int64("commission_id", commissionID),
 			zap.Int64("distributor_id", commission.DistributorID),
-			zap.Float64("amount", commission.CommissionAmount),
+			zap.Int64("amount", commission.CommissionAmount),
 			zap.Time("frozen_until", *commission.FrozenUntil),
 		)
 
@@ -71,15 +71,15 @@ func (s *FreezeService) FreezeCommission(commissionID int64) error {
 
 // ThawExpiredCommissions processes commissions whose freeze period has expired.
 // This should be called by an Asynq scheduled job.
-func (s *FreezeService) ThawExpiredCommissions(batchSize int) (int, error) {
-	commissions, err := s.commissionRepo.FindFrozenDue(batchSize)
+func (s *FreezeService) ThawExpiredCommissions(tenantID int64, batchSize int) (int, error) {
+	commissions, err := s.commissionRepo.FindFrozenDue(tenantID, batchSize)
 	if err != nil {
 		return 0, fmt.Errorf("failed to find frozen commissions: %w", err)
 	}
 
 	thawed := 0
 	for _, commission := range commissions {
-		if err := s.ThawCommission(commission.ID); err != nil {
+		if err := s.ThawCommission(commission.ID, commission.TenantID); err != nil {
 			s.logger.Error("failed to thaw commission",
 				zap.Int64("commission_id", commission.ID),
 				zap.Error(err),
@@ -97,8 +97,8 @@ func (s *FreezeService) ThawExpiredCommissions(batchSize int) (int, error) {
 }
 
 // ThawCommission transitions a commission from frozen to withdrawable status.
-func (s *FreezeService) ThawCommission(commissionID int64) error {
-	commission, err := s.commissionRepo.FindByID(commissionID)
+func (s *FreezeService) ThawCommission(commissionID, tenantID int64) error {
+	commission, err := s.commissionRepo.FindByID(tenantID, commissionID)
 	if err != nil {
 		return fmt.Errorf("commission not found: %w", err)
 	}
@@ -118,14 +118,14 @@ func (s *FreezeService) ThawCommission(commissionID int64) error {
 		}
 
 		// Update distributor totals within the same transaction
-		if err := s.distributorRepo.UpdateCommissionTotalsWithTx(tx, commission.DistributorID); err != nil {
+		if err := s.distributorRepo.UpdateCommissionTotalsWithTx(tx, commission.TenantID, commission.DistributorID); err != nil {
 			return fmt.Errorf("failed to update distributor totals: %w", err)
 		}
 
 		s.logger.Info("commission thawed",
 			zap.Int64("commission_id", commissionID),
 			zap.Int64("distributor_id", commission.DistributorID),
-			zap.Float64("amount", commission.CommissionAmount),
+			zap.Int64("amount", commission.CommissionAmount),
 		)
 
 		return nil

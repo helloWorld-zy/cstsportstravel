@@ -68,6 +68,9 @@ type CalcResult struct {
 }
 
 func (cc *CommissionCalculator) resolveRate(category string, productID uint, level int) float64 {
+	if level != 1 && level != 2 {
+		return 0
+	}
 	// Priority: product > category > global
 	var productRule, categoryRule, globalRule *domain.CommissionRule
 	for i := range cc.Rules {

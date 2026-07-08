@@ -62,9 +62,7 @@ CREATE TABLE user_account (
     sms_code TEXT,
     sms_code_expires_at DATETIME,
     sms_send_count_today INTEGER NOT NULL DEFAULT 0,
-    login_fail_count INTEGER NOT NULL DEFAULT 0,
-    locked_until DATETIME,
-    last_login DATETIME,
+    last_login_at DATETIME,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -167,7 +165,7 @@ func TestUserService_LoginOrRegister(t *testing.T) {
 		resp, err := svc.LoginOrRegister(ctx, LoginRequest{Phone: phone, Code: "654321"})
 		require.NoError(t, err)
 		assert.False(t, resp.IsNewUser)
-		assert.NotEmpty(t, resp.User.LastLogin)
+		assert.NotEmpty(t, resp.User.LastLoginAt)
 	})
 
 	t.Run("wrong sms code increments lock counter", func(t *testing.T) {

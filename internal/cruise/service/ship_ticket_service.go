@@ -19,7 +19,8 @@ import (
 )
 
 const (
-	maxShipTicketSizeBytes = 10 * 1024 * 1024 // 10MB
+	maxShipTicketSizeBytes   = 10 * 1024 * 1024 // 10MB
+	maxZipUncompressedBytes = 50 * 1024 * 1024 // 50MB total safety limit (R135)
 )
 
 // TicketUploadResult represents the result of a single ticket upload in a batch.
@@ -138,9 +139,17 @@ func (s *ShipTicketService) Upload(tenantID, userID int64, req UploadTicketReque
 		zap.Bool("is_update", isUpdate),
 	)
 
-	// Trigger notification
+	// Trigger notification with panic recovery (R137).
 	if s.notifyFunc != nil {
 		go func() {
+			defer func() {
+				if r := recover(); r != nil {
+					s.logger.Error("panic in ship ticket notification callback",
+						zap.Any("recover", r),
+						zap.Int64("order_id", req.OrderID),
+					)
+				}
+			}()
 			s.notifyFunc(ShipTicketNotificationPayload{
 				TenantID: tenantID,
 				OrderID:  req.OrderID,
@@ -166,6 +175,16 @@ func (s *ShipTicketService) UploadBatch(tenantID, userID int64, zipData []byte) 
 		return nil, fmt.Errorf("failed to read ZIP file: %w", err)
 	}
 
+	// R135: Pre-check total uncompressed size before reading entries into memory to
+	// avoid zip-bomb style resource exhaustion. Individual file limits are enforced later.
+	var totalUncompressed uint64
+	for _, f := range reader.File {
+		totalUncompressed += f.UncompressedSize64
+	}
+	if totalUncompressed > maxZipUncompressedBytes {
+		return nil, fmt.Errorf("ZIP uncompressed total size %d bytes exceeds maximum %d bytes", totalUncompressed, maxZipUncompressedBytes)
+	}
+
 	// Find the Excel template in the ZIP
 	var templateFile *zip.File
 	pdfFiles := make(map[string]*zip.File)
@@ -183,12 +202,14 @@ func (s *ShipTicketService) UploadBatch(tenantID, userID int64, zipData []byte) 
 	}
 
 	// Parse the Excel template
-	mappings, err := s.parseTicketTemplate(templateFile)
+	mappings, parseFailures, err := s.parseTicketTemplate(templateFile)
 	if err != nil {
 		return nil, fmt.Errorf("failed to parse template: %w", err)
 	}
+	result.Results = append(result.Results, parseFailures...)
+	result.Failed += len(parseFailures)
 
-	result.TotalFiles = len(mappings)
+	result.TotalFiles = len(mappings) + len(parseFailures)
 
 	// Process each mapping
 	for _, mapping := range mappings {
@@ -293,42 +314,54 @@ type ticketMapping struct {
 
 // parseTicketTemplate parses the Excel template in the ZIP.
 // Expected columns: order_id, cabin_room_id (optional), file_name
-func (s *ShipTicketService) parseTicketTemplate(f *zip.File) ([]ticketMapping, error) {
+// Returns successfully-parsed mappings and a list of parse-failure records (R136).
+func (s *ShipTicketService) parseTicketTemplate(f *zip.File) ([]ticketMapping, []TicketUploadResult, error) {
 	rc, err := f.Open()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer rc.Close()
 
 	data, err := io.ReadAll(rc)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	xl, err := excelize.OpenReader(bytes.NewReader(data))
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	defer xl.Close()
 
 	sheetName := xl.GetSheetName(0)
 	rows, err := xl.GetRows(sheetName)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 
 	var mappings []ticketMapping
+	var failures []TicketUploadResult
 	for i, row := range rows {
 		if i == 0 {
 			continue // skip header
 		}
 		if len(row) < 2 {
+			failures = append(failures, TicketUploadResult{
+				OrderID: 0,
+				Success: false,
+				Error:   fmt.Sprintf("row %d: insufficient columns", i+1),
+			})
 			continue
 		}
 
 		var orderID int64
 		if _, err := fmt.Sscanf(row[0], "%d", &orderID); err != nil {
 			s.logger.Warn("invalid order_id in template", zap.String("value", row[0]), zap.Int("row", i+1))
+			failures = append(failures, TicketUploadResult{
+				OrderID: 0,
+				Success: false,
+				Error:   fmt.Sprintf("row %d: invalid order_id '%s'", i+1, row[0]),
+			})
 			continue
 		}
 
@@ -355,7 +388,7 @@ func (s *ShipTicketService) parseTicketTemplate(f *zip.File) ([]ticketMapping, e
 		})
 	}
 
-	return mappings, nil
+	return mappings, failures, nil
 }
 
 // RecordDownload records that a passenger has downloaded their ticket.

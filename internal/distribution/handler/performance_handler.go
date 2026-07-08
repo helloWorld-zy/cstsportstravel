@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/travel-booking/server/internal/distribution/repository"
+	"github.com/travel-booking/server/internal/shared/middleware"
 )
 
 // PerformanceHandler handles performance dashboard operations.
@@ -33,12 +34,12 @@ func NewPerformanceHandler(
 // GetPerformance handles GET /api/v2/distributor/performance
 // PRD §8.5.5: 业绩看板
 func (h *PerformanceHandler) GetPerformance(c *gin.Context) {
-	userID, _ := c.Get("user_id")
-	uid, _ := userID.(int64)
+	uid := middleware.GetUserID(c)
+	tenantID := middleware.GetTenantID(c)
 
 	period := c.DefaultQuery("period", "last30days")
 
-	_, err := h.distributorRepo.FindByUserID(uid)
+	_, err := h.distributorRepo.FindByUserID(tenantID, uid)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "Distributor not found"})

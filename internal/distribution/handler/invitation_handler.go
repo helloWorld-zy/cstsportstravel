@@ -10,6 +10,7 @@ import (
 
 	"github.com/travel-booking/server/internal/distribution/domain"
 	"github.com/travel-booking/server/internal/distribution/repository"
+	"github.com/travel-booking/server/internal/shared/middleware"
 )
 
 // InvitationHandler handles invitation mechanism operations.
@@ -38,10 +39,10 @@ func NewInvitationHandler(
 // GetInviteInfo handles GET /api/v2/distributor/team/invite
 // PRD §8.2.5: 一级分销商可通过邀请机制发展二级分销商
 func (h *InvitationHandler) GetInviteInfo(c *gin.Context) {
-	userID, _ := c.Get("user_id")
-	uid, _ := userID.(int64)
+	uid := middleware.GetUserID(c)
+	tenantID := middleware.GetTenantID(c)
 
-	distributor, err := h.distributorRepo.FindByUserID(uid)
+	distributor, err := h.distributorRepo.FindByUserID(tenantID, uid)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "Distributor not found"})
@@ -67,7 +68,7 @@ func (h *InvitationHandler) GetInviteInfo(c *gin.Context) {
 	inviteLink := fmt.Sprintf("https://domain.com/distributor/invite?code=%s", distributor.InviteCode)
 
 	// Count children
-	childCount, err := h.relationRepo.CountChildren(distributor.ID)
+	childCount, err := h.relationRepo.CountChildren(tenantID, distributor.ID)
 	if err != nil {
 		h.logger.Error("failed to count children", zap.Error(err))
 	}
@@ -87,8 +88,8 @@ func (h *InvitationHandler) GetInviteInfo(c *gin.Context) {
 // GetTeamMembers handles GET /api/v2/distributor/team
 // PRD §8.5.3: 我的团队模块仅限一级分销商访问
 func (h *InvitationHandler) GetTeamMembers(c *gin.Context) {
-	userID, _ := c.Get("user_id")
-	uid, _ := userID.(int64)
+	uid := middleware.GetUserID(c)
+	tenantID := middleware.GetTenantID(c)
 
 	page := c.DefaultQuery("page", "1")
 	pageSize := c.DefaultQuery("pageSize", "20")
@@ -97,7 +98,7 @@ func (h *InvitationHandler) GetTeamMembers(c *gin.Context) {
 	fmt.Sscanf(page, "%d", &pageNum)
 	fmt.Sscanf(pageSize, "%d", &pageSizeNum)
 
-	distributor, err := h.distributorRepo.FindByUserID(uid)
+	distributor, err := h.distributorRepo.FindByUserID(tenantID, uid)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "Distributor not found"})
@@ -115,7 +116,7 @@ func (h *InvitationHandler) GetTeamMembers(c *gin.Context) {
 	}
 
 	// Get children
-	children, err := h.relationRepo.FindChildren(distributor.ID)
+	children, err := h.relationRepo.FindChildren(tenantID, distributor.ID)
 	if err != nil {
 		h.logger.Error("failed to find children", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Internal server error"})

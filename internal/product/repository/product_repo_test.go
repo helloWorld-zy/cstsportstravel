@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -15,6 +16,8 @@ import (
 
 	"github.com/travel-booking/server/internal/product/model"
 )
+
+var productSeedCounter int64
 
 func setupProductTestDB(t *testing.T) *gorm.DB {
 	dsn := fmt.Sprintf("file:mem-%d?mode=memory&cache=shared", time.Now().UnixNano())
@@ -28,6 +31,7 @@ func createProductSchema(db *gorm.DB) error {
 	schema := `
 CREATE TABLE IF NOT EXISTS category (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	code TEXT NOT NULL DEFAULT '',
 	name TEXT NOT NULL,
 	parent_id INTEGER,
 	icon_url TEXT,
@@ -90,6 +94,25 @@ CREATE TABLE IF NOT EXISTS departure_date (
 	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
+CREATE TABLE IF NOT EXISTS country (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	tenant_id INTEGER NOT NULL,
+	name_cn TEXT NOT NULL,
+	name_en TEXT NOT NULL,
+	continent TEXT NOT NULL,
+	visa_type TEXT NOT NULL,
+	visa_processing_days INTEGER,
+	passport_validity_months INTEGER NOT NULL DEFAULT 6,
+	entry_policy TEXT,
+	cash_regulation TEXT,
+	prohibited_items TEXT,
+	entry_card_guide TEXT,
+	customs_guide TEXT,
+	emergency_contacts TEXT,
+	status TEXT NOT NULL DEFAULT 'active',
+	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
 `
 	return db.Exec(schema).Error
 }
@@ -102,9 +125,10 @@ func seedCategory(t *testing.T, db *gorm.DB) *model.Category {
 
 func seedProduct(t *testing.T, db *gorm.DB, tenantID int64, name, status string, categoryID int64) *model.Product {
 	cities, _ := json.Marshal([]string{"北京"})
+	n := atomic.AddInt64(&productSeedCounter, 1)
 	p := &model.Product{
 		TenantID:          tenantID,
-		ProductNo:         fmt.Sprintf("P%d%09d", tenantID, time.Now().UnixNano()%1e9),
+		ProductNo:         fmt.Sprintf("P%d%06d%09d", tenantID, n, time.Now().UnixNano()%1e9),
 		ProductName:       name,
 		CategoryID:        categoryID,
 		OriginCity:        "上海",
@@ -134,6 +158,22 @@ func seedDeparture(t *testing.T, db *gorm.DB, productID int64, dateStr string, p
 	}
 	require.NoError(t, db.Create(d).Error)
 	return d
+}
+
+func seedCountry(t *testing.T, db *gorm.DB, tenantID int64, nameCN, nameEN, continent, visaType string) *model.Country {
+	c := &model.Country{
+		TenantID:               tenantID,
+		NameCN:                 nameCN,
+		NameEN:                 nameEN,
+		Continent:              continent,
+		VisaType:               visaType,
+		PassportValidityMonths: 6,
+		Status:                 model.CountryStatusActive,
+		CreatedAt:              time.Now(),
+		UpdatedAt:              time.Now(),
+	}
+	require.NoError(t, db.Create(c).Error)
+	return c
 }
 
 func TestProductRepository_FindWithFilters_DepartureDate(t *testing.T) {

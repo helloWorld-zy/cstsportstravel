@@ -110,10 +110,11 @@ func TestValidateIDCard(t *testing.T) {
 		idCard string
 		valid  bool
 	}{
-		{"110101199001011234", false}, // random, likely invalid checksum
-		{"11010119900307421X", false}, // X checksum but wrong
-		{"123456789012345678", false}, // invalid
-		{"11010119900101", false},     // too short
+		{"110101199001010007", true},  // syntactically valid checksum
+		{"110101199001011234", false},  // random, likely invalid checksum
+		{"11010119900307421X", false},  // X checksum but wrong
+		{"123456789012345678", false},  // invalid
+		{"11010119900101", false},      // too short
 		{"1101011990010112345", false}, // too long
 	}
 
@@ -124,5 +125,24 @@ func TestValidateIDCard(t *testing.T) {
 				t.Errorf("ValidateIDCard(%s) = %v, want %v", tt.idCard, got, tt.valid)
 			}
 		})
+	}
+}
+
+func TestCalculatePrice_WithAddonAndDiscount(t *testing.T) {
+	// 2 adults + 1 child, even adults = no supplement, 5000 addon, 1000 discount
+	bd := CalculatePrice(399900, 299900, 0, 80000, 2, 1, 0, 5000)
+	expectedBase := int64(2*399900 + 1*299900)
+	if bd.AddonSubtotal != 5000 {
+		t.Errorf("AddonSubtotal = %d, want 5000", bd.AddonSubtotal)
+	}
+	if bd.TotalAmount != expectedBase+5000 {
+		t.Errorf("TotalAmount = %d, want %d", bd.TotalAmount, expectedBase+5000)
+	}
+	// Discount remains an MVP placeholder of 0; payable equals total.
+	if bd.DiscountAmount != 0 {
+		t.Errorf("DiscountAmount = %d, want 0", bd.DiscountAmount)
+	}
+	if bd.PayableAmount != bd.TotalAmount {
+		t.Errorf("PayableAmount = %d, want %d", bd.PayableAmount, bd.TotalAmount)
 	}
 }

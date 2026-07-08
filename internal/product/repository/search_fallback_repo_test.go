@@ -12,45 +12,21 @@ import (
 	"github.com/travel-booking/server/internal/product/model"
 )
 
-func TestSearchFilter_defaults(t *testing.T) {
-	t.Run("default page and page_size", func(t *testing.T) {
-		filter := SearchFilter{}
-		assert.Equal(t, 0, filter.Page)
-		assert.Equal(t, 0, filter.PageSize)
-	})
-}
+func TestSearchFallbackRepo_Search_DefaultPagination(t *testing.T) {
+	db := setupProductTestDB(t)
+	cat := seedCategory(t, db)
+	repo := NewSearchFallbackRepo(db, zap.NewNop())
 
-func TestSearchFilter_fields(t *testing.T) {
-	t.Run("populates all filter fields", func(t *testing.T) {
-		countryID := int64(1)
-		daysMin := 5
-		daysMax := 10
-		filter := SearchFilter{
-			Keyword:    "日本",
-			Continent:  "asia",
-			CountryID:  &countryID,
-			VisaType:   "visa_free",
-			OriginCity: "上海",
-			DaysMin:    &daysMin,
-			DaysMax:    &daysMax,
-			PriceRange: "3000-5000",
-			Sort:       "price_asc",
-			Page:       2,
-			PageSize:   10,
-		}
+	p := seedProduct(t, db, 1, "测试产品", model.ProductStatusApproved, cat.ID)
+	p.OriginCity = "上海"
+	require.NoError(t, db.Save(p).Error)
+	seedDeparture(t, db, p.ID, "2025-07-15", 100000)
 
-		assert.Equal(t, "日本", filter.Keyword)
-		assert.Equal(t, "asia", filter.Continent)
-		assert.Equal(t, int64(1), *filter.CountryID)
-		assert.Equal(t, "visa_free", filter.VisaType)
-		assert.Equal(t, "上海", filter.OriginCity)
-		assert.Equal(t, 5, *filter.DaysMin)
-		assert.Equal(t, 10, *filter.DaysMax)
-		assert.Equal(t, "3000-5000", filter.PriceRange)
-		assert.Equal(t, "price_asc", filter.Sort)
-		assert.Equal(t, 2, filter.Page)
-		assert.Equal(t, 10, filter.PageSize)
-	})
+	items, total, err := repo.Search(context.Background(), SearchFilter{})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), total)
+	require.Len(t, items, 1)
+	assert.Equal(t, int64(p.ID), items[0]["id"])
 }
 
 func TestSearchFallbackRepo_Search_PriceSort(t *testing.T) {
@@ -115,4 +91,25 @@ func TestSearchFallbackRepo_Search_PopularitySort(t *testing.T) {
 	require.Len(t, items, 2)
 	assert.Equal(t, int64(p1.ID), items[0]["id"])
 	assert.Equal(t, int64(p2.ID), items[1]["id"])
+}
+
+func TestSearchFallbackRepo_Search_FilterByOriginCity(t *testing.T) {
+	db := setupProductTestDB(t)
+	cat := seedCategory(t, db)
+	repo := NewSearchFallbackRepo(db, zap.NewNop())
+
+	p1 := seedProduct(t, db, 1, "云南五日游", model.ProductStatusApproved, cat.ID)
+	p1.OriginCity = "上海"
+	require.NoError(t, db.Save(p1).Error)
+	p2 := seedProduct(t, db, 1, "海南三亚游", model.ProductStatusApproved, cat.ID)
+	p2.OriginCity = "北京"
+	require.NoError(t, db.Save(p2).Error)
+	seedDeparture(t, db, p1.ID, "2025-07-15", 100000)
+	seedDeparture(t, db, p2.ID, "2025-07-15", 200000)
+
+	items, total, err := repo.Search(context.Background(), SearchFilter{OriginCity: "上海", Page: 1, PageSize: 10})
+	require.NoError(t, err)
+	assert.Equal(t, int64(1), total)
+	require.Len(t, items, 1)
+	assert.Equal(t, int64(p1.ID), items[0]["id"])
 }

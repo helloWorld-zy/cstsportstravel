@@ -12,6 +12,7 @@ import (
 	"github.com/travel-booking/server/internal/distribution/domain"
 	"github.com/travel-booking/server/internal/distribution/repository"
 	"github.com/travel-booking/server/internal/shared/encryption"
+	"github.com/travel-booking/server/internal/shared/middleware"
 )
 
 // ApplicationHandler handles distributor application requests.
@@ -82,14 +83,15 @@ func (h *ApplicationHandler) SubmitApplication(c *gin.Context) {
 	// TODO: Validate bank card via UnionPay BIN check
 
 	// Check if phone already registered
-	existing, _ := h.distributorRepo.FindByPhone(req.Phone)
+	tenantID := middleware.GetTenantID(c)
+	existing, _ := h.distributorRepo.FindByPhone(tenantID, req.Phone)
 	if existing != nil {
 		c.JSON(http.StatusConflict, gin.H{"code": 409, "message": "Phone number already registered as distributor"})
 		return
 	}
 
 	// Generate distributor number
-	distNo, err := h.distributorRepo.GenerateDistributorNo()
+	distNo, err := h.distributorRepo.GenerateDistributorNo(tenantID)
 	if err != nil {
 		h.logger.Error("failed to generate distributor number", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Internal server error"})
@@ -97,20 +99,16 @@ func (h *ApplicationHandler) SubmitApplication(c *gin.Context) {
 	}
 
 	// Generate invite code
-	inviteCode, err := h.distributorRepo.GenerateInviteCode()
+	inviteCode, err := h.distributorRepo.GenerateInviteCode(tenantID)
 	if err != nil {
 		h.logger.Error("failed to generate invite code", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Internal server error"})
 		return
 	}
 
-	// Get tenant ID from context (set by middleware)
-	tenantID, _ := c.Get("tenant_id")
-	tid, _ := tenantID.(int64)
-
-	// Get user ID from context
-	userID, _ := c.Get("user_id")
-	uid, _ := userID.(int64)
+	// Get tenant ID and user ID from context (set by middleware)
+	uid := middleware.GetUserID(c)
+	tenantID = middleware.GetTenantID(c)
 
 	// Encrypt sensitive fields before storage (Constitution §III).
 	encryptedIDCard, err := h.encryptor.Encrypt(req.IDCardNumber)
@@ -129,7 +127,7 @@ func (h *ApplicationHandler) SubmitApplication(c *gin.Context) {
 	now := time.Now()
 	auditDeadline := now.Add(7 * 24 * time.Hour)
 	distributor := &domain.Distributor{
-		TenantID:           tid,
+		TenantID:           tenantID,
 		UserID:             uid,
 		DistributorNo:      distNo,
 		DistributorType:    req.DistributorType,
@@ -162,14 +160,14 @@ func (h *ApplicationHandler) SubmitApplication(c *gin.Context) {
 
 		// If invite code provided, create relation
 		if req.InviteCode != "" {
-			parent, err := h.distributorRepo.FindByInviteCode(req.InviteCode)
+			parent, err := h.distributorRepo.FindByInviteCode(tenantID, req.InviteCode)
 			if err != nil {
 				return err
 			}
 
 			// Create level 2 relation
 			relation := &domain.DistributorRelation{
-				TenantID:      tid,
+				TenantID:      tenantID,
 				DistributorID: distributor.ID,
 				ParentID:      &parent.ID,
 				Level:         domain.DistributorLevel2,
@@ -189,7 +187,7 @@ func (h *ApplicationHandler) SubmitApplication(c *gin.Context) {
 		} else {
 			// Create level 1 relation (no parent)
 			relation := &domain.DistributorRelation{
-				TenantID:      tid,
+				TenantID:      tenantID,
 				DistributorID: distributor.ID,
 				Level:         domain.DistributorLevel1,
 				BindTime:      time.Now(),
@@ -228,7 +226,8 @@ func (h *ApplicationHandler) GetApplicationStatus(c *gin.Context) {
 		return
 	}
 
-	distributor, err := h.distributorRepo.FindByDistributorNo(distributorNo)
+	tenantID := middleware.GetTenantID(c)
+	distributor, err := h.distributorRepo.FindByDistributorNo(tenantID, distributorNo)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "Application not found"})

@@ -20,6 +20,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/suite"
 	"github.com/travel-booking/server/backend/internal/shared/testutil"
+	"github.com/travel-booking/server/internal/shared/validation"
 	"gorm.io/gorm"
 )
 
@@ -85,6 +86,29 @@ func (s *OutboundE2ETestSuite) handleOutboundDetail(c *gin.Context) {
 }
 
 func (s *OutboundE2ETestSuite) handleCreateBooking(c *gin.Context) {
+	var req struct {
+		Travellers []struct {
+			PassportExpiry string `json:"passportExpiry"`
+		} `json:"travellers"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		c.JSON(http.StatusOK, gin.H{"code": 1001, "message": "invalid request: " + err.Error()})
+		return
+	}
+
+	returnDate := time.Now()
+	for _, t := range req.Travellers {
+		expiry, err := time.Parse("2006-01-02", t.PassportExpiry)
+		if err != nil {
+			c.JSON(http.StatusOK, gin.H{"code": 1002, "message": "invalid passport_expiry format"})
+			return
+		}
+		if err := validation.PassportExpiryValid(expiry, returnDate, 6); err != nil {
+			c.JSON(http.StatusOK, gin.H{"code": 1003, "message": err.Error()})
+			return
+		}
+	}
+
 	c.JSON(http.StatusOK, gin.H{
 		"code": 0, "message": "success",
 		"data": gin.H{"orderNo": "ORD-20260703-0001", "status": "pending_payment", "totalAmount": 1299900},

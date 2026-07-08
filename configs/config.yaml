@@ -3,6 +3,7 @@ server:
   mode: debug
   read_timeout: 30
   write_timeout: 30
+  test_secret: ""  # R129: shared secret for /test/* endpoints; set via env in production
   tls:
     enabled: false
     cert_file: "certs/server.crt"

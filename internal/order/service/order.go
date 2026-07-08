@@ -18,6 +18,7 @@ import (
 	productrepo "github.com/travel-booking/server/internal/product/repository"
 	productsvc "github.com/travel-booking/server/internal/product/service"
 	"github.com/travel-booking/server/internal/shared/encryption"
+	"github.com/travel-booking/server/internal/shared/validation"
 	userrepo "github.com/travel-booking/server/internal/user/repository"
 )
 
@@ -377,6 +378,7 @@ func (s *OrderService) runAntiFraudChecks(tenantID, buyerUserID int64, req Creat
 	}
 
 	result, err := s.antiFraudSvc.RunAllChecks(
+		tenantID,
 		link.DistributorID,
 		buyerUserID,
 		req.IPAddress,
@@ -486,8 +488,7 @@ func (s *OrderService) validateOutboundPassports(travellers []TravellerInput, pr
 		if err != nil {
 			return fmt.Errorf("%w: traveller %d has invalid passport_expiry format, expected YYYY-MM-DD", ErrPassportRequired, i+1)
 		}
-		passport := &ordermodel.PassportInfo{PassportExpiry: expiry}
-		if err := passport.ValidateExpiry(returnDate, requiredMonths); err != nil {
+		if err := validation.PassportExpiryValid(expiry, returnDate, requiredMonths); err != nil {
 			return fmt.Errorf("traveller %d: %w", i+1, err)
 		}
 	}

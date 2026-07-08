@@ -21,8 +21,12 @@ func TestUnionPayRefund_SameDayCancel(t *testing.T) {
 
 	result, err := gw.Refund(refund)
 	require.NoError(t, err)
-	assert.NotNil(t, result)
+	require.NotNil(t, result)
 	assert.Equal(t, RefundTypeCancel, result.RefundType)
+	assert.Equal(t, refund.RefundNo, result.RefundNo)
+	assert.Equal(t, "success", result.Status)
+	assert.Equal(t, "UP"+refund.RefundNo, result.ChannelRefundNo)
+	assert.Equal(t, 0, result.EstimatedDays)
 }
 
 func TestUnionPayRefund_NextDayRefund(t *testing.T) {
@@ -38,8 +42,12 @@ func TestUnionPayRefund_NextDayRefund(t *testing.T) {
 
 	result, err := gw.Refund(refund)
 	require.NoError(t, err)
-	assert.NotNil(t, result)
+	require.NotNil(t, result)
 	assert.Equal(t, RefundTypeReturn, result.RefundType)
+	assert.Equal(t, refund.RefundNo, result.RefundNo)
+	assert.Equal(t, "UP"+refund.RefundNo, result.ChannelRefundNo)
+	assert.Equal(t, "success", result.Status)
+	assert.Equal(t, 5, result.EstimatedDays)
 }
 
 func TestUnionPayRefund_NextDayRefund_MissingQueryID(t *testing.T) {
@@ -103,6 +111,22 @@ func TestIsSameDayTransaction(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestIsSameDayTransaction_PositiveAndNegative(t *testing.T) {
+	// Current implementation treats any non-empty 8+ digit txnTime as same-day.
+	// Positive branch: valid format returns true.
+	assert.True(t, IsSameDayTransaction("20260701120000"))
+	// Negative branches: empty string and short string return false.
+	assert.False(t, IsSameDayTransaction(""))
+	assert.False(t, IsSameDayTransaction("202607"))
+}
+
+func TestQueryRefundStatus_ReturnsSuccess(t *testing.T) {
+	gw := NewUnionPayGateway(TestUnionPayConfig(), nil)
+	status, err := gw.QueryRefundStatus("RFD-20260701-0001")
+	require.NoError(t, err)
+	assert.Equal(t, "success", status)
 }
 
 func TestRefundRequest_Validation(t *testing.T) {

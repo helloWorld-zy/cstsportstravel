@@ -131,7 +131,7 @@ func (h *RBACHandler) UpdateUserRoles(c *gin.Context) {
 		return
 	}
 
-	if err := h.rbacSvc.UpdateUserRoles(id, req.RoleIDs); err != nil {
+	if err := h.rbacSvc.UpdateUserRoles(id, middleware.GetUserID(c), req.RoleIDs); err != nil {
 		h.logger.Error("update user roles failed", zap.Error(err))
 		response.ServerError(c, "failed to update user roles")
 		return
@@ -212,7 +212,7 @@ func (h *RBACHandler) UpdateRole(c *gin.Context) {
 		return
 	}
 
-	role, err := h.rbacSvc.UpdateRole(id, input)
+	role, err := h.rbacSvc.UpdateRole(id, middleware.GetUserID(c), input)
 	if err != nil {
 		h.logger.Error("update role failed", zap.Error(err))
 		response.BusinessError(c, response.CodeBadRequest, err.Error())

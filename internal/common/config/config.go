@@ -31,6 +31,7 @@ type ServerConfig struct {
 	Mode         string `mapstructure:"mode"` // debug, release, test
 	ReadTimeout  int    `mapstructure:"read_timeout"`
 	WriteTimeout int    `mapstructure:"write_timeout"`
+	TestSecret   string `mapstructure:"test_secret"` // R129: shared secret for test-only endpoints
 	TLS          TLSConfig `mapstructure:"tls"`
 }
 

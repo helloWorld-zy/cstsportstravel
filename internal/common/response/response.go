@@ -111,7 +111,6 @@ func ServerError(c *gin.Context, message string) {
 	Fail(c, http.StatusInternalServerError, CodeServer, message)
 }
 
-// BusinessError sends a business logic error response.
 func BusinessError(c *gin.Context, code int, message string) {
 	Fail(c, http.StatusOK, code, message)
 }

@@ -12,6 +12,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/gin-gonic/gin"
@@ -309,7 +311,7 @@ func (s *DataIsolationTestSuite) TestSQLInjectionBypassAttempts() {
 
 	s.Run("sql_injection_in_query_param", func() {
 		w := httptest.NewRecorder()
-		req := httptest.NewRequest(http.MethodGet, "/api/v2/supplier/products?id=1;DROP TABLE products;--", nil)
+		req := httptest.NewRequest(http.MethodGet, "/api/v2/supplier/products?id=1%3B%20DROP%20TABLE%20products%3B--", nil)
 		req.Header.Set("Authorization", "Bearer "+testutil.SupplierToken(1))
 		s.router.ServeHTTP(w, req)
 
@@ -340,35 +342,39 @@ func (s *DataIsolationTestSuite) TestUnauthorizedAccess() {
 // --- Helper functions ---
 
 func extractSupplierID(token string) uint {
-	// Simplified: in production, decode JWT and extract supplier_id claim
+	// Simplified: in production, decode JWT and extract supplier_id claim.
+	token = strings.TrimSpace(token)
+	token = strings.TrimPrefix(token, "Bearer ")
 	if token == "" {
 		return 0
 	}
-	// Mock: extract from test token format "test-token-{id}-supplier-{timestamp}"
-	var id uint
-	if len(token) > 12 && token[:12] == "test-token-1-" {
-		id = 1
-	} else if len(token) > 12 && token[:12] == "test-token-2-" {
-		id = 2
-	} else {
-		id = 1 // default
+	parts := strings.Split(token, "-")
+	if len(parts) < 3 || parts[0] != "test" || parts[1] != "token" {
+		return 0
 	}
-	return id
+	id, err := strconv.ParseUint(parts[2], 10, 32)
+	if err != nil {
+		return 0
+	}
+	return uint(id)
 }
 
 func extractDistributorID(token string) uint {
+	// Simplified: in production, decode JWT and extract distributor_id claim.
+	token = strings.TrimSpace(token)
+	token = strings.TrimPrefix(token, "Bearer ")
 	if token == "" {
 		return 0
 	}
-	var id uint
-	if len(token) > 12 && token[:12] == "test-token-1-" {
-		id = 1
-	} else if len(token) > 12 && token[:12] == "test-token-2-" {
-		id = 2
-	} else {
-		id = 1
+	parts := strings.Split(token, "-")
+	if len(parts) < 3 || parts[0] != "test" || parts[1] != "token" {
+		return 0
 	}
-	return id
+	id, err := strconv.ParseUint(parts[2], 10, 32)
+	if err != nil {
+		return 0
+	}
+	return uint(id)
 }
 
 func TestDataIsolation(t *testing.T) {

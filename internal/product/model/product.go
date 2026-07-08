@@ -9,6 +9,7 @@ import (
 // Category represents a product category with tree structure.
 type Category struct {
 	ID        int64      `gorm:"primaryKey;autoIncrement" json:"id"`
+	Code      string     `gorm:"column:code;size:10;unique;not null;default:''" json:"code"` // R120
 	Name      string     `gorm:"column:name;size:100;not null" json:"name"`
 	ParentID  *int64     `gorm:"column:parent_id;index" json:"parent_id,omitempty"`
 	IconURL   string     `gorm:"column:icon_url;size:500" json:"icon_url,omitempty"`

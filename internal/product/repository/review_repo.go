@@ -41,9 +41,14 @@ func (r *ReviewRepository) FindByProductID(productID int64, rating *int, page, p
 
 // ReviewSummary holds aggregated review statistics.
 type ReviewSummary struct {
-	TotalCount       int64            `json:"total_count"`
-	AverageRating    float64          `json:"average_rating"`
-	RatingDistribution map[int]int64  `json:"rating_distribution"`
+	TotalCount               int64            `json:"total_count"`
+	AverageRating            float64          `json:"average_rating"`
+	AverageServiceRating     *float64         `json:"average_service_rating,omitempty"`
+	AverageItineraryRating   *float64         `json:"average_itinerary_rating,omitempty"`
+	AverageAccommodationRating *float64       `json:"average_accommodation_rating,omitempty"`
+	AverageTransportRating   *float64         `json:"average_transport_rating,omitempty"`
+	AverageGuideRating       *float64         `json:"average_guide_rating,omitempty"`
+	RatingDistribution       map[int]int64    `json:"rating_distribution"`
 }
 
 // GetReviewSummary returns review statistics for a product.
@@ -52,20 +57,37 @@ func (r *ReviewRepository) GetReviewSummary(productID int64) (*ReviewSummary, er
 
 	// Total count and average
 	var result struct {
-		Count   int64
-		Average *float64
+		Count            int64
+		Average          *float64
+		AvgService       *float64
+		AvgItinerary     *float64
+		AvgAccommodation *float64
+		AvgTransport     *float64
+		AvgGuide         *float64
 	}
 	err := r.db.Model(&model.ProductReview{}).
 		Where("product_id = ?", productID).
-		Select("COUNT(*) as count, AVG(rating) as average").
+		Select(`COUNT(*) as count,
+				AVG(rating) as average,
+				AVG(service_rating) as avg_service,
+				AVG(itinerary_rating) as avg_itinerary,
+				AVG(accommodation_rating) as avg_accommodation,
+				AVG(transport_rating) as avg_transport,
+				AVG(guide_rating) as avg_guide`).
 		Scan(&result).Error
 	if err != nil {
 		return nil, err
 	}
 	summary.TotalCount = result.Count
+	summary.AverageRating = 0
 	if result.Average != nil {
 		summary.AverageRating = *result.Average
 	}
+	summary.AverageServiceRating = result.AvgService
+	summary.AverageItineraryRating = result.AvgItinerary
+	summary.AverageAccommodationRating = result.AvgAccommodation
+	summary.AverageTransportRating = result.AvgTransport
+	summary.AverageGuideRating = result.AvgGuide
 
 	// Rating distribution
 	summary.RatingDistribution = make(map[int]int64)

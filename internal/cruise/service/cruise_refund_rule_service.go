@@ -266,9 +266,9 @@ func (s *CruiseRefundRuleService) CalculateRefund(
 		return nil, fmt.Errorf("no refund rules configured for sailing %d", sailingID)
 	}
 
-	// Calculate days before departure
+	// Calculate days before departure using calendar-day truncation (R164).
 	now := time.Now()
-	daysBefore := int(departureDate.Sub(now).Hours() / 24)
+	daysBefore := daysBetweenCalendar(now, departureDate)
 	if daysBefore < 0 {
 		daysBefore = 0 // already departed
 	}
@@ -294,4 +294,14 @@ func (s *CruiseRefundRuleService) CalculateRefund(
 		RuleDescription:     matched.Description,
 		RuleID:              matched.ID,
 	}, nil
+}
+
+// daysBetweenCalendar returns the number of whole calendar days from `from` to
+// `to` (to - from). If from and to are on the same calendar day, it returns 0.
+// It truncates both times to the date component in their respective locations
+// before subtracting, so the same-day check does not depend on the time of day.
+func daysBetweenCalendar(from, to time.Time) int {
+	fromDate := time.Date(from.Year(), from.Month(), from.Day(), 0, 0, 0, 0, from.Location())
+	toDate := time.Date(to.Year(), to.Month(), to.Day(), 0, 0, 0, 0, to.Location())
+	return int(toDate.Sub(fromDate).Hours() / 24)
 }

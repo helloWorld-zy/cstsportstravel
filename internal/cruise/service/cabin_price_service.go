@@ -116,6 +116,21 @@ func (s *CabinPriceService) SetPrices(tenantID int64, req SetPricesRequest) erro
 		return err
 	}
 
+	// R130: All four guest ordinals must be provided for a cabin category.
+	if len(req.Prices) != 4 {
+		return fmt.Errorf("cabin prices must contain all 4 guest ordinals, got %d", len(req.Prices))
+	}
+	ordinals := make(map[int16]struct{}, len(req.Prices))
+	for _, p := range req.Prices {
+		if p.GuestOrdinal < 1 || p.GuestOrdinal > 4 {
+			return fmt.Errorf("invalid guest ordinal %d, must be between 1 and 4", p.GuestOrdinal)
+		}
+		if _, exists := ordinals[p.GuestOrdinal]; exists {
+			return fmt.Errorf("duplicate guest ordinal %d", p.GuestOrdinal)
+		}
+		ordinals[p.GuestOrdinal] = struct{}{}
+	}
+
 	// Build cabin price models
 	prices := make([]model.CabinPrice, len(req.Prices))
 	for i, p := range req.Prices {

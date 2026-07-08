@@ -37,50 +37,60 @@ func (r *DistributorRepository) FindByID(tenantID, id int64) (*domain.Distributo
 	return &d, nil
 }
 
-// FindByUserID returns a distributor by user ID.
-func (r *DistributorRepository) FindByUserID(userID int64) (*domain.Distributor, error) {
+// FindByUserID returns a distributor by user ID with tenant isolation.
+func (r *DistributorRepository) FindByUserID(tenantID, userID int64) (*domain.Distributor, error) {
 	var d domain.Distributor
-	err := r.db.Where("user_id = ?", userID).First(&d).Error
+	err := r.db.Where("tenant_id = ? AND user_id = ?", tenantID, userID).First(&d).Error
 	if err != nil {
 		return nil, err
 	}
 	return &d, nil
 }
 
-// FindByDistributorNo returns a distributor by distributor number.
-func (r *DistributorRepository) FindByDistributorNo(distributorNo string) (*domain.Distributor, error) {
+// FindByDistributorNo returns a distributor by distributor number with tenant isolation.
+func (r *DistributorRepository) FindByDistributorNo(tenantID int64, distributorNo string) (*domain.Distributor, error) {
 	var d domain.Distributor
-	err := r.db.Where("distributor_no = ?", distributorNo).First(&d).Error
+	query := r.db.Where("distributor_no = ?", distributorNo)
+	if tenantID != 0 {
+		query = query.Where("tenant_id = ?", tenantID)
+	}
+	err := query.First(&d).Error
 	if err != nil {
 		return nil, err
 	}
 	return &d, nil
 }
 
-// FindByPhone returns a distributor by phone number.
-func (r *DistributorRepository) FindByPhone(phone string) (*domain.Distributor, error) {
+// FindByPhone returns a distributor by phone number with tenant isolation.
+func (r *DistributorRepository) FindByPhone(tenantID int64, phone string) (*domain.Distributor, error) {
 	var d domain.Distributor
-	err := r.db.Where("phone = ?", phone).First(&d).Error
+	err := r.db.Where("tenant_id = ? AND phone = ?", tenantID, phone).First(&d).Error
 	if err != nil {
 		return nil, err
 	}
 	return &d, nil
 }
 
-// FindByInviteCode returns a distributor by invite code.
-func (r *DistributorRepository) FindByInviteCode(inviteCode string) (*domain.Distributor, error) {
+// FindByInviteCode returns a distributor by invite code with tenant isolation.
+func (r *DistributorRepository) FindByInviteCode(tenantID int64, inviteCode string) (*domain.Distributor, error) {
 	var d domain.Distributor
-	err := r.db.Where("invite_code = ?", inviteCode).First(&d).Error
+	query := r.db.Where("invite_code = ?", inviteCode)
+	if tenantID != 0 {
+		query = query.Where("tenant_id = ?", tenantID)
+	}
+	err := query.First(&d).Error
 	if err != nil {
 		return nil, err
 	}
 	return &d, nil
 }
 
-// Update updates a distributor record.
-func (r *DistributorRepository) Update(d *domain.Distributor) error {
+// Update updates a distributor record with tenant isolation.
+func (r *DistributorRepository) Update(tenantID int64, d *domain.Distributor) error {
 	d.UpdatedAt = time.Now()
-	return r.db.Save(d).Error
+	return r.db.Model(&domain.Distributor{}).
+		Where("tenant_id = ? AND id = ?", tenantID, d.ID).
+		Save(d).Error
 }
 
 // UpdateStatus updates the distributor status with transition validation.
@@ -112,50 +122,50 @@ func (r *DistributorRepository) UpdateGrade(tenantID, id int64, grade string) er
 }
 
 // UpdateCommissionTotals updates the commission totals for a distributor.
-func (r *DistributorRepository) UpdateCommissionTotals(distributorID int64) error {
-	return r.updateCommissionTotals(r.db, distributorID)
+func (r *DistributorRepository) UpdateCommissionTotals(tenantID, distributorID int64) error {
+	return r.updateCommissionTotals(r.db, tenantID, distributorID)
 }
 
 // UpdateCommissionTotalsWithTx updates the commission totals for a distributor within a transaction.
-func (r *DistributorRepository) UpdateCommissionTotalsWithTx(tx *gorm.DB, distributorID int64) error {
-	return r.updateCommissionTotals(tx, distributorID)
+func (r *DistributorRepository) UpdateCommissionTotalsWithTx(tx *gorm.DB, tenantID, distributorID int64) error {
+	return r.updateCommissionTotals(tx, tenantID, distributorID)
 }
 
 // updateCommissionTotals is the shared implementation for commission total recalculation.
-func (r *DistributorRepository) updateCommissionTotals(db *gorm.DB, distributorID int64) error {
-	var totalCommission, withdrawableAmount, frozenAmount float64
+func (r *DistributorRepository) updateCommissionTotals(db *gorm.DB, tenantID, distributorID int64) error {
+	var totalFen, withdrawableFen, frozenFen int64
 
 	// Calculate totals from commission_detail table, subtracting any already recovered amounts.
 	err := db.Model(&domain.CommissionDetail{}).
-		Where("distributor_id = ? AND status != ?", distributorID, domain.CommissionStatusRecovered).
+		Where("tenant_id = ? AND distributor_id = ? AND status != ?", tenantID, distributorID, domain.CommissionStatusRecovered).
 		Select("COALESCE(SUM(commission_amount - COALESCE(recovered_amount, 0)), 0)").
-		Scan(&totalCommission).Error
+		Scan(&totalFen).Error
 	if err != nil {
 		return err
 	}
 
 	err = db.Model(&domain.CommissionDetail{}).
-		Where("distributor_id = ? AND status = ?", distributorID, domain.CommissionStatusWithdrawable).
+		Where("tenant_id = ? AND distributor_id = ? AND status = ?", tenantID, distributorID, domain.CommissionStatusWithdrawable).
 		Select("COALESCE(SUM(commission_amount - COALESCE(recovered_amount, 0)), 0)").
-		Scan(&withdrawableAmount).Error
+		Scan(&withdrawableFen).Error
 	if err != nil {
 		return err
 	}
 
 	err = db.Model(&domain.CommissionDetail{}).
-		Where("distributor_id = ? AND status = ?", distributorID, domain.CommissionStatusFrozen).
+		Where("tenant_id = ? AND distributor_id = ? AND status = ?", tenantID, distributorID, domain.CommissionStatusFrozen).
 		Select("COALESCE(SUM(commission_amount - COALESCE(recovered_amount, 0)), 0)").
-		Scan(&frozenAmount).Error
+		Scan(&frozenFen).Error
 	if err != nil {
 		return err
 	}
 
 	return db.Model(&domain.Distributor{}).
-		Where("id = ?", distributorID).
+		Where("tenant_id = ? AND id = ?", tenantID, distributorID).
 		Updates(map[string]interface{}{
-			"total_commission":    totalCommission,
-			"withdrawable_amount": withdrawableAmount,
-			"frozen_amount":       frozenAmount,
+			"total_commission":    domain.FenToYuan(totalFen),
+			"withdrawable_amount": domain.FenToYuan(withdrawableFen),
+			"frozen_amount":       domain.FenToYuan(frozenFen),
 			"updated_at":          time.Now(),
 		}).Error
 }
@@ -223,7 +233,8 @@ func (r *DistributorRepository) ListPendingAuditBefore(tenantID int64, before ti
 }
 
 // GenerateDistributorNo generates a unique 8-character alphanumeric distributor code.
-func (r *DistributorRepository) GenerateDistributorNo() (string, error) {
+// If tenantID is provided, uniqueness is enforced within that tenant.
+func (r *DistributorRepository) GenerateDistributorNo(tenantID int64) (string, error) {
 	const charset = "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
 	const length = 8
 
@@ -238,10 +249,12 @@ func (r *DistributorRepository) GenerateDistributorNo() (string, error) {
 		}
 
 		codeStr := string(code)
+		query := r.db.Model(&domain.Distributor{}).Where("distributor_no = ?", codeStr)
+		if tenantID != 0 {
+			query = query.Where("tenant_id = ?", tenantID)
+		}
 		var count int64
-		err := r.db.Model(&domain.Distributor{}).
-			Where("distributor_no = ?", codeStr).
-			Count(&count).Error
+		err := query.Count(&count).Error
 		if err != nil {
 			return "", err
 		}
@@ -254,7 +267,8 @@ func (r *DistributorRepository) GenerateDistributorNo() (string, error) {
 }
 
 // GenerateInviteCode generates a unique 6-character uppercase invite code.
-func (r *DistributorRepository) GenerateInviteCode() (string, error) {
+// If tenantID is provided, uniqueness is enforced within that tenant.
+func (r *DistributorRepository) GenerateInviteCode(tenantID int64) (string, error) {
 	const charset = "ABCDEFGHIJKLMNOPQRSTUVWXYZ"
 	const length = 6
 
@@ -269,10 +283,12 @@ func (r *DistributorRepository) GenerateInviteCode() (string, error) {
 		}
 
 		codeStr := string(code)
+		query := r.db.Model(&domain.Distributor{}).Where("invite_code = ?", codeStr)
+		if tenantID != 0 {
+			query = query.Where("tenant_id = ?", tenantID)
+		}
 		var count int64
-		err := r.db.Model(&domain.Distributor{}).
-			Where("invite_code = ?", codeStr).
-			Count(&count).Error
+		err := query.Count(&count).Error
 		if err != nil {
 			return "", err
 		}
@@ -323,30 +339,30 @@ func (r *DistributorRelationRepository) Create(rel *domain.DistributorRelation) 
 	return r.db.Create(rel).Error
 }
 
-// FindByDistributorID returns the relation for a specific distributor.
-func (r *DistributorRelationRepository) FindByDistributorID(distributorID int64) (*domain.DistributorRelation, error) {
+// FindByDistributorID returns the relation for a specific distributor with tenant isolation.
+func (r *DistributorRelationRepository) FindByDistributorID(tenantID, distributorID int64) (*domain.DistributorRelation, error) {
 	var rel domain.DistributorRelation
-	err := r.db.Where("distributor_id = ?", distributorID).First(&rel).Error
+	err := r.db.Where("tenant_id = ? AND distributor_id = ?", tenantID, distributorID).First(&rel).Error
 	if err != nil {
 		return nil, err
 	}
 	return &rel, nil
 }
 
-// FindChildren returns all children of a parent distributor.
-func (r *DistributorRelationRepository) FindChildren(parentID int64) ([]domain.DistributorRelation, error) {
+// FindChildren returns all children of a parent distributor with tenant isolation.
+func (r *DistributorRelationRepository) FindChildren(tenantID, parentID int64) ([]domain.DistributorRelation, error) {
 	var relations []domain.DistributorRelation
-	err := r.db.Where("parent_id = ? AND status = ?", parentID, domain.RelationStatusActive).
+	err := r.db.Where("tenant_id = ? AND parent_id = ? AND status = ?", tenantID, parentID, domain.RelationStatusActive).
 		Order("bind_time DESC").
 		Find(&relations).Error
 	return relations, err
 }
 
-// CountChildren counts active children of a parent distributor.
-func (r *DistributorRelationRepository) CountChildren(parentID int64) (int64, error) {
+// CountChildren counts active children of a parent distributor with tenant isolation.
+func (r *DistributorRelationRepository) CountChildren(tenantID, parentID int64) (int64, error) {
 	var count int64
 	err := r.db.Model(&domain.DistributorRelation{}).
-		Where("parent_id = ? AND status = ?", parentID, domain.RelationStatusActive).
+		Where("tenant_id = ? AND parent_id = ? AND status = ?", tenantID, parentID, domain.RelationStatusActive).
 		Count(&count).Error
 	return count, err
 }

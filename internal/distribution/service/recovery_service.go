@@ -83,8 +83,8 @@ func (s *RecoveryService) ProcessRefundRecovery(input RecoveryInput) (*RecoveryR
 		return &RecoveryResult{}, nil
 	}
 
-	paidFen := toFen(input.OrderPaidAmount)
-	refundFen := toFen(input.RefundAmount)
+	paidFen := domain.ToFen(input.OrderPaidAmount)
+	refundFen := domain.ToFen(input.RefundAmount)
 
 	// Calculate cumulative refund amount (already-successful refunds + current refund).
 	var cumulativeFen int64
@@ -114,14 +114,14 @@ func (s *RecoveryService) ProcessRefundRecovery(input RecoveryInput) (*RecoveryR
 	err = s.db.Transaction(func(tx *gorm.DB) error {
 		for i := range commissions {
 			commission := &commissions[i]
-			commissionFen := toFen(commission.CommissionAmount)
+			commissionFen := commission.CommissionAmount
 			if commissionFen <= 0 {
 				continue
 			}
 
 			alreadyFen := int64(0)
 			if commission.RecoveredAmount != nil {
-				alreadyFen = toFen(*commission.RecoveredAmount)
+				alreadyFen = *commission.RecoveredAmount
 			}
 
 			// If already fully recovered, skip.
@@ -148,8 +148,7 @@ func (s *RecoveryService) ProcessRefundRecovery(input RecoveryInput) (*RecoveryR
 			}
 
 			newRecoveredFen := alreadyFen + incrementalFen
-			newRecoveredYuan := fenToYuan(newRecoveredFen)
-			commission.RecoveredAmount = &newRecoveredYuan
+			commission.RecoveredAmount = &newRecoveredFen
 			commission.UpdatedAt = time.Now()
 
 			fullyRecovered := newRecoveredFen >= commissionFen
@@ -182,8 +181,8 @@ func (s *RecoveryService) ProcessRefundRecovery(input RecoveryInput) (*RecoveryR
 			s.logger.Info("commission recovered",
 				zap.Int64("commission_id", commission.ID),
 				zap.Int64("distributor_id", commission.DistributorID),
-				zap.Float64("incremental", fenToYuan(incrementalFen)),
-				zap.Float64("total_recovered", newRecoveredYuan),
+				zap.Float64("incremental", domain.FenToYuan(incrementalFen)),
+				zap.Int64("total_recovered_fen", newRecoveredFen),
 				zap.String("status", commission.Status),
 			)
 		}
@@ -194,7 +193,7 @@ func (s *RecoveryService) ProcessRefundRecovery(input RecoveryInput) (*RecoveryR
 			distIDs[c.DistributorID] = true
 		}
 		for distID := range distIDs {
-			if err := s.distributorRepo.UpdateCommissionTotalsWithTx(tx, distID); err != nil {
+			if err := s.distributorRepo.UpdateCommissionTotalsWithTx(tx, input.TenantID, distID); err != nil {
 				return fmt.Errorf("failed to update distributor %d totals: %w", distID, err)
 			}
 		}
@@ -206,7 +205,7 @@ func (s *RecoveryService) ProcessRefundRecovery(input RecoveryInput) (*RecoveryR
 		return nil, err
 	}
 
-	result.TotalRecovered = fenToYuan(totalRecoveredFen)
+	result.TotalRecovered = domain.FenToYuan(totalRecoveredFen)
 	return result, nil
 }
 
@@ -215,7 +214,7 @@ func (s *RecoveryService) deductFromBalance(tx *gorm.DB, distributorID int64, am
 	return tx.Model(&domain.Distributor{}).
 		Where("id = ?", distributorID).
 		Updates(map[string]interface{}{
-			"withdrawable_amount": gorm.Expr("withdrawable_amount - ?", fenToYuan(amountFen)),
+			"withdrawable_amount": gorm.Expr("withdrawable_amount - ?", domain.FenToYuan(amountFen)),
 			"updated_at":          time.Now(),
 		}).Error
 }

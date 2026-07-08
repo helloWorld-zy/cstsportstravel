@@ -10,6 +10,7 @@ import (
 
 	"github.com/travel-booking/server/internal/distribution/domain"
 	"github.com/travel-booking/server/internal/distribution/repository"
+	"github.com/travel-booking/server/internal/shared/middleware"
 )
 
 // AgreementHandler handles agreement signing operations.
@@ -37,8 +38,9 @@ func NewAgreementHandler(
 func (h *AgreementHandler) SignAgreement(c *gin.Context) {
 	userID, _ := c.Get("user_id")
 	uid, _ := userID.(int64)
+	tenantID := middleware.GetTenantID(c)
 
-	distributor, err := h.distributorRepo.FindByUserID(uid)
+	distributor, err := h.distributorRepo.FindByUserID(tenantID, uid)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "Distributor not found"})
@@ -67,7 +69,7 @@ func (h *AgreementHandler) SignAgreement(c *gin.Context) {
 	distributor.Status = domain.DistributorStatusActive
 	distributor.UpdatedAt = now
 
-	if err := h.distributorRepo.Update(distributor); err != nil {
+	if err := h.distributorRepo.Update(tenantID, distributor); err != nil {
 		h.logger.Error("failed to sign agreement", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Internal server error"})
 		return
@@ -92,8 +94,9 @@ func (h *AgreementHandler) SignAgreement(c *gin.Context) {
 func (h *AgreementHandler) GetAgreementStatus(c *gin.Context) {
 	userID, _ := c.Get("user_id")
 	uid, _ := userID.(int64)
+	tenantID := middleware.GetTenantID(c)
 
-	distributor, err := h.distributorRepo.FindByUserID(uid)
+	distributor, err := h.distributorRepo.FindByUserID(tenantID, uid)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "Distributor not found"})

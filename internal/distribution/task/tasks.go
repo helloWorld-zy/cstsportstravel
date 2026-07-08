@@ -25,7 +25,8 @@ func NewThawExpiredCommissionsTask(freezeSvc *service.FreezeService, logger *zap
 // HandleAsynq processes the thaw task.
 func (t *ThawExpiredCommissionsTask) HandleAsynq(ctx context.Context, task *asynq.Task) error {
 	const batchSize = 100
-	thawed, err := t.freezeSvc.ThawExpiredCommissions(batchSize)
+	// TODO: schedule per-tenant or include tenant_id in task payload.
+	thawed, err := t.freezeSvc.ThawExpiredCommissions(0, batchSize)
 	if err != nil {
 		return fmt.Errorf("thaw expired commissions: %w", err)
 	}

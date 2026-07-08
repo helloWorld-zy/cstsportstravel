@@ -10,6 +10,8 @@ import (
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
+	adminmodel "github.com/travel-booking/server/internal/admin/model"
+	"github.com/travel-booking/server/internal/common/response"
 	ordermodel "github.com/travel-booking/server/internal/order/model"
 	orderrepo "github.com/travel-booking/server/internal/order/repository"
 	orderservice "github.com/travel-booking/server/internal/order/service"
@@ -160,11 +162,12 @@ func (s *AdminRefundReviewService) ListRefundRequests(req RefundListRequest, rol
 			ids = append(ids, id)
 		}
 		var orders []ordermodel.MainOrder
-		if err := s.db.Where("id IN ?", ids).Find(&orders).Error; err == nil {
-			for i := range orders {
-				ordersMap[orders[i].ID] = &orders[i]
-				productIDs[orders[i].ProductID] = true
-			}
+		if err := s.db.Where("id IN ?", ids).Find(&orders).Error; err != nil {
+			return nil, fmt.Errorf("load orders for refund list: %w", err)
+		}
+		for i := range orders {
+			ordersMap[orders[i].ID] = &orders[i]
+			productIDs[orders[i].ProductID] = true
 		}
 	}
 
@@ -175,10 +178,11 @@ func (s *AdminRefundReviewService) ListRefundRequests(req RefundListRequest, rol
 			ids = append(ids, id)
 		}
 		var products []productmodel.Product
-		if err := s.db.Where("id IN ?", ids).Find(&products).Error; err == nil {
-			for i := range products {
-				productsMap[products[i].ID] = &products[i]
-			}
+		if err := s.db.Where("id IN ?", ids).Find(&products).Error; err != nil {
+			return nil, fmt.Errorf("load products for refund list: %w", err)
+		}
+		for i := range products {
+			productsMap[products[i].ID] = &products[i]
 		}
 	}
 
@@ -240,21 +244,43 @@ func (s *AdminRefundReviewService) GetRefundDetail(refundID int64, supplierID in
 
 	// Load order
 	var order ordermodel.MainOrder
-	s.db.First(&order, record.OrderID)
+	if err := s.db.First(&order, record.OrderID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, ErrRefundAccessDenied
+		}
+		return nil, fmt.Errorf("load order for refund detail: %w", err)
+	}
 
 	// Load product for name and refund rules
 	var product productmodel.Product
-	s.db.First(&product, order.ProductID)
+	if err := s.db.First(&product, order.ProductID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			s.logger.Warn("product not found for refund detail",
+				zap.Int64("order_id", order.ID),
+				zap.Int64("product_id", order.ProductID))
+		} else {
+			return nil, fmt.Errorf("load product for refund detail: %w", err)
+		}
+	}
 
 	// Load departure to calculate days before
 	var departure productmodel.DepartureDate
-	s.db.Where("id = ?", order.DepartureID).First(&departure)
+	if err := s.db.Where("id = ?", order.DepartureID).First(&departure).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			s.logger.Warn("departure not found for refund detail",
+				zap.Int64("order_id", order.ID),
+				zap.Int64("departure_id", order.DepartureID))
+		} else {
+			return nil, fmt.Errorf("load departure for refund detail: %w", err)
+		}
+	}
 
 	daysBefore := orderservice.CalculateDaysBeforeDeparture(departure.DepartureDate)
 
-	// Match cancellation rule
+	// Match cancellation rule, falling back to platform default template when
+	// the product has no configured rules (R124).
 	engine := orderservice.NewCancellationEngine()
-	match := engine.MatchRule(product.RefundRules, daysBefore)
+	match := engine.MatchRuleWithDefault(product.RefundRules, daysBefore)
 	matchingRuleDesc := "无匹配退改规则"
 	var refundPct float64
 	if match != nil {
@@ -335,6 +361,13 @@ func (s *AdminRefundReviewService) ApproveRefund(refundID int64, operatorID int6
 		return fmt.Errorf("update refund: %w", err)
 	}
 
+	createAuditLog(s.db, s.logger, operatorID, adminmodel.OperatorTypeAdmin, "refund_approved", "refund", &refundID, map[string]interface{}{
+		"order_id":       record.OrderID,
+		"approval_level": record.ApprovalLevel,
+		"refund_amount":  record.RefundAmount,
+		"note":           note,
+	}, "", "")
+
 	s.logger.Info("refund approved by admin",
 		zap.Int64("refund_id", refundID),
 		zap.Int64("operator_id", operatorID),
@@ -372,6 +405,12 @@ func (s *AdminRefundReviewService) RejectRefund(refundID int64, operatorID int64
 		}).Error; err != nil {
 		return fmt.Errorf("update refund: %w", err)
 	}
+
+	createAuditLog(s.db, s.logger, operatorID, adminmodel.OperatorTypeAdmin, "refund_rejected", "refund", &refundID, map[string]interface{}{
+		"order_id":      record.OrderID,
+		"reject_reason": reason,
+		"refund_amount": record.RefundAmount,
+	}, "", "")
 
 	// Revert order status back to the real pre-refund state.
 	previousStatus := record.PreviousOrderStatus
@@ -492,5 +531,5 @@ func (s *AdminRefundReviewService) maskPhone(phone string, canView bool) string 
 	if canView {
 		return phone
 	}
-	return maskPhone(phone)
+	return response.MaskPhone(phone)
 }

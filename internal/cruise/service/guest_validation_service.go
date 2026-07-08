@@ -3,6 +3,8 @@ package service
 import (
 	"fmt"
 	"time"
+
+	"github.com/travel-booking/server/internal/shared/validation"
 )
 
 // GuestBookingInfo holds passenger information for a cruise booking guest.
@@ -38,12 +40,7 @@ func ValidatePrimaryBookerAge(birthDate, bookingDate time.Time) error {
 // ValidatePassportExpiry checks that the passport expiry date covers at least
 // 6 months after the return date of the sailing.
 func ValidatePassportExpiry(passportExpiry, returnDate time.Time) error {
-	requiredExpiry := returnDate.AddDate(0, 6, 0)
-	if passportExpiry.Before(requiredExpiry) {
-		return fmt.Errorf("护照有效期必须覆盖航次结束后6个月，当前有效期: %s，要求: %s",
-			passportExpiry.Format("2006-01-02"), requiredExpiry.Format("2006-01-02"))
-	}
-	return nil
+	return validation.PassportExpiryValid(passportExpiry, returnDate, 6)
 }
 
 // ValidateEmergencyContact ensures the emergency contact is not one of the

@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/travel-booking/server/internal/distribution/repository"
+	"github.com/travel-booking/server/internal/shared/middleware"
 )
 
 // OverviewHandler handles distributor overview operations.
@@ -36,10 +37,10 @@ func NewOverviewHandler(
 // GetOverview handles GET /api/v2/distributor/overview
 // PRD §8.5.1: 首页为数据概览看板
 func (h *OverviewHandler) GetOverview(c *gin.Context) {
-	userID, _ := c.Get("user_id")
-	uid, _ := userID.(int64)
+	uid := middleware.GetUserID(c)
+	tenantID := middleware.GetTenantID(c)
 
-	distributor, err := h.distributorRepo.FindByUserID(uid)
+	distributor, err := h.distributorRepo.FindByUserID(tenantID, uid)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "Distributor not found"})
@@ -51,7 +52,7 @@ func (h *OverviewHandler) GetOverview(c *gin.Context) {
 	}
 
 	// Get commission sums by status
-	_, err = h.commissionRepo.SumByStatus(distributor.ID)
+	_, err = h.commissionRepo.SumByStatus(tenantID, distributor.ID)
 	if err != nil {
 		h.logger.Error("failed to get commission sums", zap.Error(err))
 	}

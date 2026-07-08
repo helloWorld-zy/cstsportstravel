@@ -11,6 +11,7 @@ import (
 
 	"github.com/travel-booking/server/internal/product/model"
 	"github.com/travel-booking/server/internal/product/repository"
+	"github.com/travel-booking/server/internal/shared/validation"
 )
 
 // OutboundProductService provides business logic for outbound travel products.
@@ -303,13 +304,6 @@ func groupByOccupation(templates []model.VisaMaterialTemplate) []MaterialPreview
 }
 
 // ValidatePassportExpiry checks if passport validity covers return date + requiredMonths.
-// requiredMonths should come from the destination Country's configured
-// PassportValidityMonths (see internal/product/model/country.go); callers that
-// don't have a country context may pass 6 as the conservative default (R076).
 func ValidatePassportExpiry(passportExpiry, returnDate time.Time, requiredMonths int) bool {
-	if requiredMonths <= 0 {
-		requiredMonths = 6
-	}
-	minValidity := returnDate.AddDate(0, requiredMonths, 0)
-	return passportExpiry.After(minValidity) || passportExpiry.Equal(minValidity)
+	return validation.PassportExpiryValid(passportExpiry, returnDate, requiredMonths) == nil
 }

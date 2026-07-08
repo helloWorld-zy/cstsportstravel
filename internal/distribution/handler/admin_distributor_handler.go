@@ -130,7 +130,7 @@ func (h *AdminDistributorHandler) UpdateDistributorStatus(c *gin.Context) {
 	}
 	distributor.UpdatedAt = time.Now()
 
-	if err := h.distributorRepo.Update(distributor); err != nil {
+	if err := h.distributorRepo.Update(tid, distributor); err != nil {
 		h.logger.Error("failed to update distributor status", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Internal server error"})
 		return
@@ -187,7 +187,7 @@ func (h *AdminDistributorHandler) UpdateDistributorGrade(c *gin.Context) {
 	}
 	distributor.UpdatedAt = time.Now()
 
-	if err := h.distributorRepo.Update(distributor); err != nil {
+	if err := h.distributorRepo.Update(tid, distributor); err != nil {
 		h.logger.Error("failed to update distributor grade", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Internal server error"})
 		return

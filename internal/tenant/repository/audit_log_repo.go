@@ -30,6 +30,11 @@ func (r *AuditLogRepository) Create(log *model.AuditLog) error {
 	return r.db.Create(log).Error
 }
 
+// CreateWithTx inserts an audit log entry using the provided transaction.
+func (r *AuditLogRepository) CreateWithTx(tx *gorm.DB, log *model.AuditLog) error {
+	return tx.Create(log).Error
+}
+
 // ListByTenant returns paginated audit logs for a tenant.
 func (r *AuditLogRepository) ListByTenant(tenantID int64, filter AuditLogFilter) ([]model.AuditLog, int64, error) {
 	var logs []model.AuditLog

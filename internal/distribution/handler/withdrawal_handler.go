@@ -12,6 +12,7 @@ import (
 
 	"github.com/travel-booking/server/internal/distribution/domain"
 	"github.com/travel-booking/server/internal/distribution/repository"
+	"github.com/travel-booking/server/internal/shared/middleware"
 )
 
 // WithdrawalHandler handles distributor withdrawal operations.
@@ -50,8 +51,8 @@ type CreateWithdrawalRequest struct {
 // CreateWithdrawal handles POST /api/v2/distributor/withdrawals
 // PRD §8.5.4: 最低提现门槛100元
 func (h *WithdrawalHandler) CreateWithdrawal(c *gin.Context) {
-	userID, _ := c.Get("user_id")
-	uid, _ := userID.(int64)
+	uid := middleware.GetUserID(c)
+	tenantID := middleware.GetTenantID(c)
 
 	var req CreateWithdrawalRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -59,7 +60,7 @@ func (h *WithdrawalHandler) CreateWithdrawal(c *gin.Context) {
 		return
 	}
 
-	distributor, err := h.distributorRepo.FindByUserID(uid)
+	distributor, err := h.distributorRepo.FindByUserID(tenantID, uid)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "Distributor not found"})
@@ -102,7 +103,7 @@ func (h *WithdrawalHandler) CreateWithdrawal(c *gin.Context) {
 	}
 
 	// Generate withdrawal number
-	withdrawalNo, err := h.withdrawalRepo.GenerateWithdrawalNo()
+	withdrawalNo, err := h.withdrawalRepo.GenerateWithdrawalNo(distributor.TenantID)
 	if err != nil {
 		h.logger.Error("failed to generate withdrawal number", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Internal server error"})
@@ -174,8 +175,8 @@ func (h *WithdrawalHandler) CreateWithdrawal(c *gin.Context) {
 
 // ListWithdrawals handles GET /api/v2/distributor/withdrawals
 func (h *WithdrawalHandler) ListWithdrawals(c *gin.Context) {
-	userID, _ := c.Get("user_id")
-	uid, _ := userID.(int64)
+	uid := middleware.GetUserID(c)
+	tenantID := middleware.GetTenantID(c)
 
 	status := c.DefaultQuery("status", "")
 	page := c.DefaultQuery("page", "1")
@@ -185,7 +186,7 @@ func (h *WithdrawalHandler) ListWithdrawals(c *gin.Context) {
 	fmt.Sscanf(page, "%d", &pageNum)
 	fmt.Sscanf(pageSize, "%d", &pageSizeNum)
 
-	distributor, err := h.distributorRepo.FindByUserID(uid)
+	distributor, err := h.distributorRepo.FindByUserID(tenantID, uid)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "Distributor not found"})
@@ -196,7 +197,7 @@ func (h *WithdrawalHandler) ListWithdrawals(c *gin.Context) {
 		return
 	}
 
-	records, total, err := h.withdrawalRepo.FindByDistributorID(distributor.ID, status, pageNum, pageSizeNum)
+	records, total, err := h.withdrawalRepo.FindByDistributorID(distributor.TenantID, distributor.ID, status, pageNum, pageSizeNum)
 	if err != nil {
 		h.logger.Error("failed to list withdrawals", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Internal server error"})

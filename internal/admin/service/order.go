@@ -152,31 +152,33 @@ func (s *AdminOrderService) ListOrders(req AdminOrderListRequest, roles []string
 		req.PageSize = 20
 	}
 
-	query := s.db.Model(&ordermodel.MainOrder{})
+	query := s.db.Model(&ordermodel.MainOrder{}).
+		Select("main_order.*, product.product_name as product_name").
+		Joins("LEFT JOIN product ON product.id = main_order.product_id")
 
 	// Apply filters
 	if req.OrderNo != "" {
-		query = query.Where("order_no = ?", req.OrderNo)
+		query = query.Where("main_order.order_no = ?", req.OrderNo)
 	}
 	if req.UserPhone != "" {
 		// Search by contact_phone (plain text) since user phone is encrypted
-		query = query.Where("contact_phone LIKE ?", "%"+req.UserPhone+"%")
+		query = query.Where("main_order.contact_phone LIKE ?", "%"+req.UserPhone+"%")
 	}
 	if req.Status != "" && req.Status != "all" {
-		query = query.Where("order_status = ?", req.Status)
+		query = query.Where("main_order.order_status = ?", req.Status)
 	}
 	if req.DateFrom != "" {
-		query = query.Where("created_at >= ?", req.DateFrom)
+		query = query.Where("main_order.created_at >= ?", req.DateFrom)
 	}
 	if req.DateTo != "" {
 		// Include the entire end day
-		query = query.Where("created_at < ?", req.DateTo+" 23:59:59")
+		query = query.Where("main_order.created_at < ?", req.DateTo+" 23:59:59")
 	}
 	if req.ProductType != "" {
-		query = query.Where("product_id IN (SELECT id FROM product WHERE product_type = ?)", req.ProductType)
+		query = query.Where("product.product_type = ?", req.ProductType)
 	}
 	if req.SupplierID != nil {
-		query = query.Where("product_id IN (SELECT id FROM product WHERE supplier_id = ?)", *req.SupplierID)
+		query = query.Where("product.supplier_id = ?", *req.SupplierID)
 	}
 
 	// Count total
@@ -186,60 +188,39 @@ func (s *AdminOrderService) ListOrders(req AdminOrderListRequest, roles []string
 	}
 
 	// Paginate
+	type orderWithProduct struct {
+		ordermodel.MainOrder
+		ProductName string `gorm:"column:product_name"`
+	}
+
 	offset := (req.Page - 1) * req.PageSize
-	var orders []ordermodel.MainOrder
+	var rows []orderWithProduct
 	if err := query.
-		Order("created_at DESC").
+		Order("main_order.created_at DESC").
 		Offset(offset).
 		Limit(req.PageSize).
-		Find(&orders).Error; err != nil {
+		Find(&rows).Error; err != nil {
 		return nil, fmt.Errorf("find orders: %w", err)
-	}
-
-	// Collect product IDs for batch lookup
-	productIDs := make(map[int64]bool)
-	for _, o := range orders {
-		productIDs[o.ProductID] = true
-	}
-
-	// Batch load products
-	productsMap := make(map[int64]*productmodel.Product)
-	if len(productIDs) > 0 {
-		var ids []int64
-		for id := range productIDs {
-			ids = append(ids, id)
-		}
-		var products []productmodel.Product
-		if err := s.db.Where("id IN ?", ids).Find(&products).Error; err == nil {
-			for i := range products {
-				productsMap[products[i].ID] = &products[i]
-			}
-		}
 	}
 
 	canViewPhone := s.hasFieldPermission(roles, "user", "phone")
 
 	// Build response
-	items := make([]AdminOrderResponse, len(orders))
-	for i, o := range orders {
-		prodName := ""
-		if p, ok := productsMap[o.ProductID]; ok {
-			prodName = p.ProductName
-		}
-
+	items := make([]AdminOrderResponse, len(rows))
+	for i, row := range rows {
 		items[i] = AdminOrderResponse{
-			ID:            o.ID,
-			OrderNo:       o.OrderNo,
-			UserPhone:     s.maskPhone(o.ContactPhone, canViewPhone),
-			ProductName:   prodName,
-			OrderStatus:   o.OrderStatus,
-			PayableAmount: o.PayableAmount,
-			AdultCount:    o.AdultCount,
-			ChildCount:    o.ChildCount,
-			InfantCount:   o.InfantCount,
-			Channel:       o.Channel,
-			ContactName:   o.ContactName,
-			CreatedAt:     o.CreatedAt.Format(time.RFC3339),
+			ID:            row.ID,
+			OrderNo:       row.OrderNo,
+			UserPhone:     s.maskPhone(row.ContactPhone, canViewPhone),
+			ProductName:   row.ProductName,
+			OrderStatus:   row.OrderStatus,
+			PayableAmount: row.PayableAmount,
+			AdultCount:    row.AdultCount,
+			ChildCount:    row.ChildCount,
+			InfantCount:   row.InfantCount,
+			Channel:       row.Channel,
+			ContactName:   row.ContactName,
+			CreatedAt:     row.CreatedAt.Format(time.RFC3339),
 		}
 	}
 
@@ -271,19 +252,39 @@ func (s *AdminOrderService) GetOrderDetail(orderID int64, roles []string) (*Admi
 
 	// Load product name
 	var product productmodel.Product
-	s.db.Select("product_name").First(&product, order.ProductID)
+	if err := s.db.Select("product_name").First(&product, order.ProductID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			s.logger.Warn("product not found for order detail",
+				zap.Int64("order_id", orderID),
+				zap.Int64("product_id", order.ProductID))
+		} else {
+			return nil, fmt.Errorf("load product for order detail: %w", err)
+		}
+	}
 
 	// Load payment transactions
 	var payments []paymentmodel.PaymentTransaction
-	s.db.Where("order_id = ?", orderID).Order("created_at ASC").Find(&payments)
+	if err := s.db.Where("order_id = ?", orderID).Order("created_at ASC").Find(&payments).Error; err != nil {
+		return nil, fmt.Errorf("load payments: %w", err)
+	}
 
 	// Load refund records
 	var refunds []paymentmodel.RefundRecord
-	s.db.Where("order_id = ?", orderID).Order("created_at ASC").Find(&refunds)
+	if err := s.db.Where("order_id = ?", orderID).Order("created_at ASC").Find(&refunds).Error; err != nil {
+		return nil, fmt.Errorf("load refunds: %w", err)
+	}
 
 	// Load user phone (for masking)
 	var user usermodel.UserAccount
-	s.db.Select("phone").First(&user, order.UserID)
+	if err := s.db.Select("phone").First(&user, order.UserID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			s.logger.Warn("user not found for order detail",
+				zap.Int64("order_id", orderID),
+				zap.Int64("user_id", order.UserID))
+		} else {
+			return nil, fmt.Errorf("load user for order detail: %w", err)
+		}
+	}
 
 	// Build travellers
 	travellers := make([]OrderTravellerResponse, len(order.Travellers))
@@ -438,11 +439,5 @@ func (s *AdminOrderService) maskPhone(phone string, canView bool) string {
 	if canView {
 		return phone
 	}
-	return response.MaskPhone(phone)
-}
-
-// maskPhoneStandalone masks a phone number: 138****8000.
-// Kept for callers without role context; prefer maskPhone for RBAC-aware masking.
-func maskPhone(phone string) string {
 	return response.MaskPhone(phone)
 }

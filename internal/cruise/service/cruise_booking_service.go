@@ -365,12 +365,11 @@ func (s *CruiseBookingService) calculatePrice(tenantID, sailingID, cabinCategory
 		ordinal := int16(i + 1)
 		cp, ok := priceMap[ordinal]
 		if !ok {
-			cp = &prices[len(prices)-1]
+			return 0, fmt.Errorf("no price for guest_ordinal %d", ordinal)
 		}
 
 		age := int16(calculateAge(g.BirthDate, now))
-		personCents := resolveGuestPrice(cp, age)
-		totalCents += personCents
+		totalCents += resolveGuestPrice(cp, age)
 	}
 
 	return totalCents, nil

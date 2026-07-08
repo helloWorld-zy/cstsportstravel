@@ -1,6 +1,7 @@
 package gateway
 
 import (
+	"encoding/json"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
@@ -31,10 +32,15 @@ func TestUnionPayGateway_CreateGatewayPayment_ChannelType07(t *testing.T) {
 
 	result, err := gw.CreatePayment(ptx, "ORD-20260701-0001")
 	require.NoError(t, err)
-	assert.NotNil(t, result)
-
-	// Result should contain gateway URL or form parameters
+	require.NotNil(t, result)
 	assert.True(t, len(result) > 0)
+
+	// Unmarshal and assert the stub result shape.
+	var parsed UnionPayResult
+	require.NoError(t, json.Unmarshal(result, &parsed))
+	assert.Equal(t, ptx.PaymentNo, parsed.PaymentNo)
+	assert.Contains(t, parsed.PayURL, "orderId="+ptx.PaymentNo)
+	assert.Contains(t, parsed.PayURL, "channelType="+ChannelTypeGateway)
 }
 
 func TestUnionPayGateway_CreateWAPPayment_ChannelType08(t *testing.T) {
@@ -49,7 +55,12 @@ func TestUnionPayGateway_CreateWAPPayment_ChannelType08(t *testing.T) {
 
 	result, err := gw.CreatePayment(ptx, "ORD-20260701-0002")
 	require.NoError(t, err)
-	assert.NotNil(t, result)
+	require.NotNil(t, result)
+
+	var parsed UnionPayResult
+	require.NoError(t, json.Unmarshal(result, &parsed))
+	assert.Equal(t, ptx.PaymentNo, parsed.PaymentNo)
+	assert.Contains(t, parsed.PayURL, "channelType="+ChannelTypeWAP)
 }
 
 func TestUnionPayGateway_CreatePayment_UnsupportedMethod(t *testing.T) {
@@ -118,6 +129,32 @@ func TestUnionPayGateway_IsSuccessResponse(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			got := IsSuccessResponse(tt.respCode)
 			assert.Equal(t, tt.want, got)
+		})
+	}
+}
+
+func TestUnionPayGateway_QueryOrder_ReturnsSuccess(t *testing.T) {
+	gw := NewUnionPayGateway(config.UnionPayConfig{}, nil)
+	status, err := gw.QueryOrder("PAY-20260701-0001")
+	require.NoError(t, err)
+	assert.Equal(t, RespCodeSuccess, status)
+}
+
+func TestUnionPayGateway_ConvertAmountFromFen_PositiveCases(t *testing.T) {
+	tests := []struct {
+		name      string
+		fenStr    string
+		wantCents int64
+	}{
+		{"500 yuan", "50000", 50000},
+		{"10.50 yuan", "1050", 1050},
+		{"zero", "0", 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ConvertAmountFromFen(tt.fenStr)
+			require.NoError(t, err)
+			assert.Equal(t, tt.wantCents, got)
 		})
 	}
 }

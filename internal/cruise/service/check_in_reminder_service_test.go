@@ -107,6 +107,34 @@ func TestSendReminder_SkipsWhenCheckInCompleted(t *testing.T) {
 	assert.False(t, reminderRepo.sent, "reminder should not be sent")
 }
 
+type mockSailingQuerier struct {
+	departureDate time.Time
+}
+
+func (m *mockSailingQuerier) FindByID(tenantID, id int64) (*model.Sailing, error) {
+	return &model.Sailing{ID: id, DepartureDate: m.departureDate}, nil
+}
+
+func TestScheduleReminders_SkipsExpiredNodes(t *testing.T) {
+	// Sailing departed yesterday; both day30 and day7 nodes are already in the past.
+	sailingRepo := &mockSailingQuerier{departureDate: time.Now().AddDate(0, 0, -1)}
+	reminderRepo := &mockReminderRepo{}
+
+	svc := NewCheckInReminderService(reminderRepo, nil, sailingRepo, nil, nil, zap.NewNop())
+	reminders, err := svc.ScheduleReminders(1, 100, 1)
+
+	require.NoError(t, err)
+	require.Len(t, reminders, 3)
+
+	// instant is always sent immediately.
+	require.Equal(t, model.ReminderStatusPending, reminders[0].Status)
+	// day30 and day7 are skipped because they are in the past.
+	require.Equal(t, model.ReminderStatusSkipped, reminders[1].Status)
+	require.Equal(t, model.ReminderStatusSkipped, reminders[2].Status)
+	require.NotNil(t, reminders[1].SkipReason)
+	require.Equal(t, model.SkipReasonExpiredNode, *reminders[1].SkipReason)
+}
+
 func TestSendReminder_SendsWhenCheckInNotCompleted(t *testing.T) {
 	reminder := &model.CheckInReminder{
 		ID:           2,

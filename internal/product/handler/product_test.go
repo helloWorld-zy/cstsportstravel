@@ -28,6 +28,7 @@ func setupProductHandlerTestDB(t *testing.T) *gorm.DB {
 	require.NoError(t, db.Exec(`
 CREATE TABLE IF NOT EXISTS category (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	code TEXT NOT NULL DEFAULT '',
 	name TEXT NOT NULL,
 	parent_id INTEGER,
 	icon_url TEXT,

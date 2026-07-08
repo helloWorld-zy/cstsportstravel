@@ -105,14 +105,14 @@ func (s *CommissionService) CalculateCommission(input CommissionInput) (*Commiss
 		return nil, fmt.Errorf("level2 rate (%.2f%%) cannot exceed level1 rate (%.2f%%)", input.Level2Rate, input.Level1Rate)
 	}
 
-	// Calculate level 1 commission (in integer fen).
+	// Calculate level 1 commission (in integer fen) - TEST.
 	orderFen := input.OrderActualAmount
-	level1Fen := roundFen(float64(orderFen) * input.Level1Rate / 100)
+	level1Fen := domain.RoundFen(float64(orderFen) * input.Level1Rate / 100)
 
 	// Calculate level 2 commission (only if there's a level 2 distributor).
 	var level2Fen int64
 	if input.DistributorIDL2 != nil && input.Level2Rate > 0 {
-		level2Fen = roundFen(float64(orderFen) * input.Level2Rate / 100)
+		level2Fen = domain.RoundFen(float64(orderFen) * input.Level2Rate / 100)
 	}
 
 	// 上限规则: 单笔订单总佣金 ≤ 实付金额的 50%
@@ -121,8 +121,8 @@ func (s *CommissionService) CalculateCommission(input CommissionInput) (*Commiss
 	if totalFen > maxFen {
 		// 按比例压缩
 		ratio := float64(maxFen) / float64(totalFen)
-		level1Fen = roundFen(float64(level1Fen) * ratio)
-		level2Fen = roundFen(float64(level2Fen) * ratio)
+		level1Fen = domain.RoundFen(float64(level1Fen) * ratio)
+		level2Fen = domain.RoundFen(float64(level2Fen) * ratio)
 		totalFen = level1Fen + level2Fen
 		s.logger.Warn("commission capped at 50% of order amount",
 			zap.Int64("order_amount_fen", input.OrderActualAmount),
@@ -147,9 +147,9 @@ func (s *CommissionService) CalculateCommission(input CommissionInput) (*Commiss
 			OrderID:           input.OrderID,
 			DistributorID:     *input.DistributorIDL1,
 			CommissionLevel:   domain.DistributorLevel1,
-			OrderActualAmount: fenToYuan(orderFen),
+			OrderActualAmount: orderFen,
 			CommissionRate:    input.Level1Rate,
-			CommissionAmount:  fenToYuan(level1Fen),
+			CommissionAmount:  level1Fen,
 			Status:            domain.CommissionStatusPending,
 			FrozenUntil:       &freezeUntil,
 		},
@@ -162,9 +162,9 @@ func (s *CommissionService) CalculateCommission(input CommissionInput) (*Commiss
 			OrderID:           input.OrderID,
 			DistributorID:     *input.DistributorIDL2,
 			CommissionLevel:   domain.DistributorLevel2,
-			OrderActualAmount: fenToYuan(orderFen),
+			OrderActualAmount: orderFen,
 			CommissionRate:    input.Level2Rate,
-			CommissionAmount:  fenToYuan(level2Fen),
+			CommissionAmount:  level2Fen,
 			Status:            domain.CommissionStatusPending,
 			FrozenUntil:       &freezeUntil,
 		}
@@ -189,12 +189,12 @@ func (s *CommissionService) SaveCommission(result *CommissionResult) error {
 		}
 
 		// Update distributor totals within the same transaction
-		if err := s.distributorRepo.UpdateCommissionTotalsWithTx(tx, result.Level1Commission.DistributorID); err != nil {
+		if err := s.distributorRepo.UpdateCommissionTotalsWithTx(tx, result.Level1Commission.TenantID, result.Level1Commission.DistributorID); err != nil {
 			return fmt.Errorf("failed to update distributor1 totals: %w", err)
 		}
 
 		if result.Level2Commission != nil {
-			if err := s.distributorRepo.UpdateCommissionTotalsWithTx(tx, result.Level2Commission.DistributorID); err != nil {
+			if err := s.distributorRepo.UpdateCommissionTotalsWithTx(tx, result.Level2Commission.TenantID, result.Level2Commission.DistributorID); err != nil {
 				return fmt.Errorf("failed to update distributor2 totals: %w", err)
 			}
 		}

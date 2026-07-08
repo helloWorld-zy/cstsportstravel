@@ -77,7 +77,7 @@ func (h *AuditHandler) AuditApplication(c *gin.Context) {
 	case "approve":
 		// Generate distributor number if not exists (should already exist)
 		if distributor.DistributorNo == "" {
-			distNo, err := h.distributorRepo.GenerateDistributorNo()
+			distNo, err := h.distributorRepo.GenerateDistributorNo(tid)
 			if err != nil {
 				h.logger.Error("failed to generate distributor number", zap.Error(err))
 				c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Internal server error"})
@@ -93,7 +93,7 @@ func (h *AuditHandler) AuditApplication(c *gin.Context) {
 		distributor.AgreementDeadline = &agreementDeadline
 		distributor.UpdatedAt = time.Now()
 
-		if err := h.distributorRepo.Update(distributor); err != nil {
+		if err := h.distributorRepo.Update(tid, distributor); err != nil {
 			h.logger.Error("failed to approve distributor", zap.Error(err))
 			c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Internal server error"})
 			return
@@ -120,7 +120,7 @@ func (h *AuditHandler) AuditApplication(c *gin.Context) {
 		distributor.FrozenReason = req.Reason
 		distributor.UpdatedAt = time.Now()
 
-		if err := h.distributorRepo.Update(distributor); err != nil {
+		if err := h.distributorRepo.Update(tid, distributor); err != nil {
 			h.logger.Error("failed to reject distributor", zap.Error(err))
 			c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Internal server error"})
 			return

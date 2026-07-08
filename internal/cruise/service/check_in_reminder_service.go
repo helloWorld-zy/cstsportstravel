@@ -4,8 +4,10 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"time"
 
+	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 
 	"github.com/travel-booking/server/internal/cruise/model"
@@ -61,6 +63,7 @@ type CheckInReminderService struct {
 	sailingRepo  SailingQuerier
 	orderRepo    OrderCheckInQuerier
 	notifyFunc   func(tenantID, orderID int64, reminderType model.CheckInReminderType, data map[string]string) error
+	locker       ReminderLocker
 	logger       *zap.Logger
 }
 
@@ -83,6 +86,61 @@ func NewCheckInReminderService(
 	}
 }
 
+// ReminderLocker provides atomic claim locks so concurrent workers cannot process
+// the same reminder twice (R132).
+type ReminderLocker interface {
+	AcquireReminderLock(ctx context.Context, reminderID int64, workerID string) (bool, error)
+	ReleaseReminderLock(ctx context.Context, reminderID int64, workerID string) error
+}
+
+// SetLocker injects the distributed lock used to claim reminders atomically.
+func (s *CheckInReminderService) SetLocker(locker ReminderLocker) {
+	s.locker = locker
+}
+
+// redisReminderLocker implements ReminderLocker using Redis SET NX with a TTL.
+type redisReminderLocker struct {
+	rdb *redis.Client
+	ttl time.Duration
+}
+
+// NewRedisReminderLocker creates a Redis-backed reminder locker.
+func NewRedisReminderLocker(rdb *redis.Client, ttl time.Duration) ReminderLocker {
+	return &redisReminderLocker{rdb: rdb, ttl: ttl}
+}
+
+func (l *redisReminderLocker) lockKey(reminderID int64) string {
+	return fmt.Sprintf("checkin_reminder:lock:%d", reminderID)
+}
+
+func (l *redisReminderLocker) AcquireReminderLock(ctx context.Context, reminderID int64, workerID string) (bool, error) {
+	return l.rdb.SetNX(ctx, l.lockKey(reminderID), workerID, l.ttl).Result()
+}
+
+func (l *redisReminderLocker) ReleaseReminderLock(ctx context.Context, reminderID int64, workerID string) error {
+	key := l.lockKey(reminderID)
+	val, err := l.rdb.Get(ctx, key).Result()
+	if err == redis.Nil {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if val == workerID {
+		_, err = l.rdb.Del(ctx, key).Result()
+	}
+	return err
+}
+
+func workerIdentity() string {
+	host, _ := os.Hostname()
+	if host == "" {
+		host = "unknown"
+	}
+	return fmt.Sprintf("%s-%d-%d", host, os.Getpid(), time.Now().UnixNano())
+}
+
+
 // ScheduleReminders creates all three reminder records for an order after cabin assignment.
 // Returns the created reminder records (instant + day30 + day7).
 func (s *CheckInReminderService) ScheduleReminders(tenantID, orderID int64, sailingID int64) ([]model.CheckInReminder, error) {
@@ -98,13 +156,22 @@ func (s *CheckInReminderService) ScheduleReminders(tenantID, orderID int64, sail
 	day30 := sailing.DepartureDate.AddDate(0, 0, -30)
 	day7 := sailing.DepartureDate.AddDate(0, 0, -7)
 
-	// If day30 is in the past, schedule for now
+	day30Status := model.ReminderStatusPending
+	day7Status := model.ReminderStatusPending
+	var day30SkipReason *model.CheckInReminderSkipReason
+	var day7SkipReason *model.CheckInReminderSkipReason
+
+	// R131: If a reminder node is already in the past, mark it skipped instead of
+	// compressing it to "now" and sending it back-to-back with other nodes.
 	if day30.Before(now) {
-		day30 = now
+		day30Status = model.ReminderStatusSkipped
+		reason := model.SkipReasonExpiredNode
+		day30SkipReason = &reason
 	}
-	// If day7 is in the past, schedule for now
 	if day7.Before(now) {
-		day7 = now
+		day7Status = model.ReminderStatusSkipped
+		reason := model.SkipReasonExpiredNode
+		day7SkipReason = &reason
 	}
 
 	reminders := []model.CheckInReminder{
@@ -121,7 +188,8 @@ func (s *CheckInReminderService) ScheduleReminders(tenantID, orderID int64, sail
 			OrderID:      orderID,
 			ReminderType: model.ReminderTypeDay30,
 			ScheduledAt:  day30,
-			Status:       model.ReminderStatusPending,
+			Status:       day30Status,
+			SkipReason:   day30SkipReason,
 			Channels:     channelsJSON,
 		},
 		{
@@ -129,7 +197,8 @@ func (s *CheckInReminderService) ScheduleReminders(tenantID, orderID int64, sail
 			OrderID:      orderID,
 			ReminderType: model.ReminderTypeDay7,
 			ScheduledAt:  day7,
-			Status:       model.ReminderStatusPending,
+			Status:       day7Status,
+			SkipReason:   day7SkipReason,
 			Channels:     channelsJSON,
 		},
 	}
@@ -158,6 +227,28 @@ func (s *CheckInReminderService) SendReminder(tenantID, reminderID int64) error 
 
 	if reminder.Status != model.ReminderStatusPending {
 		return nil // already processed
+	}
+
+	// R132: atomically claim this reminder so concurrent workers do not duplicate
+	// notifications. A Redis SET NX lock is used; if already claimed, we bail out.
+	if s.locker != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		workerID := workerIdentity()
+		acquired, err := s.locker.AcquireReminderLock(ctx, reminderID, workerID)
+		if err != nil {
+			s.logger.Error("failed to acquire reminder lock", zap.Int64("reminder_id", reminderID), zap.Error(err))
+			return err
+		}
+		if !acquired {
+			s.logger.Info("reminder already claimed by another worker", zap.Int64("reminder_id", reminderID))
+			return nil
+		}
+		defer func() {
+			if err := s.locker.ReleaseReminderLock(ctx, reminderID, workerID); err != nil {
+				s.logger.Warn("failed to release reminder lock", zap.Int64("reminder_id", reminderID), zap.Error(err))
+			}
+		}()
 	}
 
 	// Skip logic: check if ticket has been downloaded

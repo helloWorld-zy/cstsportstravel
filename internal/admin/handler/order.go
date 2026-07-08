@@ -147,7 +147,10 @@ func (h *AdminOrderHandler) ApproveRefund(c *gin.Context) {
 	supplierID := middleware.GetSupplierID(c)
 
 	var req service.ApproveRefundRequest
-	_ = c.ShouldBindJSON(&req) // note is optional
+	if err := bindOptionalJSON(c, &req); err != nil {
+		response.BadRequest(c, "invalid request: "+err.Error())
+		return
+	}
 
 	err = h.refundSvc.ApproveRefund(id, operatorID, roles, supplierID, req.Note)
 	if err != nil {

@@ -1,22 +1,29 @@
 package handler
 
 import (
-	"encoding/json"
-
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
-	adminmodel "github.com/travel-booking/server/internal/admin/model"
 	"github.com/travel-booking/server/internal/common/middleware"
 	"github.com/travel-booking/server/internal/common/response"
 	"github.com/travel-booking/server/internal/product/model"
 	"github.com/travel-booking/server/internal/product/repository"
 	"github.com/travel-booking/server/internal/product/service"
+	"github.com/travel-booking/server/internal/shared/utils"
 )
 
-// BannerRepository is the minimal interface needed for homepage banners (R158).
-type BannerRepository interface {
-	FindActiveBanners(position string) ([]adminmodel.HomepageBanner, error)
+// BannerFinder is the minimal interface needed for homepage banners.
+type BannerFinder interface {
+	FindActiveHomepageBanners(position string) ([]HomepageBanner, error)
+}
+
+// HomepageBanner is a product-domain banner representation.
+type HomepageBanner struct {
+	ID        int64
+	ImageURL  string
+	Title     string
+	LinkURL   string
+	SortOrder int
 }
 
 // CategoryRepository is the minimal interface needed for homepage categories.
@@ -34,7 +41,8 @@ type HomepageHandler struct {
 	productRepo  *repository.ProductRepository
 	categoryRepo CategoryRepository
 	destRepo     DestinationRepository
-	bannerRepo   BannerRepository
+	bannerRepo   BannerFinder
+	metrics      *middleware.BusinessMetrics
 	logger       *zap.Logger
 }
 
@@ -43,7 +51,8 @@ func NewHomepageHandler(
 	productRepo *repository.ProductRepository,
 	categoryRepo CategoryRepository,
 	destRepo DestinationRepository,
-	bannerRepo BannerRepository,
+	bannerRepo BannerFinder,
+	metrics *middleware.BusinessMetrics,
 	logger *zap.Logger,
 ) *HomepageHandler {
 	return &HomepageHandler{
@@ -51,23 +60,24 @@ func NewHomepageHandler(
 		categoryRepo: categoryRepo,
 		destRepo:     destRepo,
 		bannerRepo:   bannerRepo,
+		metrics:      metrics,
 		logger:       logger,
 	}
 }
 
 // Banner represents a homepage banner.
 type Banner struct {
-	ID       int64  `json:"id"`
-	ImageURL string `json:"image_url"`
-	Title    string `json:"title"`
-	Link     string `json:"link"`
-	SortOrder int   `json:"sort_order"`
+	ID        int64  `json:"id"`
+	ImageURL  string `json:"image_url"`
+	Title     string `json:"title"`
+	Link      string `json:"link"`
+	SortOrder int    `json:"sort_order"`
 }
 
 // HomepageResponse is the homepage data payload.
 type HomepageResponse struct {
-	Banners            []Banner                        `json:"banners"`
-	Categories         []CategoryResponse              `json:"categories"`
+	Banners             []Banner                        `json:"banners"`
+	Categories          []CategoryResponse              `json:"categories"`
 	PopularDestinations []PopularDestResponse           `json:"popular_destinations"`
 	RecommendedProducts []service.ProductSummaryResponse `json:"recommended_products"`
 }
@@ -86,15 +96,13 @@ type PopularDestResponse struct {
 	Name         string `json:"name"`
 	CoverImage   string `json:"cover_image,omitempty"`
 	ProductCount int    `json:"product_count"`
-	MinPrice     int    `json:"min_price"` // display yuan
+	MinPrice     int    `json:"min_price"`
 }
 
 // GetHomepageData handles GET /api/v1/homepage.
 func (h *HomepageHandler) GetHomepageData(c *gin.Context) {
-	// Fetch active banners from database
 	banners := h.getHomeBanners()
 
-	// Categories
 	categories, err := h.categoryRepo.FindAll()
 	if err != nil {
 		h.logger.Error("failed to get categories", zap.Error(err))
@@ -110,10 +118,8 @@ func (h *HomepageHandler) GetHomepageData(c *gin.Context) {
 		}
 	}
 
-	// Popular destinations from database
 	popular := h.getPopularDestinations()
 
-	// Recommended products
 	ctx := c.Request.Context()
 	tenantID := middleware.GetTenantID(c)
 	products, err := h.productRepo.FindRecommended(ctx, tenantID, 10)
@@ -123,7 +129,7 @@ func (h *HomepageHandler) GetHomepageData(c *gin.Context) {
 	}
 	recResp := make([]service.ProductSummaryResponse, len(products))
 	for i, p := range products {
-		destCities := parseStringArraySafe(p.DestinationCities)
+		destCities := utils.ParseStringArray(p.DestinationCities)
 		recResp[i] = service.ProductSummaryResponse{
 			ID:                p.ID,
 			ProductNo:         p.ProductNo,
@@ -134,7 +140,7 @@ func (h *HomepageHandler) GetHomepageData(c *gin.Context) {
 			Days:              p.Days,
 			Nights:            p.Nights,
 			ProductGrade:      p.ProductGrade,
-			SatisfactionRate:  p.SatisfactionRate,
+			SatisfactionRate:    p.SatisfactionRate,
 			OrderCount:        p.OrderCount,
 		}
 	}
@@ -149,12 +155,14 @@ func (h *HomepageHandler) GetHomepageData(c *gin.Context) {
 
 // getHomeBanners fetches active banners, falling back to static defaults.
 func (h *HomepageHandler) getHomeBanners() []Banner {
-	dbBanners, err := h.bannerRepo.FindActiveBanners(adminmodel.BannerPositionHomeTop)
+	dbBanners, err := h.bannerRepo.FindActiveHomepageBanners("home_top")
 	if err != nil {
 		h.logger.Warn("failed to fetch banners from DB, using defaults", zap.Error(err))
+		h.recordFallback("banner")
 		return defaultBanners()
 	}
 	if len(dbBanners) == 0 {
+		h.recordFallback("banner")
 		return defaultBanners()
 	}
 
@@ -176,9 +184,11 @@ func (h *HomepageHandler) getPopularDestinations() []PopularDestResponse {
 	dbDests, err := h.destRepo.FindPopularWithStats(10)
 	if err != nil {
 		h.logger.Warn("failed to fetch destinations from DB, using defaults", zap.Error(err))
+		h.recordFallback("destination")
 		return defaultPopularDestinations()
 	}
 	if len(dbDests) == 0 {
+		h.recordFallback("destination")
 		return defaultPopularDestinations()
 	}
 
@@ -189,10 +199,16 @@ func (h *HomepageHandler) getPopularDestinations() []PopularDestResponse {
 			Name:         d.Name,
 			CoverImage:   d.CoverImage,
 			ProductCount: d.ProductCount,
-			MinPrice:     d.MinPrice / 100, // cents to yuan
+			MinPrice:     d.MinPrice / 100,
 		}
 	}
 	return results
+}
+
+func (h *HomepageHandler) recordFallback(component string) {
+	if h.metrics != nil {
+		h.metrics.IncHomepageFallback(component)
+	}
 }
 
 func defaultBanners() []Banner {
@@ -211,13 +227,4 @@ func defaultPopularDestinations() []PopularDestResponse {
 		{Name: "四川", ProductCount: 15, MinPrice: 3299},
 		{Name: "广西", ProductCount: 12, MinPrice: 2199},
 	}
-}
-
-func parseStringArraySafe(raw json.RawMessage) []string {
-	if raw == nil {
-		return nil
-	}
-	var arr []string
-	_ = json.Unmarshal(raw, &arr)
-	return arr
 }

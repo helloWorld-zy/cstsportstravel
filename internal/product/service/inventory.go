@@ -156,7 +156,15 @@ func (s *InventoryService) ReleaseStock(ctx context.Context, departureID int64, 
 
 	// Phase 1: Redis INCRBY (best-effort)
 	key := stockRedisKey(departureID)
-	s.rdb.IncrBy(ctx, key, int64(count))
+	if _, err := s.rdb.IncrBy(ctx, key, int64(count)).Result(); err != nil {
+		// R126: Redis release errors must be logged so drift can be detected.
+		// DB remains the source of truth; the next LockStock will reconcile from DB if the Redis key is missing.
+		s.logger.Warn("failed to release stock in redis",
+			zap.Int64("departure_id", departureID),
+			zap.Int("count", count),
+			zap.Error(err),
+		)
+	}
 
 	// Phase 2: DB decrement locked_count
 	result := s.db.WithContext(ctx).

@@ -33,7 +33,6 @@ import (
 
 	adminmodel "github.com/travel-booking/server/internal/admin/model"
 	productmodel "github.com/travel-booking/server/internal/product/model"
-	usermodel "github.com/travel-booking/server/internal/user/model"
 )
 
 // sqliteDDL contains SQLite-compatible CREATE TABLE statements.
@@ -54,12 +53,11 @@ var sqliteDDL = []string{
 		wechat_unionid TEXT,
 		sms_code TEXT,
 		sms_code_expires_at DATETIME,
-		sms_send_count_today INTEGER NOT NULL DEFAULT 0,
-		login_fail_count INTEGER NOT NULL DEFAULT 0,
-		locked_until DATETIME,
-		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
-		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
-	)`,
+ 		sms_send_count_today INTEGER NOT NULL DEFAULT 0,
+ 		last_login_at DATETIME,
+ 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+ 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+ 	)`,
 	`CREATE UNIQUE INDEX IF NOT EXISTS idx_user_phone ON user_account(phone)`,
 	`CREATE TABLE IF NOT EXISTS real_name_verification (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -85,6 +83,7 @@ var sqliteDDL = []string{
 	)`,
 	`CREATE TABLE IF NOT EXISTS category (
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		code TEXT NOT NULL DEFAULT '',
 		name TEXT NOT NULL,
 		parent_id INTEGER,
 		icon_url TEXT,
@@ -887,47 +886,6 @@ func TestPasswordComplexityRequirements(t *testing.T) {
 					tc.password, valid, tc.valid, tc.reason)
 			}
 		})
-	}
-}
-
-// TestPasswordLockoutAfterFailures verifies that accounts are locked after
-// 5 consecutive failed login attempts.
-func TestPasswordLockoutAfterFailures(t *testing.T) {
-	env := setupTestEnv(t)
-
-	// Create a test user.
-	user := &usermodel.UserAccount{
-		Phone:          "13900139000",
-		Nickname:       "测试用户",
-		Status:         usermodel.UserStatusActive,
-		LoginFailCount: 0,
-	}
-	env.DB.Create(user)
-
-	// Simulate 5 failed login attempts.
-	for i := 0; i < 5; i++ {
-		env.DB.Model(user).Update("login_fail_count", i+1)
-	}
-
-	// Lock the account.
-	lockUntil := time.Now().Add(15 * time.Minute)
-	env.DB.Model(user).Updates(map[string]interface{}{
-		"login_fail_count": 5,
-		"locked_until":     lockUntil,
-	})
-
-	// Verify the account is locked.
-	var updated usermodel.UserAccount
-	env.DB.First(&updated, user.ID)
-
-	if updated.LoginFailCount != 5 {
-		t.Errorf("expected 5 failed attempts, got %d", updated.LoginFailCount)
-	}
-	if updated.LockedUntil == nil {
-		t.Error("expected locked_until to be set")
-	}
-	if updated.LockedUntil != nil && updated.LockedUntil.Before(time.Now()) {
-		t.Error("account should be locked in the future")
 	}
 }
 

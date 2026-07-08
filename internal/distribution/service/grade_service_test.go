@@ -63,14 +63,14 @@ CREATE TABLE commission_detail (
     order_id INTEGER NOT NULL,
     distributor_id INTEGER NOT NULL,
     commission_level INTEGER NOT NULL,
-    order_actual_amount REAL NOT NULL DEFAULT 0,
+    order_actual_amount INTEGER NOT NULL DEFAULT 0,
     commission_rate REAL NOT NULL DEFAULT 0,
-    commission_amount REAL NOT NULL DEFAULT 0,
+    commission_amount INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'pending',
     frozen_until DATETIME,
     settled_at DATETIME,
     withdrawn_at DATETIME,
-    recovered_amount REAL,
+    recovered_amount INTEGER,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -114,7 +114,7 @@ func TestGradeService_CheckGrade_ShouldUpgrade(t *testing.T) {
 			OrderID:           int64(i + 1),
 			DistributorID:     distributor.ID,
 			CommissionLevel:   1,
-			OrderActualAmount: 3000, // 50 * 3000 = 150000 >= 100000
+			OrderActualAmount: 300000, // 50 * 300000 fen = 150000 yuan >= 100000 yuan
 			CreatedAt:         now,
 		}).Error)
 	}
@@ -151,7 +151,7 @@ func TestGradeService_CheckGrade_BlockedByViolations(t *testing.T) {
 			OrderID:           int64(i + 1),
 			DistributorID:     distributor.ID,
 			CommissionLevel:   1,
-			OrderActualAmount: 3000,
+			OrderActualAmount: 300000,
 			CreatedAt:         now,
 		}).Error)
 	}
@@ -195,7 +195,7 @@ func TestGradeService_AutoReviewGrades(t *testing.T) {
 			OrderID:           int64(i + 1),
 			DistributorID:     distributor.ID,
 			CommissionLevel:   1,
-			OrderActualAmount: 3000,
+			OrderActualAmount: 300000,
 			CreatedAt:         now,
 		}).Error)
 	}

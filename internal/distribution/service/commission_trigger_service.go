@@ -72,6 +72,7 @@ func (s *CommissionTriggerService) TriggerForOrder(ctx context.Context, tenantID
 	}
 	if s.antiFraudSvc != nil {
 		result, err := s.antiFraudSvc.RunAllChecks(
+			order.TenantID,
 			*order.DistributorIDL1,
 			order.UserID,
 			"", // IP not available at commission trigger time

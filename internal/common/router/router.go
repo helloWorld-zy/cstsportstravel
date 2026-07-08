@@ -46,6 +46,7 @@ import (
 	orderhandler "github.com/travel-booking/server/internal/order/handler"
 	orderrepo "github.com/travel-booking/server/internal/order/repository"
 	orderservice "github.com/travel-booking/server/internal/order/service"
+	ordertask "github.com/travel-booking/server/internal/order/task"
 	paymentgateway "github.com/travel-booking/server/internal/payment/gateway"
 	paymenthandler "github.com/travel-booking/server/internal/payment/handler"
 	paymentrepo "github.com/travel-booking/server/internal/payment/repository"
@@ -77,11 +78,35 @@ type Router struct {
 
 	CabinInventoryService  *cruiseservice.CabinInventoryService
 	CheckInReminderService *cruiseservice.CheckInReminderService
+	RefundService          *orderservice.RefundService
 	NATSClient             *sharednats.Client
 	FunnelTracker          *marketingevent.FunnelTracker
 	asynqClient            *asynq.Client
 	asynqServer            *asynq.Server
 	asynqScheduler         *asynq.Scheduler
+}
+
+// adminBannerAdapter implements producthandler.BannerFinder without exposing admin model types to the product domain.
+type adminBannerAdapter struct {
+	repo *adminrepo.BannerRepository
+}
+
+func (a *adminBannerAdapter) FindActiveHomepageBanners(position string) ([]producthandler.HomepageBanner, error) {
+	banners, err := a.repo.FindActiveBanners(position)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]producthandler.HomepageBanner, len(banners))
+	for i, b := range banners {
+		out[i] = producthandler.HomepageBanner{
+			ID:        b.ID,
+			ImageURL:  b.ImageURL,
+			Title:     b.Title,
+			LinkURL:   b.LinkURL,
+			SortOrder: b.SortOrder,
+		}
+	}
+	return out, nil
 }
 
 // New creates a new Router with all middleware and route groups configured.
@@ -124,6 +149,22 @@ func New(cfg *config.Config, db *gorm.DB, rdb *cache.Redis, jwtManager *middlewa
 	rr.setupAPIRoutes(rateLimiter)
 
 	return rr
+}
+
+// testEndpointAuth returns a middleware that enforces the configured test secret
+// on /test/* endpoints. It is a defense-in-depth gate on top of Server.Mode.
+func (r *Router) testEndpointAuth() gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if r.Config.Server.TestSecret == "" {
+			c.AbortWithStatusJSON(http.StatusForbidden, gin.H{"code": 403, "message": "test endpoints disabled: no test_secret configured"})
+			return
+		}
+		if c.GetHeader("X-Test-Secret") != r.Config.Server.TestSecret {
+			c.AbortWithStatusJSON(http.StatusUnauthorized, gin.H{"code": 401, "message": "invalid or missing X-Test-Secret header"})
+			return
+		}
+		c.Next()
+	}
 }
 
 // setupHealthRoutes registers /health, /ready, and /metrics endpoints.
@@ -202,7 +243,7 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 	totpSvc := auth.NewTOTPService(r.Config.MFA.Issuer)
 
 	// RBAC service and handler (US7 - Phase 9)
-	rbacSvc := adminservice.NewRBACService(adminUserRepo, adminRoleRepo, adminPermRepo, enc, totpSvc, r.Logger)
+	rbacSvc := adminservice.NewRBACService(adminUserRepo, adminRoleRepo, adminPermRepo, r.DB, enc, totpSvc, r.Logger)
 	rbacH := adminhandler.NewRBACHandler(rbacSvc, r.Logger)
 
 	// Admin product management services
@@ -244,7 +285,7 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 	prodSvc := productservice.NewProductService(prodRepo, catRepo, revRepo, revSvc, r.Logger)
 	prodH := producthandler.NewProductHandler(prodSvc, revSvc, r.Logger)
 	destH := producthandler.NewDestinationHandler(destRepo, r.Logger)
-	homeH := producthandler.NewHomepageHandler(prodRepo, catRepo, destRepo, adminBannerRepo, r.Logger)
+	homeH := producthandler.NewHomepageHandler(prodRepo, catRepo, destRepo, &adminBannerAdapter{adminBannerRepo}, r.BusinessMetrics, r.Logger)
 
 	// Inventory service (Redis + DB two-phase locking)
 	inventorySvc := productservice.NewInventoryService(r.DB, r.Redis.Client(), r.Logger)
@@ -273,6 +314,7 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 
 	// Refund service and handler (US4)
 	refundSvc := orderservice.NewRefundService(ordRepo, payRepo, prodRepo, refundGateway, r.Logger)
+	r.RefundService = refundSvc
 	refundH := orderhandler.NewRefundHandler(refundSvc, r.Logger)
 
 	// Partial refund service and handler (R024)
@@ -297,6 +339,7 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 		Password: r.Config.Redis.Password,
 		DB:       r.Config.Redis.DB,
 	})
+	r.RefundService.SetAsynqClient(r.asynqClient)
 
 	// Meilisearch sync service
 	syncSvc := productservice.NewSearchSyncService(nil, r.DB, r.Logger, r.asynqClient)
@@ -418,7 +461,9 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 
 		// Test-only payment simulation (test mode only)
 		if r.Config.Server.Mode == "test" {
-			v1.POST("/test/payments/simulate-callback", payH.SimulateCallback)
+			// R129: Test callback endpoint requires an explicit test secret header in addition
+			// to the server mode gate.
+			v1.POST("/test/payments/simulate-callback", r.testEndpointAuth(), payH.SimulateCallback)
 		}
 
 		// Homepage data (public)
@@ -653,7 +698,7 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 		sailingRepo := cruiserepo.NewSailingRepository(r.DB)
 		portOfCallRepo := cruiserepo.NewPortOfCallRepository(r.DB)
 		cabinPriceRepo := cruiserepo.NewCabinPriceRepository(r.DB)
-		cabinInvRepo := cruiserepo.NewCabinInventoryRepository(r.DB, r.Redis.Client())
+		cabinInvRepo := cruiserepo.NewCabinInventoryRepository(r.DB, r.Redis.Client(), r.Logger)
 		refundRuleRepo := cruiserepo.NewCruiseRefundRuleRepository(r.DB)
 		refundRuleSvc := cruiseservice.NewCruiseRefundRuleService(refundRuleRepo, sailingRepo, r.Logger)
 		cruiseRefundSvc := cruiseservice.NewCruiseRefundService(r.DB, refundRuleSvc, cabinInvRepo, sailingRepo, r.Logger)
@@ -758,6 +803,7 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 		shipTicketStorage := cruiseservice.NewLocalTicketStorage(r.Config.Upload.BasePath)
 		shipTicketSvc := cruiseservice.NewShipTicketService(shipTicketRepo, cruiseShipRepo, shipTicketStorage, nil, r.Logger)
 		checkinReminderSvc := cruiseservice.NewCheckInReminderService(checkinReminderRepo, shipTicketRepo, sailingRepo, ordRepo, nil, r.Logger)
+		checkinReminderSvc.SetLocker(cruiseservice.NewRedisReminderLocker(r.Redis.Client(), 5*time.Minute))
 		notifyTemplateSvc := cruiseservice.NewNotificationTemplateService(r.Logger)
 		_ = notifyTemplateSvc // used by event handlers
 
@@ -985,6 +1031,9 @@ func (r *Router) StartBackground() error {
 
 	mux := asynq.NewServeMux()
 	cruisetask.RegisterAsynqHandlers(mux, r.CabinInventoryService, r.CheckInReminderService, r.Logger)
+
+	// R128: register order refund execution task handler.
+	ordertask.RegisterAsynqHandlers(mux, r.RefundService, r.Logger)
 
 	// R062: register marketing analytics and campaign task handlers
 	campaignSvc := marketingservice.NewCampaignPageService(r.DB, nil, r.Logger, "")

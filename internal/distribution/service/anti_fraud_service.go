@@ -135,8 +135,8 @@ func NewAntiFraudService(
 
 // CheckSelfPurchase checks if a distributor is trying to purchase through their own promotion link.
 // PRD §8.7.2: 自购禁止规则 - 分销商不能购买自己推广的产品
-func (s *AntiFraudService) CheckSelfPurchase(distributorID, buyerUserID int64) (bool, error) {
-	distributor, err := s.distributorRepo.FindByUserID(buyerUserID)
+func (s *AntiFraudService) CheckSelfPurchase(tenantID, distributorID, buyerUserID int64) (bool, error) {
+	distributor, err := s.distributorRepo.FindByUserID(tenantID, buyerUserID)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			// Buyer is not a distributor, no self-purchase issue
@@ -159,8 +159,8 @@ func (s *AntiFraudService) CheckSelfPurchase(distributorID, buyerUserID int64) (
 
 // CheckIdentityIsolation checks if a buyer is a sub-distributor of the promotion owner.
 // PRD §8.7.2: 身份隔离规则 - 同一用户不能既是分销商又是其下级分销商的消费者
-func (s *AntiFraudService) CheckIdentityIsolation(distributorID, buyerUserID int64) (bool, error) {
-	buyerDistributor, err := s.distributorRepo.FindByUserID(buyerUserID)
+func (s *AntiFraudService) CheckIdentityIsolation(tenantID, distributorID, buyerUserID int64) (bool, error) {
+	buyerDistributor, err := s.distributorRepo.FindByUserID(tenantID, buyerUserID)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return false, nil
@@ -170,7 +170,7 @@ func (s *AntiFraudService) CheckIdentityIsolation(distributorID, buyerUserID int
 
 	// Check if the buyer is a sub-distributor of the promotion owner
 	var rel domain.DistributorRelation
-	err = s.db.Where("distributor_id = ? AND parent_id = ?", buyerDistributor.ID, distributorID).First(&rel).Error
+	err = s.db.Where("tenant_id = ? AND distributor_id = ? AND parent_id = ?", tenantID, buyerDistributor.ID, distributorID).First(&rel).Error
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return false, nil
@@ -243,6 +243,7 @@ type FraudCheckResult struct {
 
 // RunAllChecks runs all anti-fraud checks for a promotion click/order.
 func (s *AntiFraudService) RunAllChecks(
+	tenantID int64,
 	distributorID int64,
 	buyerUserID int64,
 	ipAddress string,
@@ -252,14 +253,14 @@ func (s *AntiFraudService) RunAllChecks(
 	result := &FraudCheckResult{}
 
 	// Check self-purchase
-	isSelf, err := s.CheckSelfPurchase(distributorID, buyerUserID)
+	isSelf, err := s.CheckSelfPurchase(tenantID, distributorID, buyerUserID)
 	if err != nil {
 		return nil, err
 	}
 	result.IsSelfPurchase = isSelf
 
 	// Check identity isolation
-	isIdentity, err := s.CheckIdentityIsolation(distributorID, buyerUserID)
+	isIdentity, err := s.CheckIdentityIsolation(tenantID, distributorID, buyerUserID)
 	if err != nil {
 		return nil, err
 	}

@@ -10,6 +10,7 @@ import (
 
 	"go.uber.org/zap"
 	"golang.org/x/crypto/argon2"
+	"gorm.io/gorm"
 
 	"github.com/travel-booking/server/internal/admin/model"
 	"github.com/travel-booking/server/internal/admin/repository"
@@ -22,6 +23,7 @@ type RBACService struct {
 	userRepo    *repository.AdminUserRepository
 	roleRepo    *repository.RoleRepository
 	permRepo    *repository.PermissionRepository
+	db          *gorm.DB
 	encryptor   *encryption.Encryptor
 	totpService *auth.TOTPService
 	logger      *zap.Logger
@@ -32,6 +34,7 @@ func NewRBACService(
 	userRepo *repository.AdminUserRepository,
 	roleRepo *repository.RoleRepository,
 	permRepo *repository.PermissionRepository,
+	db *gorm.DB,
 	encryptor *encryption.Encryptor,
 	totpService *auth.TOTPService,
 	logger *zap.Logger,
@@ -40,6 +43,7 @@ func NewRBACService(
 		userRepo:    userRepo,
 		roleRepo:    roleRepo,
 		permRepo:    permRepo,
+		db:          db,
 		encryptor:   encryptor,
 		totpService: totpService,
 		logger:      logger,
@@ -196,7 +200,7 @@ func (s *RBACService) CreateRole(input CreateRoleInput) (*model.Role, error) {
 }
 
 // UpdateRole updates a role's properties, permissions, and menus.
-func (s *RBACService) UpdateRole(roleID int64, input UpdateRoleInput) (*model.Role, error) {
+func (s *RBACService) UpdateRole(roleID int64, operatorID int64, input UpdateRoleInput) (*model.Role, error) {
 	role, err := s.roleRepo.FindByID(roleID)
 	if err != nil {
 		return nil, fmt.Errorf("find role: %w", err)
@@ -239,6 +243,12 @@ func (s *RBACService) UpdateRole(roleID int64, input UpdateRoleInput) (*model.Ro
 			return nil, fmt.Errorf("assign menus: %w", err)
 		}
 	}
+
+	createAuditLog(s.db, s.logger, operatorID, model.OperatorTypeAdmin, "role_updated", "role", &roleID, map[string]interface{}{
+		"permission_ids": input.PermissionIDs,
+		"menu_ids":       input.MenuIDs,
+		"status":         input.Status,
+	}, "", "")
 
 	return s.roleRepo.FindByID(roleID)
 }
@@ -353,8 +363,16 @@ func (s *RBACService) UpdateUserStatus(userID int64, status string) error {
 }
 
 // UpdateUserRoles replaces a user's roles.
-func (s *RBACService) UpdateUserRoles(userID int64, roleIDs []int64) error {
-	return s.userRepo.AssignRoles(userID, roleIDs)
+func (s *RBACService) UpdateUserRoles(userID int64, operatorID int64, roleIDs []int64) error {
+	if err := s.userRepo.AssignRoles(userID, roleIDs); err != nil {
+		return err
+	}
+
+	createAuditLog(s.db, s.logger, operatorID, model.OperatorTypeAdmin, "user_roles_updated", "admin_user", &userID, map[string]interface{}{
+		"role_ids": roleIDs,
+	}, "", "")
+
+	return nil
 }
 
 // SetupMFA generates a TOTP secret for the user, encrypts it, and stores it in

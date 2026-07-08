@@ -35,7 +35,6 @@ CREATE INDEX IF NOT EXISTS idx_country_visa_type ON country (tenant_id, visa_typ
 -- Product Table Extensions (outbound travel fields)
 -- ═══════════════════════════════════════════════════════════════════════════
 
-ALTER TABLE product ADD COLUMN IF NOT EXISTS product_type VARCHAR(30) DEFAULT 'domestic_group';
 ALTER TABLE product ADD COLUMN IF NOT EXISTS destination_country_id BIGINT REFERENCES country(id);
 ALTER TABLE product ADD COLUMN IF NOT EXISTS visa_info JSONB;
 ALTER TABLE product ADD COLUMN IF NOT EXISTS international_flight_info JSONB;

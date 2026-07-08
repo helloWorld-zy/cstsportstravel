@@ -42,13 +42,18 @@ func (s *ReviewService) SetOrderDB(db *gorm.DB) {
 
 // ReviewResponse represents a single review in API responses.
 type ReviewResponse struct {
-	ID          int64    `json:"id"`
-	UserID      int64    `json:"user_id"`
-	Rating      int      `json:"rating"`
-	Content     string   `json:"content,omitempty"`
-	Images      []string `json:"images,omitempty"`
-	IsAnonymous bool     `json:"is_anonymous"`
-	CreatedAt   string   `json:"created_at"`
+	ID                         int64    `json:"id"`
+	UserID                     int64    `json:"user_id"`
+	Rating                     int      `json:"rating"`
+	ServiceRating              *int     `json:"service_rating,omitempty"`
+	ItineraryRating            *int     `json:"itinerary_rating,omitempty"`
+	AccommodationRating        *int     `json:"accommodation_rating,omitempty"`
+	TransportRating            *int     `json:"transport_rating,omitempty"`
+	GuideRating                *int     `json:"guide_rating,omitempty"`
+	Content                    string   `json:"content,omitempty"`
+	Images                     []string `json:"images,omitempty"`
+	IsAnonymous                bool     `json:"is_anonymous"`
+	CreatedAt                  string   `json:"created_at"`
 }
 
 // ReviewListResponse holds paginated reviews.
@@ -60,9 +65,14 @@ type ReviewListResponse struct {
 
 // ReviewSummaryResponse holds review statistics.
 type ReviewSummaryResponse struct {
-	TotalCount        int64            `json:"total_count"`
-	AverageRating     float64          `json:"average_rating"`
-	RatingDistribution map[string]int64 `json:"rating_distribution"`
+	TotalCount                   int64            `json:"total_count"`
+	AverageRating                float64          `json:"average_rating"`
+	AverageServiceRating         *float64         `json:"average_service_rating,omitempty"`
+	AverageItineraryRating       *float64         `json:"average_itinerary_rating,omitempty"`
+	AverageAccommodationRating   *float64         `json:"average_accommodation_rating,omitempty"`
+	AverageTransportRating       *float64         `json:"average_transport_rating,omitempty"`
+	AverageGuideRating           *float64         `json:"average_guide_rating,omitempty"`
+	RatingDistribution           map[string]int64 `json:"rating_distribution"`
 }
 
 // ListReviews returns paginated reviews for a product.
@@ -97,9 +107,14 @@ func (s *ReviewService) ListReviews(productID int64, rating *int, page, pageSize
 			dist[fmt.Sprintf("%d", k)] = v
 		}
 		summary = &ReviewSummaryResponse{
-			TotalCount:         summaryData.TotalCount,
-			AverageRating:      summaryData.AverageRating,
-			RatingDistribution: dist,
+			TotalCount:                   summaryData.TotalCount,
+			AverageRating:                summaryData.AverageRating,
+			AverageServiceRating:       summaryData.AverageServiceRating,
+			AverageItineraryRating:     summaryData.AverageItineraryRating,
+			AverageAccommodationRating: summaryData.AverageAccommodationRating,
+			AverageTransportRating:     summaryData.AverageTransportRating,
+			AverageGuideRating:         summaryData.AverageGuideRating,
+			RatingDistribution:         dist,
 		}
 	}
 
@@ -124,22 +139,32 @@ func toReviewResponse(r model.ProductReview) ReviewResponse {
 	}
 
 	return ReviewResponse{
-		ID:          r.ID,
-		UserID:      r.UserID,
-		Rating:      r.Rating,
-		Content:     displayContent,
-		Images:      images,
-		IsAnonymous: r.IsAnonymous,
-		CreatedAt:   r.CreatedAt.Format("2006-01-02T15:04:05Z07:00"),
+		ID:                  r.ID,
+		UserID:              r.UserID,
+		Rating:              r.Rating,
+		ServiceRating:       r.ServiceRating,
+		ItineraryRating:     r.ItineraryRating,
+		AccommodationRating: r.AccommodationRating,
+		TransportRating:     r.TransportRating,
+		GuideRating:         r.GuideRating,
+		Content:             displayContent,
+		Images:              images,
+		IsAnonymous:         r.IsAnonymous,
+		CreatedAt:           r.CreatedAt.Format("2006-01-02T15:04:05Z07:00"),
 	}
 }
 
 // SubmitReviewInput is the request body for submitting a review.
 type SubmitReviewInput struct {
-	Rating      int      `json:"rating" binding:"required,min=1,max=5"`
-	Content     string   `json:"content"`
-	Images      []string `json:"images"`
-	IsAnonymous bool     `json:"is_anonymous"`
+	Rating              int      `json:"rating" binding:"required,min=1,max=5"`
+	ServiceRating       *int     `json:"service_rating"`
+	ItineraryRating     *int     `json:"itinerary_rating"`
+	AccommodationRating *int     `json:"accommodation_rating"`
+	TransportRating     *int     `json:"transport_rating"`
+	GuideRating         *int     `json:"guide_rating"`
+	Content             string   `json:"content"`
+	Images              []string `json:"images"`
+	IsAnonymous         bool     `json:"is_anonymous"`
 }
 
 // SubmitReview creates a new product review.
@@ -148,6 +173,11 @@ func (s *ReviewService) SubmitReview(userID, productID, orderID int64, input Sub
 	// Validate rating
 	if input.Rating < 1 || input.Rating > 5 {
 		return nil, ErrInvalidRating
+	}
+	for _, r := range []*int{input.ServiceRating, input.ItineraryRating, input.AccommodationRating, input.TransportRating, input.GuideRating} {
+		if r != nil && (*r < 1 || *r > 5) {
+			return nil, ErrInvalidRating
+		}
 	}
 
 	// Validate content length
@@ -191,13 +221,18 @@ func (s *ReviewService) SubmitReview(userID, productID, orderID int64, input Sub
 
 	// Create review
 	review := &model.ProductReview{
-		ProductID:   productID,
-		UserID:      userID,
-		OrderID:     orderID,
-		Rating:      input.Rating,
-		Content:     input.Content,
-		Images:      imagesJSON,
-		IsAnonymous: input.IsAnonymous,
+		ProductID:           productID,
+		UserID:              userID,
+		OrderID:             orderID,
+		Rating:              input.Rating,
+		ServiceRating:       input.ServiceRating,
+		ItineraryRating:     input.ItineraryRating,
+		AccommodationRating: input.AccommodationRating,
+		TransportRating:     input.TransportRating,
+		GuideRating:         input.GuideRating,
+		Content:             input.Content,
+		Images:              imagesJSON,
+		IsAnonymous:         input.IsAnonymous,
 	}
 
 	if err := s.reviewRepo.Create(review); err != nil {

@@ -56,6 +56,7 @@ CREATE TABLE IF NOT EXISTS sub_order (
 );
 
 CREATE INDEX IF NOT EXISTS idx_sub_order_main ON sub_order(main_order_id);
+CREATE INDEX IF NOT EXISTS idx_sub_order_supplier_created ON sub_order(supplier_id, created_at DESC);
 
 COMMENT ON TABLE sub_order IS '子订单表';
 COMMENT ON COLUMN sub_order.resource_type IS 'insurance/transfer';

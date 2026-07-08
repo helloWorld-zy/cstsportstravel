@@ -74,6 +74,28 @@ func (e *CancellationEngine) MatchRule(rules []productmodel.RefundRule, daysBefo
 	return nil
 }
 
+// MatchRuleWithDefault finds a matching rule for the given rules. If the product
+// has no cancellation rules, it falls back to the platform default template
+// explicitly (R124), ensuring a 0% refund is not silently applied.
+func (e *CancellationEngine) MatchRuleWithDefault(rules []productmodel.RefundRule, daysBeforeDeparture int) *CancellationRuleMatch {
+	match := e.MatchRule(rules, daysBeforeDeparture)
+	if match != nil {
+		return match
+	}
+	if len(rules) == 0 {
+		return e.MatchRule(GetDefaultCancellationRules(), daysBeforeDeparture)
+	}
+	return nil
+}
+
+// CalculateRefundWithDefaultRules calculates the refund using the product rules,
+// falling back to the platform default template when no rules are configured.
+func (e *CancellationEngine) CalculateRefundWithDefaultRules(paidAmount int64, rules []productmodel.RefundRule, daysBeforeDeparture int) *RefundCalculation {
+	match := e.MatchRuleWithDefault(rules, daysBeforeDeparture)
+	calc := e.CalculateRefund(paidAmount, match)
+	calc.DaysBefore = daysBeforeDeparture
+	return calc
+}
 // matchesRule checks if the given days before departure falls within the rule's range.
 // Rule range: days_before_min <= daysBefore < days_before_max (if max is set)
 // If days_before_max is nil, it means no upper bound (e.g., ">= 30 days").

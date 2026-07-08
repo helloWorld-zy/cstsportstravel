@@ -265,6 +265,37 @@ func (r *FinanceReportRepository) fallbackCommissionByDimension(ctx context.Cont
 	return result, nil
 }
 
+// GetGrossProfitCostByDimension returns supplier cost grouped by the requested dimension.
+// Only the "supplier" dimension has a real cost source (settlement_statement); other
+// dimensions fall back to a cost estimate in the service layer.
+func (r *FinanceReportRepository) GetGrossProfitCostByDimension(ctx context.Context, tenantID int64, dateFrom, dateTo time.Time, dimension string) (map[string]int64, error) {
+	if dimension != "supplier" {
+		return nil, nil
+	}
+
+	type raw struct {
+		SupplierID   *int64
+		SupplierName string
+		CostCents    int64
+	}
+	var rows []raw
+	err := r.db.WithContext(ctx).Table("settlement_statement ss").
+		Select("ss.supplier_id, COALESCE(s.company_name, 'Unknown') as supplier_name, COALESCE(SUM(ss.payable_amount), 0) as cost_cents").
+		Joins("LEFT JOIN supplier s ON s.id = ss.supplier_id").
+		Where("ss.tenant_id = ? AND ss.period_start >= ? AND ss.period_end <= ? AND ss.supplier_id IS NOT NULL", tenantID, dateFrom, dateTo).
+		Group("ss.supplier_id, s.company_name").
+		Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("query gross profit cost: %w", err)
+	}
+
+	result := make(map[string]int64)
+	for _, row := range rows {
+		result[row.SupplierName] += row.CostCents
+	}
+	return result, nil
+}
+
 // GrossProfitRow represents gross profit data grouped by a dimension.
 type GrossProfitRow struct {
 	Label        string

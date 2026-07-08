@@ -362,11 +362,11 @@ func TestAntiFraudService_CheckSelfPurchase(t *testing.T) {
 	}
 	require.NoError(t, distRepo.Create(distributor))
 
-	blocked, err := svc.CheckSelfPurchase(distributor.ID, distributor.UserID)
+	blocked, err := svc.CheckSelfPurchase(1, distributor.ID, distributor.UserID)
 	require.NoError(t, err)
 	assert.True(t, blocked, "buyer is the same distributor")
 
-	blocked, err = svc.CheckSelfPurchase(distributor.ID, 999)
+	blocked, err = svc.CheckSelfPurchase(1, distributor.ID, 999)
 	require.NoError(t, err)
 	assert.False(t, blocked, "buyer is not a distributor")
 }

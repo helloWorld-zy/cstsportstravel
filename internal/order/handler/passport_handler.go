@@ -9,9 +9,9 @@ import (
 
 	"github.com/travel-booking/server/internal/common/middleware"
 	"github.com/travel-booking/server/internal/common/response"
-	"github.com/travel-booking/server/internal/order/model"
 	"github.com/travel-booking/server/internal/order/service"
 	productrepo "github.com/travel-booking/server/internal/product/repository"
+	"github.com/travel-booking/server/internal/shared/validation"
 )
 
 // PassportHandler handles HTTP requests for passport management.
@@ -131,10 +131,7 @@ func (h *PassportHandler) ValidatePassportExpiry(c *gin.Context) {
 		}
 	}
 
-	passport := &model.PassportInfo{
-		PassportExpiry: expiry,
-	}
-	if err := passport.ValidateExpiry(returnDate, requiredMonths); err != nil {
+	if err := validation.PassportExpiryValid(expiry, returnDate, requiredMonths); err != nil {
 		response.BusinessError(c, 2010, err.Error())
 		return
 	}

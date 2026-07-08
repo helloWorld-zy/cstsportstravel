@@ -20,14 +20,14 @@ type CommissionDetail struct {
 	OrderID           int64      `gorm:"column:order_id;not null;index:idx_commission_order" json:"order_id"`
 	DistributorID     int64      `gorm:"column:distributor_id;not null;index:idx_commission_distributor" json:"distributor_id"`
 	CommissionLevel   int        `gorm:"column:commission_level;not null" json:"commission_level"` // 1=一级佣金, 2=二级佣金
-	OrderActualAmount float64    `gorm:"column:order_actual_amount;type:decimal(12,2);not null" json:"order_actual_amount"`
+	OrderActualAmount int64      `gorm:"column:order_actual_amount;type:bigint;not null" json:"order_actual_amount"`
 	CommissionRate    float64    `gorm:"column:commission_rate;type:decimal(5,2);not null" json:"commission_rate"`
-	CommissionAmount  float64    `gorm:"column:commission_amount;type:decimal(12,2);not null" json:"commission_amount"`
+	CommissionAmount  int64      `gorm:"column:commission_amount;type:bigint;not null" json:"commission_amount"`
 	Status            string     `gorm:"column:status;size:20;not null;default:pending;index:idx_commission_distributor" json:"status"`
 	FrozenUntil       *time.Time `gorm:"column:frozen_until;index:idx_commission_frozen" json:"frozen_until,omitempty"`
 	SettledAt         *time.Time `gorm:"column:settled_at" json:"settled_at,omitempty"`
 	WithdrawnAt       *time.Time `gorm:"column:withdrawn_at" json:"withdrawn_at,omitempty"`
-	RecoveredAmount   *float64   `gorm:"column:recovered_amount;type:decimal(12,2)" json:"recovered_amount,omitempty"`
+	RecoveredAmount   *int64     `gorm:"column:recovered_amount;type:bigint" json:"recovered_amount,omitempty"`
 	CreatedAt         time.Time  `gorm:"column:created_at;not null;default:now()" json:"created_at"`
 	UpdatedAt         time.Time  `gorm:"column:updated_at;not null;default:now()" json:"updated_at"`
 }

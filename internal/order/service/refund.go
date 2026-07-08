@@ -8,10 +8,12 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
 
+	"github.com/hibiken/asynq"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
@@ -51,6 +53,7 @@ type RefundService struct {
 	productRepo   *productrepo.ProductRepository
 	refundGateway RefundGateway
 	engine        *CancellationEngine
+	asynqClient   *asynq.Client
 	logger        *zap.Logger
 }
 
@@ -76,6 +79,40 @@ func NewRefundService(
 		engine:        NewCancellationEngine(),
 		logger:        logger,
 	}
+}
+
+// SetAsynqClient wires the Asynq client used to enqueue persistent refund
+// execution tasks. When nil, refunds fall back to a raw goroutine with a
+// warning log (R128).
+func (s *RefundService) SetAsynqClient(c *asynq.Client) {
+	s.asynqClient = c
+}
+
+// RefundExecutionTaskType is the Asynq task type for refund execution.
+const RefundExecutionTaskType = "order:refund_execution"
+
+// RefundExecutionPayload is the Asynq payload for a refund execution task.
+type RefundExecutionPayload struct {
+	TenantID int64 `json:"tenant_id"`
+	RefundID int64 `json:"refund_id"`
+}
+
+// ProcessRefundTask is the Asynq handler entry point. It loads the refund
+// record and runs the channel refund flow idempotently.
+func (s *RefundService) ProcessRefundTask(ctx context.Context, payload RefundExecutionPayload) error {
+	record, err := s.payRepo.FindRefundByID(ctx, payload.TenantID, payload.RefundID)
+	if err != nil {
+		return fmt.Errorf("find refund record: %w", err)
+	}
+	if record.Status != paymentmodel.RefundStatusApproved && record.Status != paymentmodel.RefundStatusProcessing {
+		s.logger.Info("refund execution task skipped: refund not in executable state",
+			zap.Int64("refund_id", payload.RefundID),
+			zap.String("status", record.Status),
+		)
+		return nil
+	}
+	s.executeRefund(ctx, payload.TenantID, record)
+	return nil
 }
 
 // RefundRequestInput is the request body for creating a refund.
@@ -140,9 +177,8 @@ func (s *RefundService) CreateRefundRequest(ctx context.Context, tenantID, userI
 	}
 
 	daysBefore := CalculateDaysBeforeDeparture(departureDate)
-	match := s.engine.MatchRule(product.RefundRules, daysBefore)
-	calc := s.engine.CalculateRefund(orderForProduct.PayableAmount, match)
-	calc.DaysBefore = daysBefore
+	calc := s.engine.CalculateRefundWithDefaultRules(orderForProduct.PayableAmount, product.RefundRules, daysBefore)
+	match := calc.MatchingRule
 
 	var result *RefundResponse
 	err = s.orderRepo.DB().Transaction(func(tx *gorm.DB) error {
@@ -300,8 +336,20 @@ func (s *RefundService) ApproveRefund(ctx context.Context, tenantID, refundID, a
 		return fmt.Errorf("update refund status: %w", err)
 	}
 
-	// Execute the refund asynchronously; failures are handled inside executeRefund.
-	go s.executeRefund(ctx, tenantID, record)
+	// R128: enqueue a persistent Asynq task instead of an untracked goroutine.
+	if s.asynqClient != nil {
+		payload := RefundExecutionPayload{TenantID: tenantID, RefundID: record.ID}
+		data, _ := json.Marshal(payload)
+		task := asynq.NewTask(RefundExecutionTaskType, data)
+		if _, err := s.asynqClient.Enqueue(task); err != nil {
+			return fmt.Errorf("enqueue refund execution: %w", err)
+		}
+	} else {
+		s.logger.Warn("asynq client not configured, executing refund in goroutine without persistence tracking",
+			zap.Int64("refund_id", record.ID),
+		)
+		go s.executeRefund(ctx, tenantID, record)
+	}
 
 	s.logger.Info("refund approved",
 		zap.Int64("refund_id", refundID),

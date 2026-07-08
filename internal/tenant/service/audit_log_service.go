@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 
 	"go.uber.org/zap"
+	"gorm.io/gorm"
 
 	"github.com/travel-booking/server/internal/tenant/model"
 	"github.com/travel-booking/server/internal/tenant/repository"
@@ -21,8 +22,26 @@ func NewAuditLogService(repo *repository.AuditLogRepository, logger *zap.Logger)
 	return &AuditLogService{repo: repo, logger: logger}
 }
 
-// Log records an audit trail entry.
+// Log records an audit trail entry outside of a business transaction.
 func (s *AuditLogService) Log(tenantID int64, actionType, resourceType string, resourceID *int64, before, after interface{}, operatorID int64, operatorName *string, reason *string) {
+	entry := s.buildEntry(tenantID, actionType, resourceType, resourceID, before, after, operatorID, operatorName, reason)
+	if err := s.repo.Create(entry); err != nil {
+		s.logger.Error("failed to create audit log",
+			zap.Int64("tenant_id", tenantID),
+			zap.String("action", actionType),
+			zap.Error(err),
+		)
+	}
+}
+
+// LogWithTx records an audit trail entry as part of an existing transaction.
+// If the insert fails, the transaction should be rolled back by the caller.
+func (s *AuditLogService) LogWithTx(tx *gorm.DB, tenantID int64, actionType, resourceType string, resourceID *int64, before, after interface{}, operatorID int64, operatorName *string, reason *string) error {
+	entry := s.buildEntry(tenantID, actionType, resourceType, resourceID, before, after, operatorID, operatorName, reason)
+	return s.repo.CreateWithTx(tx, entry)
+}
+
+func (s *AuditLogService) buildEntry(tenantID int64, actionType, resourceType string, resourceID *int64, before, after interface{}, operatorID int64, operatorName *string, reason *string) *model.AuditLog {
 	var beforeJSON, afterJSON *string
 
 	if before != nil {
@@ -40,7 +59,7 @@ func (s *AuditLogService) Log(tenantID int64, actionType, resourceType string, r
 		}
 	}
 
-	entry := &model.AuditLog{
+	return &model.AuditLog{
 		TenantID:     tenantID,
 		ActionType:   actionType,
 		ResourceType: resourceType,
@@ -50,14 +69,6 @@ func (s *AuditLogService) Log(tenantID int64, actionType, resourceType string, r
 		OperatorID:   operatorID,
 		OperatorName: operatorName,
 		Reason:       reason,
-	}
-
-	if err := s.repo.Create(entry); err != nil {
-		s.logger.Error("failed to create audit log",
-			zap.Int64("tenant_id", tenantID),
-			zap.String("action", actionType),
-			zap.Error(err),
-		)
 	}
 }
 

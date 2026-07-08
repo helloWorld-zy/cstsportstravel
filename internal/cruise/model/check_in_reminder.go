@@ -33,6 +33,7 @@ type CheckInReminderSkipReason string
 const (
 	SkipReasonTicketDownloaded  CheckInReminderSkipReason = "ticket_downloaded"
 	SkipReasonCheckinCompleted  CheckInReminderSkipReason = "checkin_completed"
+	SkipReasonExpiredNode       CheckInReminderSkipReason = "expired_node" // R131
 )
 
 // CheckInReminder represents a check-in reminder notification record.

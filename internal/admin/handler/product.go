@@ -3,6 +3,7 @@ package handler
 
 import (
 	"errors"
+	"io"
 	"strconv"
 
 	"github.com/gin-gonic/gin"
@@ -104,7 +105,7 @@ func (h *AdminProductHandler) UpdateProduct(c *gin.Context) {
 		return
 	}
 
-	product, err := h.productSvc.UpdateProduct(id, req)
+	product, err := h.productSvc.UpdateProduct(id, middleware.GetUserID(c), req)
 	if err != nil {
 		switch {
 		case errors.Is(err, service.ErrProductNotFound):
@@ -159,7 +160,10 @@ func (h *AdminProductHandler) ApproveProduct(c *gin.Context) {
 	operatorID := middleware.GetUserID(c)
 
 	var req service.ReviewActionRequest
-	_ = c.ShouldBindJSON(&req) // note is optional
+	if err := bindOptionalJSON(c, &req); err != nil {
+		response.BadRequest(c, "invalid request: "+err.Error())
+		return
+	}
 
 	product, err := h.reviewSvc.ApproveReview(id, operatorID, req.Note)
 	if err != nil {
@@ -224,9 +228,12 @@ func (h *AdminProductHandler) SuspendProduct(c *gin.Context) {
 	var req struct {
 		Reason string `json:"reason"`
 	}
-	_ = c.ShouldBindJSON(&req)
+	if err := bindOptionalJSON(c, &req); err != nil {
+		response.BadRequest(c, "invalid request: "+err.Error())
+		return
+	}
 
-	product, err := h.productSvc.SuspendProduct(id, req.Reason)
+	product, err := h.productSvc.SuspendProduct(id, middleware.GetUserID(c), req.Reason)
 	if err != nil {
 		switch {
 		case errors.Is(err, service.ErrProductNotFound):
@@ -435,4 +442,17 @@ func getSupplierID(c *gin.Context) *int64 {
 		return nil
 	}
 	return &userID
+}
+
+// bindOptionalJSON binds JSON body when present. An empty body is treated as
+// valid (all fields keep their zero value); malformed JSON returns an error.
+// This lets optional-body endpoints distinguish "no input" from "bad input".
+func bindOptionalJSON(c *gin.Context, obj interface{}) error {
+	if err := c.ShouldBindJSON(obj); err != nil {
+		if errors.Is(err, io.EOF) {
+			return nil
+		}
+		return err
+	}
+	return nil
 }

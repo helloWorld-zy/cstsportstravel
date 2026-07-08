@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"github.com/redis/go-redis/v9"
+	"go.uber.org/zap"
 	"gorm.io/gorm"
 
 	"github.com/travel-booking/server/internal/cruise/model"
@@ -14,16 +15,31 @@ import (
 // CabinInventoryRepository provides data access for CabinInventory.
 // Uses Redis atomic operations for reservation to prevent overselling.
 type CabinInventoryRepository struct {
-	db  *gorm.DB
-	rdb *redis.Client
+	db     *gorm.DB
+	rdb    *redis.Client
+	logger *zap.Logger
 }
 
 // NewCabinInventoryRepository creates a new CabinInventoryRepository.
-func NewCabinInventoryRepository(db *gorm.DB, rdb *redis.Client) *CabinInventoryRepository {
-	return &CabinInventoryRepository{db: db, rdb: rdb}
+// An optional logger can be provided to record Redis rollback failures (R133).
+func NewCabinInventoryRepository(db *gorm.DB, rdb *redis.Client, logger ...*zap.Logger) *CabinInventoryRepository {
+	log := zap.NewNop()
+	if len(logger) > 0 && logger[0] != nil {
+		log = logger[0]
+	}
+	return &CabinInventoryRepository{db: db, rdb: rdb, logger: log}
 }
 
-// Create inserts a new cabin inventory record.
+// rollbackRedis attempts to undo a Redis counter change and logs if it fails (R133).
+func (r *CabinInventoryRepository) rollbackRedis(ctx context.Context, key string, delta int64) {
+	if _, err := r.rdb.IncrBy(ctx, key, delta).Result(); err != nil {
+		r.logger.Warn("redis rollback failed: cabin inventory counter may drift",
+			zap.String("key", key),
+			zap.Int64("delta", delta),
+			zap.Error(err),
+		)
+	}
+}
 func (r *CabinInventoryRepository) Create(inv *model.CabinInventory) error {
 	return r.db.Create(inv).Error
 }
@@ -69,7 +85,7 @@ func (r *CabinInventoryRepository) ReserveAtomic(ctx context.Context, tenantID, 
 	inv, err := r.FindBySailingAndCategory(tenantID, sailingID, cabinCategoryID)
 	if err != nil {
 		// Rollback Redis on DB error
-		r.rdb.IncrBy(ctx, key, int64(-count))
+		r.rollbackRedis(ctx, key, -int64(count))
 		return fmt.Errorf("find inventory: %w", err)
 	}
 
@@ -79,7 +95,7 @@ func (r *CabinInventoryRepository) ReserveAtomic(ctx context.Context, tenantID, 
 	// Simpler approach: check DB available_count >= count
 	if inv.AvailableCount < count {
 		// Rollback Redis
-		r.rdb.IncrBy(ctx, key, int64(-count))
+		r.rollbackRedis(ctx, key, -int64(count))
 		return fmt.Errorf("insufficient inventory: available=%d, requested=%d", inv.AvailableCount, count)
 	}
 
@@ -94,13 +110,13 @@ func (r *CabinInventoryRepository) ReserveAtomic(ctx context.Context, tenantID, 
 
 	if result.Error != nil {
 		// Rollback Redis
-		r.rdb.IncrBy(ctx, key, int64(-count))
+		r.rollbackRedis(ctx, key, -int64(count))
 		return fmt.Errorf("update inventory: %w", result.Error)
 	}
 
 	if result.RowsAffected == 0 {
 		// Rollback Redis
-		r.rdb.IncrBy(ctx, key, int64(-count))
+		r.rollbackRedis(ctx, key, -int64(count))
 		return fmt.Errorf("insufficient inventory (concurrent): available for sailing=%d, category=%d", sailingID, cabinCategoryID)
 	}
 
@@ -162,7 +178,7 @@ func (r *CabinInventoryRepository) ConfirmSale(tenantID, sailingID, cabinCategor
 	// Clean up Redis counter
 	ctx := context.Background()
 	key := fmt.Sprintf(model.RedisKeyCabinReserved, tenantID, sailingID, cabinCategoryID)
-	r.rdb.IncrBy(ctx, key, int64(-count))
+	r.rollbackRedis(ctx, key, -int64(count))
 
 	return nil
 }

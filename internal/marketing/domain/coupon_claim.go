@@ -19,8 +19,8 @@ const (
 type CouponClaim struct {
 	ID         int64      `gorm:"primaryKey;autoIncrement" json:"id"`
 	TenantID   int64      `gorm:"column:tenant_id;not null" json:"tenant_id"`
-	CouponID   int64      `gorm:"column:coupon_id;not null;uniqueIndex:idx_coupon_claim_coupon" json:"coupon_id"`
-	UserID     int64      `gorm:"column:user_id;not null;index:idx_coupon_claim_user" json:"user_id"`
+	CouponID   int64      `gorm:"column:coupon_id;not null;index:idx_coupon_claim_coupon_user" json:"coupon_id"`
+	UserID     int64      `gorm:"column:user_id;not null;index:idx_coupon_claim_coupon_user" json:"user_id"`
 	DeviceID   string     `gorm:"column:device_id;size:64" json:"device_id,omitempty"`
 	Status     string     `gorm:"column:status;size:20;not null;default:available;index:idx_coupon_claim_user" json:"status"`
 	OrderID    *int64     `gorm:"column:order_id" json:"order_id,omitempty"`

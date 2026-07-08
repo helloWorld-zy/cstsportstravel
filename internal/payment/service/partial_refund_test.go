@@ -46,9 +46,7 @@ CREATE TABLE user_account (
     sms_code TEXT,
     sms_code_expires_at DATETIME,
     sms_send_count_today INTEGER NOT NULL DEFAULT 0,
-    login_fail_count INTEGER NOT NULL DEFAULT 0,
-    locked_until DATETIME,
-    last_login DATETIME,
+    last_login_at DATETIME,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -92,6 +90,7 @@ CREATE TABLE product (
 );
 CREATE TABLE category (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    code TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL,
     parent_id INTEGER,
     icon_url TEXT,

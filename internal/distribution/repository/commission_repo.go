@@ -24,20 +24,20 @@ func (r *CommissionRepository) Create(c *domain.CommissionDetail) error {
 	return r.db.Create(c).Error
 }
 
-// FindByID returns a commission detail by ID.
-func (r *CommissionRepository) FindByID(id int64) (*domain.CommissionDetail, error) {
+// FindByID returns a commission detail by ID with tenant isolation.
+func (r *CommissionRepository) FindByID(tenantID, id int64) (*domain.CommissionDetail, error) {
 	var c domain.CommissionDetail
-	err := r.db.Where("id = ?", id).First(&c).Error
+	err := r.db.Where("tenant_id = ? AND id = ?", tenantID, id).First(&c).Error
 	if err != nil {
 		return nil, err
 	}
 	return &c, nil
 }
 
-// FindByOrderID returns all commission details for an order.
-func (r *CommissionRepository) FindByOrderID(orderID int64) ([]domain.CommissionDetail, error) {
+// FindByOrderID returns all commission details for an order with tenant isolation.
+func (r *CommissionRepository) FindByOrderID(tenantID, orderID int64) ([]domain.CommissionDetail, error) {
 	var details []domain.CommissionDetail
-	err := r.db.Where("order_id = ?", orderID).Find(&details).Error
+	err := r.db.Where("tenant_id = ? AND order_id = ?", tenantID, orderID).Find(&details).Error
 	return details, err
 }
 
@@ -48,12 +48,12 @@ func (r *CommissionRepository) FindByOrderIDAndTenant(orderID, tenantID int64) (
 	return details, err
 }
 
-// FindByDistributorID returns commission details for a distributor with pagination.
-func (r *CommissionRepository) FindByDistributorID(distributorID int64, status string, page, pageSize int) ([]domain.CommissionDetail, int64, error) {
+// FindByDistributorID returns commission details for a distributor with pagination and tenant isolation.
+func (r *CommissionRepository) FindByDistributorID(tenantID, distributorID int64, status string, page, pageSize int) ([]domain.CommissionDetail, int64, error) {
 	var details []domain.CommissionDetail
 	var total int64
 
-	query := r.db.Model(&domain.CommissionDetail{}).Where("distributor_id = ?", distributorID)
+	query := r.db.Model(&domain.CommissionDetail{}).Where("tenant_id = ? AND distributor_id = ?", tenantID, distributorID)
 	if status != "" {
 		query = query.Where("status = ?", status)
 	}
@@ -67,28 +67,32 @@ func (r *CommissionRepository) FindByDistributorID(distributorID int64, status s
 	return details, total, err
 }
 
-// FindWithdrawable returns withdrawable commission details for a distributor.
-func (r *CommissionRepository) FindWithdrawable(distributorID int64) ([]domain.CommissionDetail, error) {
+// FindWithdrawable returns withdrawable commission details for a distributor with tenant isolation.
+func (r *CommissionRepository) FindWithdrawable(tenantID, distributorID int64) ([]domain.CommissionDetail, error) {
 	var details []domain.CommissionDetail
-	err := r.db.Where("distributor_id = ? AND status = ?", distributorID, domain.CommissionStatusWithdrawable).
+	err := r.db.Where("tenant_id = ? AND distributor_id = ? AND status = ?", tenantID, distributorID, domain.CommissionStatusWithdrawable).
 		Order("created_at ASC").
 		Find(&details).Error
 	return details, err
 }
 
 // FindFrozenDue returns frozen commissions whose freeze period has expired.
-func (r *CommissionRepository) FindFrozenDue(batchSize int) ([]domain.CommissionDetail, error) {
+// If tenantID is 0, all tenants are scanned.
+func (r *CommissionRepository) FindFrozenDue(tenantID int64, batchSize int) ([]domain.CommissionDetail, error) {
 	var details []domain.CommissionDetail
-	err := r.db.Where("status = ? AND frozen_until <= ?", domain.CommissionStatusFrozen, time.Now()).
-		Limit(batchSize).
+	query := r.db.Where("status = ? AND frozen_until <= ?", domain.CommissionStatusFrozen, time.Now())
+	if tenantID != 0 {
+		query = query.Where("tenant_id = ?", tenantID)
+	}
+	err := query.Limit(batchSize).
 		Order("frozen_until ASC").
 		Find(&details).Error
 	return details, err
 }
 
-// UpdateStatus updates the commission status with transition validation.
-func (r *CommissionRepository) UpdateStatus(id int64, targetStatus string) error {
-	commission, err := r.FindByID(id)
+// UpdateStatus updates the commission status with transition validation and tenant isolation.
+func (r *CommissionRepository) UpdateStatus(tenantID, id int64, targetStatus string) error {
+	commission, err := r.FindByID(tenantID, id)
 	if err != nil {
 		return err
 	}
@@ -115,12 +119,12 @@ func (r *CommissionRepository) UpdateStatus(id int64, targetStatus string) error
 	}
 
 	return r.db.Model(&domain.CommissionDetail{}).
-		Where("id = ?", id).
+		Where("tenant_id = ? AND id = ?", tenantID, id).
 		Updates(updates).Error
 }
 
-// BatchUpdateStatus updates multiple commission records' status.
-func (r *CommissionRepository) BatchUpdateStatus(ids []int64, targetStatus string) error {
+// BatchUpdateStatus updates multiple commission records' status with tenant isolation.
+func (r *CommissionRepository) BatchUpdateStatus(tenantID int64, ids []int64, targetStatus string) error {
 	updates := map[string]interface{}{
 		"status":     targetStatus,
 		"updated_at": time.Now(),
@@ -136,20 +140,20 @@ func (r *CommissionRepository) BatchUpdateStatus(ids []int64, targetStatus strin
 	}
 
 	return r.db.Model(&domain.CommissionDetail{}).
-		Where("id IN ?", ids).
+		Where("tenant_id = ? AND id IN ?", tenantID, ids).
 		Updates(updates).Error
 }
 
-// SumByStatus returns the sum of commission amounts by status for a distributor.
-func (r *CommissionRepository) SumByStatus(distributorID int64) (map[string]float64, error) {
+// SumByStatus returns the sum of commission amounts by status for a distributor with tenant isolation.
+func (r *CommissionRepository) SumByStatus(tenantID, distributorID int64) (map[string]int64, error) {
 	type StatusSum struct {
 		Status string
-		Total  float64
+		Total  int64
 	}
 	var results []StatusSum
 
 	err := r.db.Model(&domain.CommissionDetail{}).
-		Where("distributor_id = ? AND status != ?", distributorID, domain.CommissionStatusRecovered).
+		Where("tenant_id = ? AND distributor_id = ? AND status != ?", tenantID, distributorID, domain.CommissionStatusRecovered).
 		Select("status, COALESCE(SUM(commission_amount), 0) as total").
 		Group("status").
 		Find(&results).Error
@@ -157,7 +161,7 @@ func (r *CommissionRepository) SumByStatus(distributorID int64) (map[string]floa
 		return nil, err
 	}
 
-	sums := make(map[string]float64)
+	sums := make(map[string]int64)
 	for _, r := range results {
 		sums[r.Status] = r.Total
 	}
@@ -179,22 +183,26 @@ func (r *WithdrawalRepository) Create(w *domain.WithdrawalRecord) error {
 	return r.db.Create(w).Error
 }
 
-// FindByID returns a withdrawal record by ID.
-func (r *WithdrawalRepository) FindByID(id int64) (*domain.WithdrawalRecord, error) {
+// FindByID returns a withdrawal record by ID with tenant isolation.
+func (r *WithdrawalRepository) FindByID(tenantID, id int64) (*domain.WithdrawalRecord, error) {
 	var w domain.WithdrawalRecord
-	err := r.db.Where("id = ?", id).First(&w).Error
+	query := r.db.Where("id = ?", id)
+	if tenantID != 0 {
+		query = query.Where("tenant_id = ?", tenantID)
+	}
+	err := query.First(&w).Error
 	if err != nil {
 		return nil, err
 	}
 	return &w, nil
 }
 
-// FindByDistributorID returns withdrawal records for a distributor.
-func (r *WithdrawalRepository) FindByDistributorID(distributorID int64, status string, page, pageSize int) ([]domain.WithdrawalRecord, int64, error) {
+// FindByDistributorID returns withdrawal records for a distributor with tenant isolation.
+func (r *WithdrawalRepository) FindByDistributorID(tenantID, distributorID int64, status string, page, pageSize int) ([]domain.WithdrawalRecord, int64, error) {
 	var records []domain.WithdrawalRecord
 	var total int64
 
-	query := r.db.Model(&domain.WithdrawalRecord{}).Where("distributor_id = ?", distributorID)
+	query := r.db.Model(&domain.WithdrawalRecord{}).Where("tenant_id = ? AND distributor_id = ?", tenantID, distributorID)
 	if status != "" {
 		query = query.Where("status = ?", status)
 	}
@@ -244,9 +252,9 @@ func (r *WithdrawalRepository) ListAll(tenantID int64, status string, page, page
 	return records, total, err
 }
 
-// UpdateStatus updates the withdrawal status with transition validation.
-func (r *WithdrawalRepository) UpdateStatus(id int64, targetStatus string, reviewedBy *int64, rejectReason string) error {
-	withdrawal, err := r.FindByID(id)
+// UpdateStatus updates the withdrawal status with transition validation and tenant isolation.
+func (r *WithdrawalRepository) UpdateStatus(tenantID, id int64, targetStatus string, reviewedBy *int64, rejectReason string) error {
+	withdrawal, err := r.FindByID(tenantID, id)
 	if err != nil {
 		return err
 	}
@@ -272,9 +280,11 @@ func (r *WithdrawalRepository) UpdateStatus(id int64, targetStatus string, revie
 		updates["paid_at"] = now
 	}
 
-	return r.db.Model(&domain.WithdrawalRecord{}).
-		Where("id = ?", id).
-		Updates(updates).Error
+	query := r.db.Model(&domain.WithdrawalRecord{}).Where("id = ?", id)
+	if tenantID != 0 {
+		query = query.Where("tenant_id = ?", tenantID)
+	}
+	return query.Updates(updates).Error
 }
 
 // ListPendingReviewBefore returns pending withdrawal records whose review deadline is
@@ -292,14 +302,17 @@ func (r *WithdrawalRepository) ListPendingReviewBefore(tenantID int64, before ti
 }
 
 // GenerateWithdrawalNo generates a unique withdrawal number.
-func (r *WithdrawalRepository) GenerateWithdrawalNo() (string, error) {
+// If tenantID is provided, uniqueness is scoped to that tenant.
+func (r *WithdrawalRepository) GenerateWithdrawalNo(tenantID int64) (string, error) {
 	dateStr := time.Now().Format("20060102")
 	prefix := "WD-" + dateStr + "-"
 
+	query := r.db.Model(&domain.WithdrawalRecord{}).Where("withdrawal_no LIKE ?", prefix+"%")
+	if tenantID != 0 {
+		query = query.Where("tenant_id = ?", tenantID)
+	}
 	var count int64
-	err := r.db.Model(&domain.WithdrawalRecord{}).
-		Where("withdrawal_no LIKE ?", prefix+"%").
-		Count(&count).Error
+	err := query.Count(&count).Error
 	if err != nil {
 		return "", err
 	}

@@ -119,6 +119,43 @@ func TestCalculateRefund_NilMatch(t *testing.T) {
 	}
 }
 
+func TestMatchRuleWithDefault_FallbackToTemplate(t *testing.T) {
+	engine := NewCancellationEngine()
+	// Empty rules should fall back to the default template.
+	match := engine.MatchRuleWithDefault(nil, 10)
+	if match == nil {
+		t.Fatalf("expected default fallback match for empty rules, got nil")
+	}
+	if match.RefundPercentage != 75.00 {
+		t.Errorf("expected 75%%, got %.2f%%", match.RefundPercentage)
+	}
+}
+
+func TestMatchRuleWithDefault_CustomRulesTakePrecedence(t *testing.T) {
+	engine := NewCancellationEngine()
+	rules := []productmodel.RefundRule{
+		{DaysBeforeMin: 0, DaysBeforeMax: intPtr(30), RefundPercentage: 50.00},
+	}
+	match := engine.MatchRuleWithDefault(rules, 10)
+	if match == nil || match.RefundPercentage != 50.00 {
+		t.Errorf("expected custom rule 50%%, got %+v", match)
+	}
+}
+
+func TestCalculateRefundWithDefaultRules(t *testing.T) {
+	engine := NewCancellationEngine()
+	calc := engine.CalculateRefundWithDefaultRules(100000, nil, 10)
+	if calc.RefundAmount != 75000 {
+		t.Errorf("expected refund 75000, got %d", calc.RefundAmount)
+	}
+	if calc.MatchingRule == nil || calc.MatchingRule.RefundPercentage != 75.00 {
+		t.Errorf("expected matching default rule 75%%, got %+v", calc.MatchingRule)
+	}
+	if calc.DaysBefore != 10 {
+		t.Errorf("expected days before 10, got %d", calc.DaysBefore)
+	}
+}
+
 func TestCalculateDaysBeforeDeparture(t *testing.T) {
 	now := time.Now()
 

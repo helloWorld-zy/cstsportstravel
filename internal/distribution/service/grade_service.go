@@ -73,12 +73,12 @@ func (s *GradeService) CheckGrade(tenantID, distributorID int64) (*GradeCheckRes
 
 	// Count orders and amount in the review period
 	var orderCount int
-	var totalAmount float64
+	var totalAmountFen int64
 
 	err = s.db.Table("commission_detail").
 		Where("tenant_id = ? AND distributor_id = ? AND commission_level = 1 AND created_at >= ?", tenantID, distributorID, since).
 		Select("COUNT(DISTINCT order_id), COALESCE(SUM(order_actual_amount), 0)").
-		Row().Scan(&orderCount, &totalAmount)
+		Row().Scan(&orderCount, &totalAmountFen)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query distributor stats: %w", err)
 	}
@@ -95,13 +95,13 @@ func (s *GradeService) CheckGrade(tenantID, distributorID int64) (*GradeCheckRes
 		DistributorID: distributorID,
 		CurrentGrade:  distributor.Grade,
 		OrderCount:    orderCount,
-		TotalAmount:   totalAmount,
+		TotalAmount:   domain.FenToYuan(totalAmountFen),
 		HasViolations: violationCount > 0,
 	}
 
 	// Check upgrade conditions
 	if distributor.Grade == domain.DistributorGradeNormal {
-		if orderCount >= requirements.MinOrders && totalAmount >= requirements.MinAmount && !result.HasViolations {
+		if orderCount >= requirements.MinOrders && totalAmountFen >= domain.ToFen(requirements.MinAmount) && !result.HasViolations {
 			result.ShouldUpgrade = true
 		}
 	}
@@ -109,7 +109,7 @@ func (s *GradeService) CheckGrade(tenantID, distributorID int64) (*GradeCheckRes
 	// Check downgrade conditions for senior distributors
 	if distributor.Grade == domain.DistributorGradeSenior {
 		if distributor.GradeValidUntil != nil && time.Now().After(*distributor.GradeValidUntil) {
-			if orderCount < requirements.MinOrders || totalAmount < requirements.MinAmount || result.HasViolations {
+			if orderCount < requirements.MinOrders || totalAmountFen < domain.ToFen(requirements.MinAmount) || result.HasViolations {
 				result.ShouldDowngrade = true
 			}
 		}
@@ -134,7 +134,7 @@ func (s *GradeService) UpgradeToSenior(tenantID, distributorID int64) error {
 	distributor.GradeValidUntil = &validUntil
 	distributor.UpdatedAt = time.Now()
 
-	if err := s.distributorRepo.Update(distributor); err != nil {
+	if err := s.distributorRepo.Update(tenantID, distributor); err != nil {
 		return fmt.Errorf("failed to upgrade distributor: %w", err)
 	}
 
@@ -161,7 +161,7 @@ func (s *GradeService) DowngradeToNormal(tenantID, distributorID int64) error {
 	distributor.GradeValidUntil = nil
 	distributor.UpdatedAt = time.Now()
 
-	if err := s.distributorRepo.Update(distributor); err != nil {
+	if err := s.distributorRepo.Update(tenantID, distributor); err != nil {
 		return fmt.Errorf("failed to downgrade distributor: %w", err)
 	}
 

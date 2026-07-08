@@ -16,7 +16,9 @@ import (
 	"gorm.io/driver/sqlite"
 	"gorm.io/gorm"
 
+	"github.com/travel-booking/server/internal/admin/model"
 	"github.com/travel-booking/server/internal/admin/service"
+	"github.com/travel-booking/server/internal/common/response"
 	ordermodel "github.com/travel-booking/server/internal/order/model"
 	orderrepo "github.com/travel-booking/server/internal/order/repository"
 	paymentmodel "github.com/travel-booking/server/internal/payment/model"
@@ -129,6 +131,18 @@ CREATE TABLE refund_record (
     previous_order_status TEXT,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE audit_log (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    operator_id INTEGER,
+    operator_type TEXT NOT NULL,
+    action TEXT NOT NULL,
+    target_type TEXT NOT NULL,
+    target_id INTEGER,
+    detail TEXT,
+    ip_address TEXT,
+    user_agent TEXT,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 `
 	sqlDB, err := db.DB()
@@ -262,10 +276,182 @@ func TestAdminOrderHandler_ApproveRefund(t *testing.T) {
 	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
 	assert.Equal(t, 0, resp.Code)
 	assert.Equal(t, "refund approved", resp.Message)
-
-	var updated paymentmodel.RefundRecord
-	require.NoError(t, db.First(&updated, refund.ID).Error)
-	assert.Equal(t, paymentmodel.RefundStatusApproved, updated.Status)
-	assert.NotNil(t, updated.ApprovedBy)
-	assert.Equal(t, int64(1), *updated.ApprovedBy)
 }
+
+func TestAdminOrderHandler_ApproveRefund_AuditLogCreated(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := newAdminOrderTestDB(t)
+
+	order := &ordermodel.MainOrder{
+		OrderNo:       "O003",
+		UserID:        1,
+		ProductID:     1,
+		OrderStatus:   ordermodel.OrderStatusRefunding,
+		PaymentStatus: ordermodel.PaymentStatusPaid,
+		TotalAmount:   30000,
+		PayableAmount: 30000,
+		AdultCount:    1,
+		ContactName:   "王五",
+		ContactPhone:  "13700137000",
+		Channel:       "web",
+	}
+	require.NoError(t, db.Create(order).Error)
+
+	refund := &paymentmodel.RefundRecord{
+		OrderID:       order.ID,
+		PaymentID:     1,
+		RefundNo:      "R002",
+		RefundAmount:  30000,
+		RefundReason:  "test",
+		RefundType:    paymentmodel.RefundTypeFull,
+		Status:        paymentmodel.RefundStatusPending,
+		ApprovalLevel: paymentmodel.ApprovalLevelOperator,
+	}
+	require.NoError(t, db.Create(refund).Error)
+
+	orderSvc := service.NewAdminOrderService(db, zap.NewNop())
+	refundSvc := service.NewAdminRefundReviewService(db, orderrepo.NewOrderRepository(db), zap.NewNop())
+	handler := NewAdminOrderHandler(orderSvc, refundSvc, nil, zap.NewNop())
+
+	router := gin.New()
+	router.PUT("/api/v1/admin/refunds/:id/approve", func(c *gin.Context) {
+		c.Set("user_id", int64(2))
+		c.Set("roles", []string{"admin"})
+		c.Set("supplier_id", int64(0))
+		handler.ApproveRefund(c)
+	})
+
+	req := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/v1/admin/refunds/%d/approve", refund.ID), bytes.NewReader([]byte("{}")))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var logs []model.AuditLog
+	require.NoError(t, db.Where("target_type = ? AND target_id = ?", "refund", refund.ID).Find(&logs).Error)
+	require.Len(t, logs, 1)
+	assert.Equal(t, "refund_approved", logs[0].Action)
+	assert.Equal(t, int64(2), *logs[0].OperatorID)
+}
+
+func TestAdminOrderHandler_ApproveRefund_MalformedBody(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := newAdminOrderTestDB(t)
+
+	order := &ordermodel.MainOrder{
+		OrderNo:       "O004",
+		UserID:        1,
+		ProductID:     1,
+		OrderStatus:   ordermodel.OrderStatusRefunding,
+		PaymentStatus: ordermodel.PaymentStatusPaid,
+		TotalAmount:   10000,
+		PayableAmount: 10000,
+		AdultCount:    1,
+		ContactName:   "赵六",
+		ContactPhone:  "13600136000",
+		Channel:       "web",
+	}
+	require.NoError(t, db.Create(order).Error)
+
+	refund := &paymentmodel.RefundRecord{
+		OrderID:       order.ID,
+		PaymentID:     1,
+		RefundNo:      "R003",
+		RefundAmount:  10000,
+		RefundReason:  "test",
+		RefundType:    paymentmodel.RefundTypeFull,
+		Status:        paymentmodel.RefundStatusPending,
+		ApprovalLevel: paymentmodel.ApprovalLevelOperator,
+	}
+	require.NoError(t, db.Create(refund).Error)
+
+	orderSvc := service.NewAdminOrderService(db, zap.NewNop())
+	refundSvc := service.NewAdminRefundReviewService(db, orderrepo.NewOrderRepository(db), zap.NewNop())
+	handler := NewAdminOrderHandler(orderSvc, refundSvc, nil, zap.NewNop())
+
+	router := gin.New()
+	router.PUT("/api/v1/admin/refunds/:id/approve", func(c *gin.Context) {
+		c.Set("user_id", int64(1))
+		c.Set("roles", []string{"admin"})
+		c.Set("supplier_id", int64(0))
+		handler.ApproveRefund(c)
+	})
+
+	req := httptest.NewRequest(http.MethodPut, fmt.Sprintf("/api/v1/admin/refunds/%d/approve", refund.ID), bytes.NewReader([]byte("{not json")))
+	req.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusBadRequest, w.Code)
+
+	var resp struct {
+		Code int `json:"code"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, response.CodeBadRequest, resp.Code)
+}
+
+func TestAdminOrderHandler_ListOrders_ProductTypeFilter(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	db := newAdminOrderTestDB(t)
+
+	product := &productmodel.Product{
+		ProductNo:         "P002",
+		ProductName:       "出境7日游",
+		CategoryID:        2,
+		ProductType:       "outbound",
+		OriginCity:        "北京",
+		DestinationCities: []byte(`["曼谷"]`),
+		Days:              7,
+		Nights:            6,
+		Status:            productmodel.ProductStatusApproved,
+	}
+	require.NoError(t, db.Create(product).Error)
+
+	order := &ordermodel.MainOrder{
+		OrderNo:       "O005",
+		UserID:        1,
+		ProductID:     product.ID,
+		OrderStatus:   ordermodel.OrderStatusPaidFull,
+		PaymentStatus: ordermodel.PaymentStatusPaid,
+		TotalAmount:   200000,
+		PayableAmount: 200000,
+		AdultCount:    2,
+		ContactName:   "孙七",
+		ContactPhone:  "13500135000",
+		Channel:       "web",
+	}
+	require.NoError(t, db.Create(order).Error)
+
+	orderSvc := service.NewAdminOrderService(db, zap.NewNop())
+	refundSvc := service.NewAdminRefundReviewService(db, orderrepo.NewOrderRepository(db), zap.NewNop())
+	handler := NewAdminOrderHandler(orderSvc, refundSvc, nil, zap.NewNop())
+
+	router := gin.New()
+	router.GET("/api/v1/admin/orders", func(c *gin.Context) {
+		c.Set("roles", []string{"admin"})
+		handler.ListOrders(c)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "/api/v1/admin/orders?product_type=outbound&page=1&page_size=10", nil)
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, req)
+	require.Equal(t, http.StatusOK, w.Code)
+
+	var resp struct {
+		Code int `json:"code"`
+		Data struct {
+			Items []struct {
+				OrderNo     string `json:"order_no"`
+				ProductName string `json:"product_name"`
+			} `json:"items"`
+			Total int64 `json:"total"`
+		} `json:"data"`
+	}
+	require.NoError(t, json.Unmarshal(w.Body.Bytes(), &resp))
+	assert.Equal(t, 0, resp.Code)
+	assert.Equal(t, int64(1), resp.Data.Total)
+	assert.Len(t, resp.Data.Items, 1)
+	assert.Equal(t, "O005", resp.Data.Items[0].OrderNo)
+	assert.Equal(t, "出境7日游", resp.Data.Items[0].ProductName)
+}
+

@@ -79,7 +79,7 @@ type UserResponse struct {
 	RealNameStatus string `json:"real_name_status"`
 	MemberLevel    int    `json:"member_level"`
 	Status         string `json:"status"`
-	LastLogin      string `json:"last_login,omitempty"`
+	LastLoginAt    string `json:"last_login,omitempty"`
 	CreatedAt      string `json:"created_at"`
 }
 
@@ -323,8 +323,8 @@ func (s *UserService) toUserResponse(user *model.UserAccount) *UserResponse {
 		Status:         user.Status,
 		CreatedAt:      user.CreatedAt.Format(time.RFC3339),
 	}
-	if user.LastLogin != nil {
-		resp.LastLogin = user.LastLogin.Format(time.RFC3339)
+	if user.LastLoginAt != nil {
+		resp.LastLoginAt = user.LastLoginAt.Format(time.RFC3339)
 	}
 	return resp
 }

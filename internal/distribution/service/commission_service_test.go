@@ -63,14 +63,14 @@ CREATE TABLE commission_detail (
     order_id INTEGER NOT NULL,
     distributor_id INTEGER NOT NULL,
     commission_level INTEGER NOT NULL,
-    order_actual_amount REAL NOT NULL DEFAULT 0,
+    order_actual_amount INTEGER NOT NULL DEFAULT 0,
     commission_rate REAL NOT NULL DEFAULT 0,
-    commission_amount REAL NOT NULL DEFAULT 0,
+    commission_amount INTEGER NOT NULL DEFAULT 0,
     status TEXT NOT NULL DEFAULT 'pending',
     frozen_until DATETIME,
     settled_at DATETIME,
     withdrawn_at DATETIME,
-    recovered_amount REAL,
+    recovered_amount INTEGER,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -128,8 +128,8 @@ func TestCommissionService_CalculateCommission_Level1AndLevel2(t *testing.T) {
 	require.NotNil(t, result.Level1Commission)
 	require.NotNil(t, result.Level2Commission)
 
-	assert.Equal(t, int64(800), toFen(result.Level1Commission.CommissionAmount))
-	assert.Equal(t, int64(300), toFen(result.Level2Commission.CommissionAmount))
+	assert.Equal(t, int64(800), result.Level1Commission.CommissionAmount)
+	assert.Equal(t, int64(300), result.Level2Commission.CommissionAmount)
 	assert.Equal(t, domain.DistributorLevel1, result.Level1Commission.CommissionLevel)
 	assert.Equal(t, domain.DistributorLevel2, result.Level2Commission.CommissionLevel)
 }
@@ -155,7 +155,7 @@ func TestCommissionService_CalculateCommission_Level2Nil(t *testing.T) {
 	require.NoError(t, err)
 	require.NotNil(t, result.Level1Commission)
 	assert.Nil(t, result.Level2Commission)
-	assert.Equal(t, int64(250), toFen(result.Level1Commission.CommissionAmount))
+	assert.Equal(t, int64(250), result.Level1Commission.CommissionAmount)
 }
 
 func TestCommissionService_CalculateCommission_CapAt50Percent(t *testing.T) {
@@ -182,7 +182,7 @@ func TestCommissionService_CalculateCommission_CapAt50Percent(t *testing.T) {
 	require.NotNil(t, result.Level2Commission)
 
 	// 50% cap on 1000 fen = 500 fen total
-	assert.Equal(t, int64(500), toFen(result.Level1Commission.CommissionAmount+result.Level2Commission.CommissionAmount))
+	assert.Equal(t, int64(500), result.Level1Commission.CommissionAmount+result.Level2Commission.CommissionAmount)
 }
 
 func TestCommissionService_CalculateCommission_RoundsToFen(t *testing.T) {
@@ -205,7 +205,7 @@ func TestCommissionService_CalculateCommission_RoundsToFen(t *testing.T) {
 	result, err := svc.CalculateCommission(input)
 	require.NoError(t, err)
 	require.NotNil(t, result.Level1Commission)
-	assert.Equal(t, int64(3334), toFen(result.Level1Commission.CommissionAmount))
+	assert.Equal(t, int64(3334), result.Level1Commission.CommissionAmount)
 }
 
 func TestCommissionService_CalculateCommission_SeniorFreezeAcceleration(t *testing.T) {
@@ -360,9 +360,9 @@ func TestCommissionService_SaveCommission(t *testing.T) {
 			OrderID:           200,
 			DistributorID:     dist1.ID,
 			CommissionLevel:   domain.DistributorLevel1,
-			OrderActualAmount: 100,
+			OrderActualAmount: 10000,
 			CommissionRate:    5,
-			CommissionAmount:  5,
+			CommissionAmount:  500,
 			Status:            domain.CommissionStatusPending,
 			FrozenUntil:       &now,
 		},
@@ -371,9 +371,9 @@ func TestCommissionService_SaveCommission(t *testing.T) {
 			OrderID:           200,
 			DistributorID:     dist2.ID,
 			CommissionLevel:   domain.DistributorLevel2,
-			OrderActualAmount: 100,
+			OrderActualAmount: 10000,
 			CommissionRate:    3,
-			CommissionAmount:  3,
+			CommissionAmount:  300,
 			Status:            domain.CommissionStatusPending,
 			FrozenUntil:       &now,
 		},
@@ -381,11 +381,15 @@ func TestCommissionService_SaveCommission(t *testing.T) {
 
 	require.NoError(t, svc.SaveCommission(result))
 
-	commissions, err := commRepo.FindByOrderID(200)
+	commissions, err := commRepo.FindByOrderID(1, 200)
 	require.NoError(t, err)
 	assert.Len(t, commissions, 2)
 
 	dist1Updated, err := distRepo.FindByID(1, dist1.ID)
 	require.NoError(t, err)
 	assert.InDelta(t, 5.0, dist1Updated.TotalCommission, 0.001)
+
+	dist2Updated, err := distRepo.FindByID(1, dist2.ID)
+	require.NoError(t, err)
+	assert.InDelta(t, 3.0, dist2Updated.TotalCommission, 0.001)
 }

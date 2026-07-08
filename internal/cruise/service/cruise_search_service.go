@@ -205,17 +205,29 @@ func (s *CruiseSearchService) GetCalendar(tenantID, cruiseShipID int64) ([]Calen
 	}
 
 	var entries []CalendarEntry
+
+	// R134: Batch-load inventory for all sailings to avoid N+1 queries.
+	sailingIDs := make([]int64, 0, len(sailings))
 	for _, sl := range sailings {
-		// Get inventory status
-		var inventories []model.CabinInventory
-		s.db.Where("tenant_id = ? AND sailing_id = ?", tenantID, sl.ID).Find(&inventories)
+		sailingIDs = append(sailingIDs, sl.ID)
+	}
+	type invRow struct {
+		SailingID      int64
+		AvailableCount int
+	}
+	var invRows []invRow
+	s.db.Table("cabin_inventory").
+		Select("sailing_id, COALESCE(SUM(total_count - sold_count - reserved_count - maintenance_count), 0) AS available_count").
+		Where("tenant_id = ? AND sailing_id IN ?", tenantID, sailingIDs).
+		Group("sailing_id").
+		Scan(&invRows)
+	availableBySailing := make(map[int64]int, len(invRows))
+	for _, row := range invRows {
+		availableBySailing[row.SailingID] = row.AvailableCount
+	}
 
-		totalAvailable := 0
-		for _, inv := range inventories {
-			totalAvailable += inv.AvailableCount
-		}
-
-		stockStatus := model.GetStockStatus(totalAvailable)
+	for _, sl := range sailings {
+		stockStatus := model.GetStockStatus(availableBySailing[sl.ID])
 
 		entries = append(entries, CalendarEntry{
 			Date:            sl.DepartureDate.Format("2006-01-02"),

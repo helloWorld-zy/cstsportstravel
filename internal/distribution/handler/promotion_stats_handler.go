@@ -9,6 +9,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/travel-booking/server/internal/distribution/repository"
+	"github.com/travel-booking/server/internal/shared/middleware"
 )
 
 // PromotionStatsHandler handles promotion statistics operations.
@@ -37,8 +38,8 @@ func NewPromotionStatsHandler(
 // GetPromotionStats handles GET /api/v2/distributor/promotion-stats
 // PRD §8.5.2: 推广数据统计
 func (h *PromotionStatsHandler) GetPromotionStats(c *gin.Context) {
-	userID, _ := c.Get("user_id")
-	uid, _ := userID.(int64)
+	uid := middleware.GetUserID(c)
+	tenantID := middleware.GetTenantID(c)
 
 	period := c.DefaultQuery("period", "last7days")
 	page := c.DefaultQuery("page", "1")
@@ -48,7 +49,7 @@ func (h *PromotionStatsHandler) GetPromotionStats(c *gin.Context) {
 	fmt.Sscanf(page, "%d", &pageNum)
 	fmt.Sscanf(pageSize, "%d", &pageSizeNum)
 
-	distributor, err := h.distributorRepo.FindByUserID(uid)
+	distributor, err := h.distributorRepo.FindByUserID(tenantID, uid)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "Distributor not found"})

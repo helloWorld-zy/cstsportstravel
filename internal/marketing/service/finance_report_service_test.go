@@ -27,6 +27,7 @@ type mockFinanceReportRepository struct {
 	lastYearRevenue   map[string]int64
 	commission        []repository.DimensionCommissionRow
 	grossProfit       []repository.GrossProfitRow
+	grossProfitCost   map[string]int64
 	supplierBase      []domain.SupplierPerformance
 	supplierRatings   map[int64]float64
 	supplierFulfill   map[int64]float64
@@ -62,6 +63,10 @@ func (m *mockFinanceReportRepository) GetCommissionByDimension(ctx context.Conte
 
 func (m *mockFinanceReportRepository) GetGrossProfitByDimension(ctx context.Context, tenantID int64, dateFrom, dateTo time.Time, dimension string) ([]repository.GrossProfitRow, error) {
 	return m.grossProfit, nil
+}
+
+func (m *mockFinanceReportRepository) GetGrossProfitCostByDimension(ctx context.Context, tenantID int64, dateFrom, dateTo time.Time, dimension string) (map[string]int64, error) {
+	return m.grossProfitCost, nil
 }
 
 func (m *mockFinanceReportRepository) GetSupplierRating(ctx context.Context, tenantID int64, supplierID int64) (float64, error) {
@@ -111,9 +116,14 @@ func setupFinanceReportService() (*FinanceReportService, *mockFinanceReportRepos
 		},
 		commission: []repository.DimensionCommissionRow{
 			{Label: "tour", CommissionCents: 7000},
+			{Label: "Supplier A", CommissionCents: 5000},
 		},
 		grossProfit: []repository.GrossProfitRow{
 			{Label: "tour", RevenueCents: 250000},
+			{Label: "Supplier A", RevenueCents: 200000},
+		},
+		grossProfitCost: map[string]int64{
+			"Supplier A": 150000,
 		},
 		supplierBase: []domain.SupplierPerformance{
 			{SupplierID: 1, SupplierName: "Supplier A", OrderCount: 10, GMVCents: 250000},
@@ -184,6 +194,29 @@ func TestFinanceReportService_GetGrossProfit_NotAllZeros(t *testing.T) {
 		assert.NotZero(t, gp.RevenueCents, "revenue should not be zero")
 		assert.NotZero(t, gp.CostCents, "cost should not be zero")
 		assert.NotZero(t, gp.ProfitCents, "profit should not be zero")
+	}
+}
+
+func TestFinanceReportService_GetGrossProfit_RealCost(t *testing.T) {
+	svc, _ := setupFinanceReportService()
+	ctx := context.Background()
+
+	q := FinanceReportQuery{
+		TenantID:  1,
+		DateFrom:  mustDate("2026-01-01"),
+		DateTo:    mustDate("2026-01-31"),
+		Dimension: "supplier",
+	}
+	data, err := svc.GetGrossProfit(ctx, q)
+	require.NoError(t, err)
+	require.NotEmpty(t, data)
+
+	for _, gp := range data {
+		require.NotZero(t, gp.RevenueCents)
+		require.NotZero(t, gp.CostCents)
+		if gp.Label == "Supplier A" {
+			assert.Equal(t, int64(150000), gp.CostCents, "real settlement cost should be used")
+		}
 	}
 }
 

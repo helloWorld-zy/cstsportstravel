@@ -90,7 +90,7 @@ func setupExportTestDB(t *testing.T) *gorm.DB {
 		member_level INTEGER NOT NULL DEFAULT 1,
 		real_name_status TEXT NOT NULL DEFAULT 'unverified',
 		created_at DATETIME NOT NULL,
-		last_login DATETIME
+		last_login_at DATETIME
 	)`).Error
 	require.NoError(t, err)
 

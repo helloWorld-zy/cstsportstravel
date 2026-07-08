@@ -158,7 +158,7 @@ func (s *TrackingService) GetCookieExpiryDays() int {
 // ResolveDistributorFromCookie resolves a distributor from a cookie value.
 // This is the fallback tracking method when URL params are not present.
 func (s *TrackingService) ResolveDistributorFromCookie(distributorCode string) (*domain.Distributor, error) {
-	distributor, err := s.distributorRepo.FindByDistributorNo(distributorCode)
+	distributor, err := s.distributorRepo.FindByDistributorNo(0, distributorCode)
 	if err != nil {
 		return nil, fmt.Errorf("distributor not found for code %s: %w", distributorCode, err)
 	}

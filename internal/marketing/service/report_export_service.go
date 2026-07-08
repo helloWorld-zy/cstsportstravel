@@ -432,7 +432,7 @@ type userReportRow struct {
 	MemberLevel    int
 	RealNameStatus string
 	CreatedAt      time.Time
-	LastLogin      *time.Time
+	LastLoginAt    *time.Time
 }
 
 // generateUserReport generates a user analytics report file.
@@ -443,8 +443,8 @@ func (s *ReportExportService) generateUserReport(ctx context.Context, tenantID i
 	}
 
 	var rows []userReportRow
-	err = s.db.WithContext(ctx).Table("user_account").
-		Select("id, nickname, status, member_level, real_name_status, created_at, last_login").
+		err = s.db.WithContext(ctx).Table("user_account").
+		Select("id, nickname, status, member_level, real_name_status, created_at, last_login_at").
 		Where("created_at BETWEEN ? AND ?", dateFrom, dateTo.AddDate(0, 0, 1)).
 		Order("created_at DESC").
 		Scan(&rows).Error
@@ -464,8 +464,8 @@ func (s *ReportExportService) generateUserReport(ctx context.Context, tenantID i
 
 	for i, r := range rows {
 		lastLogin := ""
-		if r.LastLogin != nil {
-			lastLogin = r.LastLogin.Format("2006-01-02 15:04:05")
+		if r.LastLoginAt != nil {
+			lastLogin = r.LastLoginAt.Format("2006-01-02 15:04:05")
 		}
 		if err := writeExcelRow(f, sheet, i+2, []interface{}{r.ID, r.Nickname, r.Status, r.MemberLevel, r.RealNameStatus, r.CreatedAt.Format("2006-01-02 15:04:05"), lastLogin}); err != nil {
 			return "", err

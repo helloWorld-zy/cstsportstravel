@@ -3,6 +3,7 @@ package handler
 import (
 	"fmt"
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -11,6 +12,7 @@ import (
 
 	"github.com/travel-booking/server/internal/distribution/domain"
 	"github.com/travel-booking/server/internal/distribution/repository"
+	"github.com/travel-booking/server/internal/shared/middleware"
 )
 
 // AdminWithdrawalHandler handles admin withdrawal management operations.
@@ -77,8 +79,8 @@ type ProcessWithdrawalRequest struct {
 
 // ProcessWithdrawal handles POST /api/v2/admin/distribution/withdrawals/:id/process
 func (h *AdminWithdrawalHandler) ProcessWithdrawal(c *gin.Context) {
-	id := c.GetInt64("id")
-	if id == 0 {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
 		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "Invalid withdrawal ID"})
 		return
 	}
@@ -92,7 +94,8 @@ func (h *AdminWithdrawalHandler) ProcessWithdrawal(c *gin.Context) {
 	adminID, _ := c.Get("user_id")
 	aid, _ := adminID.(int64)
 
-	withdrawal, err := h.withdrawalRepo.FindByID(id)
+	tenantID := middleware.GetTenantID(c)
+	withdrawal, err := h.withdrawalRepo.FindByID(tenantID, id)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "Withdrawal not found"})
@@ -120,7 +123,7 @@ func (h *AdminWithdrawalHandler) ProcessWithdrawal(c *gin.Context) {
 		targetStatus = domain.WithdrawalStatusRejected
 	}
 
-	if err := h.withdrawalRepo.UpdateStatus(id, targetStatus, &aid, req.Reason); err != nil {
+	if err := h.withdrawalRepo.UpdateStatus(tenantID, id, targetStatus, &aid, req.Reason); err != nil {
 		h.logger.Error("failed to process withdrawal", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Internal server error"})
 		return
@@ -162,9 +165,10 @@ func (h *AdminWithdrawalHandler) BatchProcessWithdrawals(c *gin.Context) {
 	adminID, _ := c.Get("user_id")
 	aid, _ := adminID.(int64)
 
+	tenantID := middleware.GetTenantID(c)
 	processed := 0
 	for _, id := range req.IDs {
-		withdrawal, err := h.withdrawalRepo.FindByID(id)
+		withdrawal, err := h.withdrawalRepo.FindByID(tenantID, id)
 		if err != nil {
 			continue
 		}
@@ -173,7 +177,7 @@ func (h *AdminWithdrawalHandler) BatchProcessWithdrawals(c *gin.Context) {
 			continue
 		}
 
-		if err := h.withdrawalRepo.UpdateStatus(id, domain.WithdrawalStatusApproved, &aid, ""); err != nil {
+		if err := h.withdrawalRepo.UpdateStatus(tenantID, id, domain.WithdrawalStatusApproved, &aid, ""); err != nil {
 			h.logger.Error("failed to process withdrawal in batch", zap.Int64("id", id), zap.Error(err))
 			continue
 		}

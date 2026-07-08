@@ -94,12 +94,13 @@ func (m *MetricsMiddleware) Handler() gin.HandlerFunc {
 
 // BusinessMetrics holds Prometheus metric collectors for business-level tracking.
 type BusinessMetrics struct {
-	orderTotal        *prometheus.CounterVec
-	paymentSuccess    *prometheus.CounterVec
-	paymentFailure    *prometheus.CounterVec
-	paymentDuration   *prometheus.HistogramVec
-	refundTotal       *prometheus.CounterVec
-	activeConnections prometheus.Gauge
+	orderTotal         *prometheus.CounterVec
+	paymentSuccess     *prometheus.CounterVec
+	paymentFailure     *prometheus.CounterVec
+	paymentDuration    *prometheus.HistogramVec
+	refundTotal        *prometheus.CounterVec
+	homepageFallbacks  *prometheus.CounterVec
+	activeConnections  prometheus.Gauge
 }
 
 // NewBusinessMetrics creates and registers business metrics with the given registry.
@@ -154,6 +155,14 @@ func NewBusinessMetrics(registry *prometheus.Registry) *BusinessMetrics {
 			},
 			[]string{"reason"},
 		),
+		homepageFallbacks: prometheus.NewCounterVec(
+			prometheus.CounterOpts{
+				Namespace: "travel",
+				Name:      "homepage_fallbacks_total",
+				Help:      "Total number of homepage fallback content uses due to DB failure or empty results.",
+			},
+			[]string{"component"},
+		),
 		activeConnections: prometheus.NewGauge(
 			prometheus.GaugeOpts{
 				Namespace: "travel",
@@ -169,6 +178,7 @@ func NewBusinessMetrics(registry *prometheus.Registry) *BusinessMetrics {
 		bm.paymentFailure,
 		bm.paymentDuration,
 		bm.refundTotal,
+		bm.homepageFallbacks,
 		bm.activeConnections,
 	)
 
@@ -192,6 +202,11 @@ func (bm *BusinessMetrics) RecordPaymentResult(channel string, success bool) {
 // ObservePaymentDuration records the duration of a payment operation.
 func (bm *BusinessMetrics) ObservePaymentDuration(channel string, duration time.Duration) {
 	bm.paymentDuration.WithLabelValues(channel).Observe(duration.Seconds())
+}
+
+// IncHomepageFallback increments the homepage fallback counter for the given component.
+func (bm *BusinessMetrics) IncHomepageFallback(component string) {
+	bm.homepageFallbacks.WithLabelValues(component).Inc()
 }
 
 // IncRefundCount increments the refund counter for the given reason.

@@ -88,8 +88,8 @@ func (r *UserRepository) BindWechat(userID int64, openID, unionID string) error 
 	}).Error
 }
 
-// UpdateLastLogin updates the dedicated last_login timestamp.
+// UpdateLastLogin updates the dedicated last_login_at timestamp.
 func (r *UserRepository) UpdateLastLogin(userID int64, t time.Time) error {
 	return r.db.Model(&model.UserAccount{}).Where("id = ?", userID).
-		Update("last_login", t).Error
+		Update("last_login_at", t).Error
 }

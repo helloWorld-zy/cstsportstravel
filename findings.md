@@ -1,16 +1,16 @@
-# Findings
+# Round01 MEDIUM/LOW Fix Findings Log
 
-## Files already reviewed
-- `internal/product/repository/product_repo.go` — uses RLS session helper + explicit tenant_id WHERE; R072 sort uses correlated subquery already, but may not be efficient/portable; R074 departure_date filter present; needs tests.
-- `internal/product/service/search_sync_service.go` — hardcoded index `products`; no tenant_id; no async triggers; sync methods need per-tenant index.
-- `internal/product/handler/search_handler.go` — `buildMeiliFilter` uses fmt.Sprintf with user input strings; no tenant filter.
-- `internal/product/repository/search_fallback_repo.go` — sorts by `adult_price` but SELECT list does not include it; missing JOIN on departure_date.
-- `internal/product/service/product.go` — departure_date filter wired to repository; parseStringArray is local duplicate.
-- `internal/product/service/inventory.go` — two-phase lock logic present; needs concurrency tests.
-- `internal/shared/search/tenant_search.go` — has index naming helpers but no client integration.
+## Initial State
+- `go build ./...` succeeds (no compiler errors at start).
+- `internal/order/service/cancellation.go` falls back to 0% refund when `product.RefundRules` is empty.
+- Test files have weak assertions / single-branch coverage.
+- `migrations/003_create_orders.up.sql` has only `idx_sub_order_main` on sub_order.
+- `internal/order/service/refund.go:304` launches `go s.executeRefund(...)` with no persistence tracking.
+- `internal/common/router/router.go:420-422` test callback mock endpoint only gated by `Server.Mode == "test"`.
+- `internal/order/service/payment_callback.go` is unreferenced duplicate of canonical `internal/payment/service/payment.go` callback logic.
 
-## Open questions / needs more info
-- Exact migration file conventions and numbering scheme.
-- Whether an Asynq client/enqueue helper exists in the codebase.
-- Whether user domain currently has any tests or test DB setup.
-- Whether wechat/realname/user services currently compile (need to inspect).
+## Decisions
+- R124: Use default template only when product has no rules; keep 0% when product has rules but none match.
+- R128: Convert raw goroutine to Asynq persistent task; inject `*asynq.Client` into `RefundService` with a nil-safe fallback (logs warning and skips enqueue).
+- R129: Add `AuthRequired` + handler-level role/key check using existing `middleware.HasRole("admin")` and `X-Test-Key` against `r.Config.Signing.Secret`.
+- R163: Delete duplicate file; no references found.

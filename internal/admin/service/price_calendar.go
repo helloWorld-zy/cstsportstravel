@@ -32,8 +32,8 @@ func NewPriceCalendarService(productRepo *adminrepo.AdminProductRepository, logg
 
 // BatchPriceUpdateRequest is the request body for batch price update.
 type BatchPriceUpdateRequest struct {
-	Mode          string   `json:"mode" binding:"required,oneof=fixed percentage amount follow"`
-	TargetDates   []string `json:"target_dates" binding:"required,min=1"`
+	Mode           string   `json:"mode" binding:"required,oneof=fixed percentage amount follow formula"`
+	TargetDates    []string `json:"target_dates" binding:"required,min=1"`
 	AdultPrice    *int     `json:"adult_price"`
 	ChildPrice    *int     `json:"child_price"`
 	InfantPrice   *int     `json:"infant_price"`
@@ -41,6 +41,9 @@ type BatchPriceUpdateRequest struct {
 	Percentage    *float64 `json:"percentage"`
 	Amount        *int     `json:"amount"`
 	ReferenceDates []string `json:"reference_dates"`
+	// R119: formula pricing fields. Formula is applied as price * multiplier + offset.
+	FormulaMultiplier *float64 `json:"formula_multiplier"`
+	FormulaOffset     *int     `json:"formula_offset"`
 }
 
 // BatchPriceUpdateResponse is the response for batch price update.
@@ -189,6 +192,21 @@ func (s *PriceCalendarService) BatchUpdatePrices(productID int64, req BatchPrice
 				d.SingleSupplement = 0
 			}
 
+		case "formula":
+			// R119: formula mode applies multiplier + offset to each price component.
+			multiplier := 1.0
+			offset := 0
+			if req.FormulaMultiplier != nil {
+				multiplier = *req.FormulaMultiplier
+			}
+			if req.FormulaOffset != nil {
+				offset = *req.FormulaOffset
+			}
+			d.AdultPrice = applyFormula(d.AdultPrice, multiplier, offset)
+			d.ChildPrice = applyFormula(d.ChildPrice, multiplier, offset)
+			d.InfantPrice = applyFormula(d.InfantPrice, multiplier, offset)
+			d.SingleSupplement = applyFormula(d.SingleSupplement, multiplier, offset)
+
 		case "follow":
 			d.AdultPrice = refAdultAvg
 			d.ChildPrice = refChildAvg
@@ -259,6 +277,11 @@ func (s *PriceCalendarService) GetPriceCalendar(productID int64, month string) (
 // applyPercentage applies a percentage multiplier to a price in cents.
 func applyPercentage(price int, multiplier float64) int {
 	return int(math.Round(float64(price) * multiplier))
+}
+
+// applyFormula applies a linear formula price * multiplier + offset, rounding to the nearest cent.
+func applyFormula(price int, multiplier float64, offset int) int {
+	return int(math.Round(float64(price)*multiplier)) + offset
 }
 
 // ParseDate parses a date string in YYYY-MM-DD format.

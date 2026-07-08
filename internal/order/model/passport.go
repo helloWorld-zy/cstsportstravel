@@ -2,8 +2,9 @@
 package model
 
 import (
-	"fmt"
 	"time"
+
+	"github.com/travel-booking/server/internal/shared/validation"
 )
 
 // PassportInfo represents a user's passport information for outbound travel.
@@ -39,17 +40,8 @@ const (
 )
 
 // ValidateExpiry checks if passport validity covers return date + required months.
-// Most countries require passport valid for at least 6 months after return date.
 func (p *PassportInfo) ValidateExpiry(returnDate time.Time, requiredMonths int) error {
-	minValidity := returnDate.AddDate(0, requiredMonths, 0)
-	if p.PassportExpiry.Before(minValidity) {
-		return fmt.Errorf("护照有效期不足：护照到期日 %s 不满足回程日期 %s 后 %d 个月的要求（至少需到 %s）",
-			p.PassportExpiry.Format("2006-01-02"),
-			returnDate.Format("2006-01-02"),
-			requiredMonths,
-			minValidity.Format("2006-01-02"))
-	}
-	return nil
+	return validation.PassportExpiryValid(p.PassportExpiry, returnDate, requiredMonths)
 }
 
 // OCRResult contains the result of passport OCR recognition.

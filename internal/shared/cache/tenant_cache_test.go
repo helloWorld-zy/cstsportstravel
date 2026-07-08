@@ -11,96 +11,63 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-func setupTenantCacheTest(t *testing.T) (*miniredis.Miniredis, *TenantCache) {
+func setupTenantCache(t *testing.T) (*TenantCache, *miniredis.Miniredis) {
 	s := miniredis.RunT(t)
 	rdb := redis.NewClient(&redis.Options{Addr: s.Addr()})
-	t.Cleanup(func() {
-		_ = rdb.Close()
-		s.Close()
-	})
-	return s, NewTenantCache(rdb)
+	t.Cleanup(func() { rdb.Close(); s.Close() })
+	return NewTenantCache(rdb), s
 }
 
 func TestTenantCache_Key(t *testing.T) {
-	_, tc := setupTenantCacheTest(t)
-
-	key := tc.Key(42, "coupon", "123:device:abc:claims")
-	assert.Equal(t, "tenant:42:coupon:123:device:abc:claims", key)
+	c, _ := setupTenantCache(t)
+	assert.Equal(t, "tenant:7:product:42", c.Key(7, "product", 42))
+	assert.Equal(t, "tenant:7:product:*", c.KeyPrefix(7, "product"))
 }
 
-func TestTenantCache_KeyPrefix(t *testing.T) {
-	_, tc := setupTenantCacheTest(t)
-
-	prefix := tc.KeyPrefix(7, "product")
-	assert.Equal(t, "tenant:7:product:*", prefix)
-}
-
-func TestTenantCache_SetGet(t *testing.T) {
-	_, tc := setupTenantCacheTest(t)
+func TestTenantCache_SetGetDelete(t *testing.T) {
+	c, _ := setupTenantCache(t)
 	ctx := context.Background()
 
-	require.NoError(t, tc.Set(ctx, 1, "user", 100, "alice", time.Minute))
-
-	val, err := tc.Get(ctx, 1, "user", 100)
+	require.NoError(t, c.Set(ctx, 7, "product", 42, "hello", time.Minute))
+	val, err := c.Get(ctx, 7, "product", 42)
 	require.NoError(t, err)
-	assert.Equal(t, "alice", val)
-}
+	assert.Equal(t, "hello", val)
 
-func TestTenantCache_Get_NotFound(t *testing.T) {
-	_, tc := setupTenantCacheTest(t)
-	ctx := context.Background()
-
-	_, err := tc.Get(ctx, 1, "user", 999)
-	assert.ErrorIs(t, err, redis.Nil)
-}
-
-func TestTenantCache_Delete(t *testing.T) {
-	_, tc := setupTenantCacheTest(t)
-	ctx := context.Background()
-
-	require.NoError(t, tc.Set(ctx, 1, "user", 100, "alice", time.Minute))
-	require.NoError(t, tc.Delete(ctx, 1, "user", 100))
-
-	_, err := tc.Get(ctx, 1, "user", 100)
-	assert.ErrorIs(t, err, redis.Nil)
+	require.NoError(t, c.Delete(ctx, 7, "product", 42))
+	_, err = c.Get(ctx, 7, "product", 42)
+	assert.Error(t, err)
 }
 
 func TestTenantCache_DeleteByTenant(t *testing.T) {
-	_, tc := setupTenantCacheTest(t)
+	c, _ := setupTenantCache(t)
 	ctx := context.Background()
 
-	require.NoError(t, tc.Set(ctx, 5, "user", 1, "a", time.Minute))
-	require.NoError(t, tc.Set(ctx, 5, "user", 2, "b", time.Minute))
-	require.NoError(t, tc.Set(ctx, 5, "config", 1, "c", time.Minute))
-	require.NoError(t, tc.Set(ctx, 6, "user", 1, "d", time.Minute))
+	require.NoError(t, c.Set(ctx, 7, "product", 1, "a", time.Minute))
+	require.NoError(t, c.Set(ctx, 7, "product", 2, "b", time.Minute))
+	require.NoError(t, c.Set(ctx, 8, "product", 1, "c", time.Minute))
 
-	require.NoError(t, tc.DeleteByTenant(ctx, 5, "user"))
+	require.NoError(t, c.DeleteByTenant(ctx, 7, "product"))
 
-	_, err := tc.Get(ctx, 5, "user", 1)
-	assert.ErrorIs(t, err, redis.Nil)
-	_, err = tc.Get(ctx, 5, "user", 2)
-	assert.ErrorIs(t, err, redis.Nil)
+	_, err := c.Get(ctx, 7, "product", 1)
+	assert.Error(t, err)
+	_, err = c.Get(ctx, 7, "product", 2)
+	assert.Error(t, err)
 
-	val, err := tc.Get(ctx, 5, "config", 1)
+	val, err := c.Get(ctx, 8, "product", 1)
 	require.NoError(t, err)
 	assert.Equal(t, "c", val)
-
-	val, err = tc.Get(ctx, 6, "user", 1)
-	require.NoError(t, err)
-	assert.Equal(t, "d", val)
 }
 
 func TestTenantCache_BrandConfig(t *testing.T) {
-	_, tc := setupTenantCacheTest(t)
+	c, _ := setupTenantCache(t)
 	ctx := context.Background()
 
-	require.NoError(t, tc.SetBrandConfig(ctx, 3, `{"name":"brand"}`))
-
-	val, err := tc.GetBrandConfig(ctx, 3)
+	require.NoError(t, c.SetBrandConfig(ctx, 7, "config"))
+	val, err := c.GetBrandConfig(ctx, 7)
 	require.NoError(t, err)
-	assert.Equal(t, `{"name":"brand"}`, val)
+	assert.Equal(t, "config", val)
 
-	require.NoError(t, tc.InvalidateBrandConfig(ctx, 3))
-	_, err = tc.GetBrandConfig(ctx, 3)
-	assert.ErrorIs(t, err, redis.Nil)
+	require.NoError(t, c.InvalidateBrandConfig(ctx, 7))
+	_, err = c.GetBrandConfig(ctx, 7)
+	assert.Error(t, err)
 }

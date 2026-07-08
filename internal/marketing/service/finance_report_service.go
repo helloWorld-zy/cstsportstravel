@@ -36,6 +36,7 @@ type FinanceReportRepository interface {
 	GetMonthlyRevenue(ctx context.Context, tenantID int64, dateFrom, dateTo time.Time) ([]repository.MonthlyRevenueRow, error)
 	GetLastYearMonthlyRevenue(ctx context.Context, tenantID int64, months []string) (map[string]int64, error)
 	GetCommissionByDimension(ctx context.Context, tenantID int64, dateFrom, dateTo time.Time, dimension string) ([]repository.DimensionCommissionRow, error)
+	GetGrossProfitCostByDimension(ctx context.Context, tenantID int64, dateFrom, dateTo time.Time, dimension string) (map[string]int64, error)
 	GetGrossProfitByDimension(ctx context.Context, tenantID int64, dateFrom, dateTo time.Time, dimension string) ([]repository.GrossProfitRow, error)
 	GetSupplierRating(ctx context.Context, tenantID int64, supplierID int64) (float64, error)
 	GetSupplierFulfillRate(ctx context.Context, tenantID int64, supplierID int64, dateFrom, dateTo time.Time) (float64, error)
@@ -129,14 +130,26 @@ func (s *FinanceReportService) GetGrossProfit(ctx context.Context, q FinanceRepo
 		commissionByLabel[c.Label] += c.CommissionCents
 	}
 
+	// Try to fetch real supplier cost; fall back to estimate when unavailable.
+	costRows, err := s.repo.GetGrossProfitCostByDimension(ctx, q.TenantID, q.DateFrom, q.DateTo, q.Dimension)
+	if err != nil {
+		s.logger.Warn("failed to query gross profit cost", zap.Error(err))
+	}
+	costByLabel := make(map[string]int64)
+	for label, cost := range costRows {
+		costByLabel[label] += cost
+	}
+
 	results := make([]GrossProfitData, len(rows))
 	for i, row := range rows {
 		revenue := row.RevenueCents
-		// TODO: real cost data is not yet available; estimate cost from commission
-		// plus a 70% cost-of-goods rate. Replace with supplier settlement cost
-		// once the settlement domain exposes it to analytics.
 		commission := commissionByLabel[row.Label]
-		cost := commission + int64(float64(revenue)*0.70)
+		cost := costByLabel[row.Label]
+		if cost == 0 {
+			// Estimate cost from commission plus a 70% cost-of-goods rate when
+			// real settlement cost is not yet available.
+			cost = commission + int64(float64(revenue)*0.70)
+		}
 		profit := revenue - cost
 		margin := 0.0
 		if revenue > 0 {

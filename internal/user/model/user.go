@@ -22,9 +22,7 @@ type UserAccount struct {
 	SMSCode           string     `gorm:"column:sms_code;size:6" json:"-"`
 	SMSCodeExpiresAt  *time.Time `gorm:"column:sms_code_expires_at" json:"-"`
 	SMSSendCountToday int        `gorm:"column:sms_send_count_today;not null;default:0" json:"-"`
-	LoginFailCount    int        `gorm:"column:login_fail_count;not null;default:0" json:"-"`
-	LockedUntil       *time.Time `gorm:"column:locked_until" json:"-"`
-	LastLogin         *time.Time `gorm:"column:last_login" json:"last_login,omitempty"` // R111
+	LastLoginAt       *time.Time `gorm:"column:last_login_at" json:"last_login,omitempty"` // R111
 	CreatedAt         time.Time  `gorm:"column:created_at;not null;default:now()" json:"created_at"`
 	UpdatedAt         time.Time  `gorm:"column:updated_at;not null;default:now()" json:"updated_at"`
 }
