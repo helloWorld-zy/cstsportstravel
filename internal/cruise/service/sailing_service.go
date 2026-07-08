@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -9,7 +10,18 @@ import (
 
 	"github.com/travel-booking/server/internal/cruise/model"
 	"github.com/travel-booking/server/internal/cruise/repository"
+	ordermodel "github.com/travel-booking/server/internal/order/model"
 )
+
+// OrderQuerier lists orders associated with a product (e.g., sailing).
+type OrderQuerier interface {
+	FindByProductID(ctx context.Context, tenantID, productID int64) ([]ordermodel.MainOrder, error)
+}
+
+// RefundSubmitter submits a refund request for a cruise order.
+type RefundSubmitter interface {
+	SubmitRefund(tenantID int64, req SubmitRefundRequest) (*CruiseRefundRequest, error)
+}
 
 // SailingService provides business logic for sailing management.
 type SailingService struct {
@@ -18,6 +30,9 @@ type SailingService struct {
 	cabinPriceRepo *repository.CabinPriceRepository
 	invRepo        *repository.CabinInventoryRepository
 	shipRepo       *repository.CruiseShipRepository
+	orderRepo      OrderQuerier
+	refundSvc      RefundSubmitter
+	notifyFunc     func(tenantID, userID, orderID int64, sailing *model.Sailing)
 	logger         *zap.Logger
 }
 
@@ -28,6 +43,9 @@ func NewSailingService(
 	cabinPriceRepo *repository.CabinPriceRepository,
 	invRepo *repository.CabinInventoryRepository,
 	shipRepo *repository.CruiseShipRepository,
+	orderRepo OrderQuerier,
+	refundSvc RefundSubmitter,
+	notifyFunc func(tenantID, userID, orderID int64, sailing *model.Sailing),
 	logger *zap.Logger,
 ) *SailingService {
 	return &SailingService{
@@ -36,34 +54,37 @@ func NewSailingService(
 		cabinPriceRepo: cabinPriceRepo,
 		invRepo:        invRepo,
 		shipRepo:       shipRepo,
+		orderRepo:      orderRepo,
+		refundSvc:      refundSvc,
+		notifyFunc:     notifyFunc,
 		logger:         logger,
 	}
 }
 
 // CreateSailingRequest holds the request body for creating a sailing.
 type CreateSailingRequest struct {
-	CruiseShipID  int64                `json:"cruise_ship_id" binding:"required"`
-	SailingNumber string               `json:"sailing_number" binding:"required,max=20"`
-	RouteName     string               `json:"route_name" binding:"required,max=200"`
-	DepartureDate string               `json:"departure_date" binding:"required"` // YYYY-MM-DD
-	ReturnDate    string               `json:"return_date" binding:"required"`    // YYYY-MM-DD
-	DeparturePort string               `json:"departure_port" binding:"required,max=100"`
-	ArrivalPort   string               `json:"arrival_port" binding:"required,max=100"`
-	RouteMapURL   *string              `json:"route_map_url" binding:"omitempty,max=500"`
+	CruiseShipID  int64                     `json:"cruise_ship_id" binding:"required"`
+	SailingNumber string                    `json:"sailing_number" binding:"required,max=20"`
+	RouteName     string                    `json:"route_name" binding:"required,max=200"`
+	DepartureDate string                    `json:"departure_date" binding:"required"` // YYYY-MM-DD
+	ReturnDate    string                    `json:"return_date" binding:"required"`    // YYYY-MM-DD
+	DeparturePort string                    `json:"departure_port" binding:"required,max=100"`
+	ArrivalPort   string                    `json:"arrival_port" binding:"required,max=100"`
+	RouteMapURL   *string                   `json:"route_map_url" binding:"omitempty,max=500"`
 	PortsOfCall   []CreatePortOfCallRequest `json:"ports_of_call"`
 }
 
 // CreatePortOfCallRequest holds the request body for a port of call.
 type CreatePortOfCallRequest struct {
-	PortOrder     int     `json:"port_order" binding:"required,min=1"`
-	PortName      string  `json:"port_name" binding:"required,max=100"`
-	PortCode      *string `json:"port_code" binding:"omitempty,max=10"`
-	Country       string  `json:"country" binding:"required,max=50"`
-	ArrivalTime   string  `json:"arrival_time" binding:"required"`   // RFC3339
-	DepartureTime string  `json:"departure_time" binding:"required"` // RFC3339
+	PortOrder     int      `json:"port_order" binding:"required,min=1"`
+	PortName      string   `json:"port_name" binding:"required,max=100"`
+	PortCode      *string  `json:"port_code" binding:"omitempty,max=10"`
+	Country       string   `json:"country" binding:"required,max=50"`
+	ArrivalTime   string   `json:"arrival_time" binding:"required"`   // RFC3339
+	DepartureTime string   `json:"departure_time" binding:"required"` // RFC3339
 	StayHours     *float64 `json:"stay_hours"`
-	StopType      string  `json:"stop_type" binding:"required,oneof=sea_day port_day half_day"`
-	Timezone      *string `json:"timezone" binding:"omitempty,max=50"`
+	StopType      string   `json:"stop_type" binding:"required,oneof=sea_day port_day half_day"`
+	Timezone      *string  `json:"timezone" binding:"omitempty,max=50"`
 }
 
 // UpdateSailingRequest holds the request body for updating a sailing.
@@ -227,15 +248,62 @@ func (s *SailingService) TransitionStatus(tenantID, id int64, newStatus string) 
 		return fmt.Errorf("cannot transition from %s to %s", sailing.Status, newStatus)
 	}
 
-	// If cancelling, release all reserved inventory
+	// If cancelling, release all reserved inventory and process passenger refunds/notifications
 	if newStatus == model.SailingStatusCancelled {
 		if err := s.invRepo.ReleaseAllBySailing(tenantID, id); err != nil {
 			s.logger.Error("failed to release inventory on cancellation", zap.Error(err))
 			return fmt.Errorf("release inventory: %w", err)
 		}
+
+		if err := s.processCancellationImpact(tenantID, id, sailing); err != nil {
+			// Cancellation impact is best-effort: log the error but do not fail the sailing transition.
+			s.logger.Error("failed to process cancellation impact", zap.Error(err), zap.Int64("sailing_id", id))
+		}
 	}
 
 	return s.sailingRepo.UpdateStatus(tenantID, id, newStatus)
+}
+
+// processCancellationImpact refunds paid orders and notifies affected users when a sailing is cancelled.
+func (s *SailingService) processCancellationImpact(tenantID, sailingID int64, sailing *model.Sailing) error {
+	if s.orderRepo == nil || s.refundSvc == nil {
+		s.logger.Warn("order repository or refund service not configured, skipping cancellation impact",
+			zap.Int64("sailing_id", sailingID))
+		return nil
+	}
+
+	orders, err := s.orderRepo.FindByProductID(context.Background(), tenantID, sailingID)
+	if err != nil {
+		return fmt.Errorf("find orders for sailing: %w", err)
+	}
+
+	for _, order := range orders {
+		// Only process paid orders for refund.
+		if order.OrderStatus != ordermodel.OrderStatusPaidFull &&
+			order.OrderStatus != ordermodel.OrderStatusPendingTravel &&
+			order.OrderStatus != ordermodel.OrderStatusInTravel {
+			continue
+		}
+
+		if _, err := s.refundSvc.SubmitRefund(tenantID, SubmitRefundRequest{
+			OrderID:        order.ID,
+			SailingID:      sailingID,
+			OriginalAmount: order.PayableAmount,
+			Reason:         "航次取消，系统自动发起退款",
+		}); err != nil {
+			s.logger.Error("failed to submit refund for cancelled order",
+				zap.Int64("order_id", order.ID),
+				zap.Int64("sailing_id", sailingID),
+				zap.Error(err))
+			continue
+		}
+
+		if s.notifyFunc != nil {
+			s.notifyFunc(tenantID, order.UserID, order.ID, sailing)
+		}
+	}
+
+	return nil
 }
 
 // ReplacePortsOfCall replaces all ports of call for a sailing.

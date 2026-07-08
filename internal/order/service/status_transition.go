@@ -51,7 +51,7 @@ func (s *StatusTransitionService) TransitionToPendingTravel(ctx context.Context)
 
 	count := 0
 	for _, order := range orders {
-		if err := s.orderRepo.UpdateStatus(order.ID,
+		if err := s.orderRepo.UpdateStatus(ctx, order.TenantID, order.ID,
 			ordermodel.OrderStatusPaidFull,
 			ordermodel.OrderStatusPendingTravel,
 			"system", nil,
@@ -90,7 +90,7 @@ func (s *StatusTransitionService) TransitionToInTravel(ctx context.Context) (int
 	count := 0
 	for _, order := range orders {
 		now := time.Now()
-		if err := s.orderRepo.UpdateStatus(order.ID,
+		if err := s.orderRepo.UpdateStatus(ctx, order.TenantID, order.ID,
 			ordermodel.OrderStatusPendingTravel,
 			ordermodel.OrderStatusInTravel,
 			"system", nil,
@@ -129,7 +129,7 @@ func (s *StatusTransitionService) TransitionToCompleted(ctx context.Context) (in
 
 	count := 0
 	for _, order := range orders {
-		if err := s.orderRepo.UpdateStatus(order.ID,
+		if err := s.orderRepo.UpdateStatus(ctx, order.TenantID, order.ID,
 			ordermodel.OrderStatusInTravel,
 			ordermodel.OrderStatusCompleted,
 			"system", nil,

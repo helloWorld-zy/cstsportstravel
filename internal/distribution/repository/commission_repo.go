@@ -41,6 +41,13 @@ func (r *CommissionRepository) FindByOrderID(orderID int64) ([]domain.Commission
 	return details, err
 }
 
+// FindByOrderIDAndTenant returns all commission details for an order scoped to a tenant.
+func (r *CommissionRepository) FindByOrderIDAndTenant(orderID, tenantID int64) ([]domain.CommissionDetail, error) {
+	var details []domain.CommissionDetail
+	err := r.db.Where("order_id = ? AND tenant_id = ?", orderID, tenantID).Find(&details).Error
+	return details, err
+}
+
 // FindByDistributorID returns commission details for a distributor with pagination.
 func (r *CommissionRepository) FindByDistributorID(distributorID int64, status string, page, pageSize int) ([]domain.CommissionDetail, int64, error) {
 	var details []domain.CommissionDetail
@@ -268,6 +275,20 @@ func (r *WithdrawalRepository) UpdateStatus(id int64, targetStatus string, revie
 	return r.db.Model(&domain.WithdrawalRecord{}).
 		Where("id = ?", id).
 		Updates(updates).Error
+}
+
+// ListPendingReviewBefore returns pending withdrawal records whose review deadline is
+// approaching (deadline <= before) and have not yet been reviewed. If tenantID is
+// 0, all tenants are scanned.
+func (r *WithdrawalRepository) ListPendingReviewBefore(tenantID int64, before time.Time) ([]domain.WithdrawalRecord, error) {
+	var records []domain.WithdrawalRecord
+	query := r.db.Model(&domain.WithdrawalRecord{}).
+		Where("status = ? AND review_deadline IS NOT NULL AND review_deadline <= ?", domain.WithdrawalStatusPending, before)
+	if tenantID != 0 {
+		query = query.Where("tenant_id = ?", tenantID)
+	}
+	err := query.Order("review_deadline ASC").Find(&records).Error
+	return records, err
 }
 
 // GenerateWithdrawalNo generates a unique withdrawal number.

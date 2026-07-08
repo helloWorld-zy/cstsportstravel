@@ -12,6 +12,8 @@ import (
 
 	"github.com/travel-booking/server/internal/cruise/model"
 	"github.com/travel-booking/server/internal/cruise/repository"
+	ordermodel "github.com/travel-booking/server/internal/order/model"
+	orderrepo "github.com/travel-booking/server/internal/order/repository"
 )
 
 const (
@@ -25,11 +27,12 @@ const (
 // CabinInventoryService provides business logic for cabin inventory management.
 // Uses Redis atomic operations for reservation to prevent overselling.
 type CabinInventoryService struct {
-	invRepo    *repository.CabinInventoryRepository
-	sailRepo   *repository.SailingRepository
-	catRepo    *repository.CabinCategoryRepository
-	rdb        *redis.Client
-	logger     *zap.Logger
+	invRepo   *repository.CabinInventoryRepository
+	sailRepo  *repository.SailingRepository
+	catRepo   *repository.CabinCategoryRepository
+	orderRepo *orderrepo.OrderRepository
+	rdb       *redis.Client
+	logger    *zap.Logger
 }
 
 // NewCabinInventoryService creates a new CabinInventoryService.
@@ -37,15 +40,17 @@ func NewCabinInventoryService(
 	invRepo *repository.CabinInventoryRepository,
 	sailRepo *repository.SailingRepository,
 	catRepo *repository.CabinCategoryRepository,
+	orderRepo *orderrepo.OrderRepository,
 	rdb *redis.Client,
 	logger *zap.Logger,
 ) *CabinInventoryService {
 	return &CabinInventoryService{
-		invRepo:  invRepo,
-		sailRepo: sailRepo,
-		catRepo:  catRepo,
-		rdb:      rdb,
-		logger:   logger,
+		invRepo:   invRepo,
+		sailRepo:  sailRepo,
+		catRepo:   catRepo,
+		orderRepo: orderRepo,
+		rdb:       rdb,
+		logger:    logger,
 	}
 }
 
@@ -71,10 +76,12 @@ type ReserveRequest struct {
 
 // InventoryReleasePayload is the payload for the Asynq delayed task.
 type InventoryReleasePayload struct {
-	TenantID        int64 `json:"tenant_id"`
-	SailingID       int64 `json:"sailing_id"`
-	CabinCategoryID int64 `json:"cabin_category_id"`
-	Count           int   `json:"count"`
+	TenantID        int64     `json:"tenant_id"`
+	SailingID       int64     `json:"sailing_id"`
+	CabinCategoryID int64     `json:"cabin_category_id"`
+	Count           int       `json:"count"`
+	OrderID         int64     `json:"order_id"`
+	CreatedAt       time.Time `json:"created_at"`
 }
 
 // Create creates a new inventory record for a (sailing, cabin_category) combination.
@@ -101,12 +108,12 @@ func (s *CabinInventoryService) Create(tenantID int64, req CreateInventoryReques
 	}
 
 	inv := &model.CabinInventory{
-		TenantID:        tenantID,
-		SailingID:       req.SailingID,
-		CabinCategoryID: req.CabinCategoryID,
-		TotalCount:      req.TotalCount,
-		SoldCount:       0,
-		ReservedCount:   0,
+		TenantID:         tenantID,
+		SailingID:        req.SailingID,
+		CabinCategoryID:  req.CabinCategoryID,
+		TotalCount:       req.TotalCount,
+		SoldCount:        0,
+		ReservedCount:    0,
 		MaintenanceCount: 0,
 	}
 
@@ -214,14 +221,15 @@ func (s *CabinInventoryService) ReleaseAllBySailing(tenantID, sailingID int64) e
 // ScheduleRelease enqueues an Asynq delayed task for 30-minute auto-release.
 // This is called after a successful reservation.
 func (s *CabinInventoryService) ScheduleRelease(payload *InventoryReleasePayload) error {
-	// Store the release task info in Redis with TTL for Asynq to pick up
+	if payload.CreatedAt.IsZero() {
+		payload.CreatedAt = time.Now()
+	}
 	key := fmt.Sprintf("cabin:release_pending:%d:%d:%d", payload.TenantID, payload.SailingID, payload.CabinCategoryID)
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("marshal payload: %w", err)
 	}
 
-	// Store with 30-minute TTL as a safety net
 	ctx := context.Background()
 	if err := s.rdb.Set(ctx, key, data, ReservationTTL).Err(); err != nil {
 		return fmt.Errorf("store release task: %w", err)
@@ -265,26 +273,62 @@ func (s *CabinInventoryService) ProcessExpiredReservations(ctx context.Context) 
 				continue
 			}
 
-			// Release the reserved inventory
-			if err := s.invRepo.ReleaseAtomic(ctx, payload.TenantID, payload.SailingID, payload.CabinCategoryID, payload.Count); err != nil {
-				s.logger.Error("release inventory failed",
-					zap.Error(err),
-					zap.Int64("sailing_id", payload.SailingID),
-					zap.Int64("cabin_category_id", payload.CabinCategoryID),
-				)
-				continue
+			if payload.OrderID != 0 {
+				order, err := s.orderRepo.FindByIDBasic(context.Background(), 0, payload.OrderID)
+				if err == nil {
+					switch order.OrderStatus {
+					case ordermodel.OrderStatusPaidFull, ordermodel.OrderStatusPendingTravel, ordermodel.OrderStatusPaidDeposit:
+						if err := s.invRepo.ConfirmSale(payload.TenantID, payload.SailingID, payload.CabinCategoryID, payload.Count); err != nil {
+							s.logger.Error("confirm sale failed",
+								zap.Error(err),
+								zap.Int64("order_id", payload.OrderID),
+							)
+							continue
+						}
+						s.rdb.Del(ctx, key)
+						processed++
+						continue
+					case ordermodel.OrderStatusCancelled:
+						if err := s.invRepo.ReleaseAtomic(ctx, payload.TenantID, payload.SailingID, payload.CabinCategoryID, payload.Count); err != nil {
+							s.logger.Error("release inventory failed",
+								zap.Error(err),
+								zap.Int64("order_id", payload.OrderID),
+							)
+							continue
+						}
+						s.rdb.Del(ctx, key)
+						processed++
+						continue
+					case ordermodel.OrderStatusPendingPay:
+						if time.Since(order.CreatedAt) > ReservationTTL {
+							if err := s.invRepo.ReleaseAtomic(ctx, payload.TenantID, payload.SailingID, payload.CabinCategoryID, payload.Count); err != nil {
+								s.logger.Error("release inventory failed",
+									zap.Error(err),
+									zap.Int64("order_id", payload.OrderID),
+								)
+								continue
+							}
+							s.rdb.Del(ctx, key)
+							processed++
+						}
+						continue
+					}
+					continue
+				}
 			}
 
-			// Remove the key
-			s.rdb.Del(ctx, key)
-			processed++
-
-			s.logger.Info("expired reservation released",
-				zap.Int64("tenant_id", payload.TenantID),
-				zap.Int64("sailing_id", payload.SailingID),
-				zap.Int64("cabin_category_id", payload.CabinCategoryID),
-				zap.Int("count", payload.Count),
-			)
+			if time.Since(payload.CreatedAt) > ReservationTTL {
+				if err := s.invRepo.ReleaseAtomic(ctx, payload.TenantID, payload.SailingID, payload.CabinCategoryID, payload.Count); err != nil {
+					s.logger.Error("release inventory failed",
+						zap.Error(err),
+						zap.Int64("sailing_id", payload.SailingID),
+						zap.Int64("cabin_category_id", payload.CabinCategoryID),
+					)
+					continue
+				}
+				s.rdb.Del(ctx, key)
+				processed++
+			}
 		}
 
 		cursor = nextCursor

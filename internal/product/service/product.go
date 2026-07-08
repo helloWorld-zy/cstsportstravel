@@ -2,6 +2,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -45,19 +46,19 @@ func NewProductService(
 
 // ListProductsRequest holds query parameters for product listing.
 type ListProductsRequest struct {
-	Destination  string `form:"destination"`
-	Origin       string `form:"origin"`
-	DaysMin      *int   `form:"days_min"`
-	DaysMax      *int   `form:"days_max"`
-	PriceMin     *int   `form:"price_min"`
-	PriceMax     *int   `form:"price_max"`
-	DepartureDate string `form:"departure_date"`
-	CategoryID   *int64 `form:"category_id"`
-	ProductGrade string `form:"product_grade"`
-	Keyword      string `form:"keyword"`
-	Sort         string `form:"sort" binding:"omitempty,oneof=recommended price_asc price_desc satisfaction sales days_asc days_desc"`
-	Page         int    `form:"page" binding:"min=1"`
-	PageSize     int    `form:"page_size" binding:"min=1,max=100"`
+	Destination   string `form:"destination"`
+	Origin        string `form:"origin"`
+	DaysMin       *int   `form:"days_min"`
+	DaysMax       *int   `form:"days_max"`
+	PriceMin      *int   `form:"price_min"`
+	PriceMax      *int   `form:"price_max"`
+	DepartureDate string `form:"departure_date"` // R074
+	CategoryID    *int64 `form:"category_id"`
+	ProductGrade  string `form:"product_grade"`
+	Keyword       string `form:"keyword"`
+	Sort          string `form:"sort" binding:"omitempty,oneof=recommended price_asc price_desc satisfaction sales days_asc days_desc"`
+	Page          int    `form:"page" binding:"min=1"`
+	PageSize      int    `form:"page_size" binding:"min=1,max=100"`
 	// CHK011: Additional filter fields (PRD F-I-L06, F-I-L07, F-I-L09)
 	AccommodationStandard string `form:"accommodation_standard"`
 	ThemeTags             string `form:"theme_tags"`
@@ -151,7 +152,7 @@ type SearchSuggestResponse struct {
 // --- Service Methods ---
 
 // ListProducts returns a filtered, sorted, paginated product list.
-func (s *ProductService) ListProducts(req ListProductsRequest) (*PaginatedProductsResponse, error) {
+func (s *ProductService) ListProducts(ctx context.Context, tenantID int64, req ListProductsRequest) (*PaginatedProductsResponse, error) {
 	if req.Page < 1 {
 		req.Page = 1
 	}
@@ -169,6 +170,7 @@ func (s *ProductService) ListProducts(req ListProductsRequest) (*PaginatedProduc
 		CategoryID:   req.CategoryID,
 		ProductGrade: req.ProductGrade,
 		Keyword:      req.Keyword,
+		DepartureDate: req.DepartureDate,
 		// CHK011: Additional filter fields
 		AccommodationStandard: req.AccommodationStandard,
 		ThemeTags:             req.ThemeTags,
@@ -180,7 +182,7 @@ func (s *ProductService) ListProducts(req ListProductsRequest) (*PaginatedProduc
 		sort = repository.SortRecommended
 	}
 
-	products, total, err := s.productRepo.FindWithFilters(filter, sort, req.Page, req.PageSize)
+	products, total, err := s.productRepo.FindWithFilters(ctx, tenantID, filter, sort, req.Page, req.PageSize)
 	if err != nil {
 		return nil, fmt.Errorf("find products: %w", err)
 	}
@@ -200,22 +202,22 @@ func (s *ProductService) ListProducts(req ListProductsRequest) (*PaginatedProduc
 
 // GetProductDetail returns complete product information.
 // CHK054: Uses local cache (L3) for hot product data.
-func (s *ProductService) GetProductDetail(id int64) (*ProductDetailResponse, error) {
+func (s *ProductService) GetProductDetail(ctx context.Context, tenantID, id int64) (*ProductDetailResponse, error) {
 	// Check local cache first (L3)
-	cacheKey := fmt.Sprintf("product:detail:%d", id)
+	cacheKey := fmt.Sprintf("product:detail:%d:%d", tenantID, id)
 	if cached := s.localCache.Get(cacheKey); cached != nil {
 		if resp, ok := cached.(*ProductDetailResponse); ok {
 			return resp, nil
 		}
 	}
 
-	product, err := s.productRepo.FindByID(id)
+	product, err := s.productRepo.FindByID(ctx, tenantID, id)
 	if err != nil {
 		return nil, fmt.Errorf("find product: %w", err)
 	}
 
 	// Increment view count (best-effort)
-	go s.productRepo.IncrementViewCount(id)
+	go s.productRepo.IncrementViewCount(ctx, tenantID, id)
 
 	// Get min price from departures
 	minPrice := s.getMinPrice(product.DepartureDates)
@@ -254,7 +256,7 @@ func (s *ProductService) GetProductDetail(id int64) (*ProductDetailResponse, err
 	}
 
 	// Get review summary
-	reviewSummary, _ := s.reviewSvc.ListReviews(id, nil, 1, 1)
+	reviewSummary, _ := s.reviewSvc.ListReviews(product.ID, nil, 1, 1)
 
 	// Build destination cities
 	destCities := parseStringArray(product.DestinationCities)
@@ -298,7 +300,7 @@ func (s *ProductService) GetProductDetail(id int64) (*ProductDetailResponse, err
 }
 
 // GetDepartureCalendar returns departure dates for a product within a month range.
-func (s *ProductService) GetDepartureCalendar(productID int64, month string, months int) ([]DepartureCalendarResponse, error) {
+func (s *ProductService) GetDepartureCalendar(ctx context.Context, tenantID, productID int64, month string, months int) ([]DepartureCalendarResponse, error) {
 	startDate, err := time.Parse("2006-01", month)
 	if err != nil {
 		return nil, fmt.Errorf("invalid month format: %w", err)
@@ -309,7 +311,7 @@ func (s *ProductService) GetDepartureCalendar(productID int64, month string, mon
 	endDate := startDate.AddDate(0, months, 0)
 
 	// Load product with departures
-	product, err := s.productRepo.FindByID(productID)
+	product, err := s.productRepo.FindByID(ctx, tenantID, productID)
 	if err != nil {
 		return nil, fmt.Errorf("find product: %w", err)
 	}
@@ -345,8 +347,8 @@ func (s *ProductService) GetDepartureCalendar(productID int64, month string, mon
 }
 
 // GetItinerary returns the itinerary for a product.
-func (s *ProductService) GetItinerary(productID int64) ([]ItineraryDayResponse, error) {
-	product, err := s.productRepo.FindByID(productID)
+func (s *ProductService) GetItinerary(ctx context.Context, tenantID, productID int64) ([]ItineraryDayResponse, error) {
+	product, err := s.productRepo.FindByID(ctx, tenantID, productID)
 	if err != nil {
 		return nil, fmt.Errorf("find product: %w", err)
 	}
@@ -367,12 +369,12 @@ func (s *ProductService) GetItinerary(productID int64) ([]ItineraryDayResponse, 
 }
 
 // SearchAutocomplete returns search suggestions.
-func (s *ProductService) SearchAutocomplete(query string, limit int) ([]SearchSuggestResponse, error) {
+func (s *ProductService) SearchAutocomplete(ctx context.Context, tenantID int64, query string, limit int) ([]SearchSuggestResponse, error) {
 	if limit < 1 || limit > 20 {
 		limit = 10
 	}
 
-	names, err := s.productRepo.SearchSuggest(query, limit)
+	names, err := s.productRepo.SearchSuggest(ctx, tenantID, query, limit)
 	if err != nil {
 		return nil, fmt.Errorf("search suggest: %w", err)
 	}

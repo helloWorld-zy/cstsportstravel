@@ -50,15 +50,15 @@ func (h *CouponAnalyticsHandler) GetCouponAnalytics(c *gin.Context) {
 		return
 	}
 
-	// Count claims by status
+	// Count claims by status with tenant isolation
 	var claimedCount, usedCount int64
 
 	h.db.Model(&domain.CouponClaim{}).
-		Where("coupon_id = ? AND status != ?", id, domain.ClaimStatusVoided).
+		Where("tenant_id = ? AND coupon_id = ? AND status != ?", tid, id, domain.ClaimStatusVoided).
 		Count(&claimedCount)
 
 	h.db.Model(&domain.CouponClaim{}).
-		Where("coupon_id = ? AND status = ?", id, domain.ClaimStatusUsed).
+		Where("tenant_id = ? AND coupon_id = ? AND status = ?", tid, id, domain.ClaimStatusUsed).
 		Count(&usedCount)
 
 	// Calculate rates
@@ -74,7 +74,7 @@ func (h *CouponAnalyticsHandler) GetCouponAnalytics(c *gin.Context) {
 	// This is a simplified calculation - in production, join with order table
 	var gmvDriven float64
 	h.db.Model(&domain.CouponClaim{}).
-		Where("coupon_id = ? AND status = ? AND order_id IS NOT NULL", id, domain.ClaimStatusUsed).
+		Where("tenant_id = ? AND coupon_id = ? AND status = ? AND order_id IS NOT NULL", tid, id, domain.ClaimStatusUsed).
 		Joins("LEFT JOIN main_order ON coupon_claim.order_id = main_order.id").
 		Select("COALESCE(SUM(main_order.actual_amount), 0)").
 		Scan(&gmvDriven)

@@ -20,22 +20,22 @@ const (
 
 // CruiseRefundRequest represents a refund application for a cruise order.
 type CruiseRefundRequest struct {
-	ID              int64     `gorm:"primaryKey;autoIncrement" json:"id"`
-	TenantID        int64     `gorm:"column:tenant_id;not null;index:idx_cruise_refund_req_tenant" json:"tenant_id"`
-	OrderID         int64     `gorm:"column:order_id;not null" json:"order_id"`
-	SailingID       int64     `gorm:"column:sailing_id;not null" json:"sailing_id"`
-	RuleID          int64     `gorm:"column:rule_id;not null" json:"rule_id"`
-	OriginalAmount  int64     `gorm:"column:original_amount_cents;not null" json:"original_amount_cents"`
-	RefundAmount    int64     `gorm:"column:refund_amount_cents;not null" json:"refund_amount_cents"`
-	DeductedAmount  int64     `gorm:"column:deducted_amount_cents;not null" json:"deducted_amount_cents"`
-	RefundPercent   float64   `gorm:"column:refund_percentage;type:decimal(5,2);not null" json:"refund_percentage"`
-	Reason          string    `gorm:"column:reason;size:500" json:"reason"`
-	Status          string    `gorm:"column:status;size:20;not null;default:pending" json:"status"`
-	ReviewedBy      *int64    `gorm:"column:reviewed_by" json:"reviewed_by,omitempty"`
-	ReviewedAt      *time.Time `gorm:"column:reviewed_at" json:"reviewed_at,omitempty"`
-	ReviewComment   string    `gorm:"column:review_comment;size:500" json:"review_comment"`
-	CreatedAt       time.Time `gorm:"column:created_at;not null;default:now()" json:"created_at"`
-	UpdatedAt       time.Time `gorm:"column:updated_at;not null;default:now()" json:"updated_at"`
+	ID             int64      `gorm:"primaryKey;autoIncrement" json:"id"`
+	TenantID       int64      `gorm:"column:tenant_id;not null;index:idx_cruise_refund_req_tenant" json:"tenant_id"`
+	OrderID        int64      `gorm:"column:order_id;not null" json:"order_id"`
+	SailingID      int64      `gorm:"column:sailing_id;not null" json:"sailing_id"`
+	RuleID         int64      `gorm:"column:rule_id;not null" json:"rule_id"`
+	OriginalAmount int64      `gorm:"column:original_amount_cents;not null" json:"original_amount_cents"`
+	RefundAmount   int64      `gorm:"column:refund_amount_cents;not null" json:"refund_amount_cents"`
+	DeductedAmount int64      `gorm:"column:deducted_amount_cents;not null" json:"deducted_amount_cents"`
+	RefundPercent  float64    `gorm:"column:refund_percentage;type:decimal(5,2);not null" json:"refund_percentage"`
+	Reason         string     `gorm:"column:reason;size:500" json:"reason"`
+	Status         string     `gorm:"column:status;size:20;not null;default:pending" json:"status"`
+	ReviewedBy     *int64     `gorm:"column:reviewed_by" json:"reviewed_by,omitempty"`
+	ReviewedAt     *time.Time `gorm:"column:reviewed_at" json:"reviewed_at,omitempty"`
+	ReviewComment  string     `gorm:"column:review_comment;size:500" json:"review_comment"`
+	CreatedAt      time.Time  `gorm:"column:created_at;not null;default:now()" json:"created_at"`
+	UpdatedAt      time.Time  `gorm:"column:updated_at;not null;default:now()" json:"updated_at"`
 }
 
 // TableName overrides the table name.
@@ -45,10 +45,10 @@ func (CruiseRefundRequest) TableName() string {
 
 // SubmitRefundRequest holds the request body for submitting a refund application.
 type SubmitRefundRequest struct {
-	OrderID         int64  `json:"order_id" binding:"required"`
-	SailingID       int64  `json:"sailing_id" binding:"required"`
-	OriginalAmount  int64  `json:"original_amount_cents" binding:"required,min=1"`
-	Reason          string `json:"reason" binding:"max=500"`
+	OrderID        int64  `json:"order_id" binding:"required"`
+	SailingID      int64  `json:"sailing_id" binding:"required"`
+	OriginalAmount int64  `json:"original_amount_cents" binding:"required,min=1"`
+	Reason         string `json:"reason" binding:"max=500"`
 }
 
 // ReviewRefundRequest holds the request body for reviewing a refund application.
@@ -59,11 +59,11 @@ type ReviewRefundRequest struct {
 
 // CruiseRefundService provides business logic for cruise refund processing.
 type CruiseRefundService struct {
-	db            *gorm.DB
-	ruleSvc       *CruiseRefundRuleService
-	invRepo       *repository.CabinInventoryRepository
-	sailRepo      *repository.SailingRepository
-	logger        *zap.Logger
+	db       *gorm.DB
+	ruleSvc  *CruiseRefundRuleService
+	invRepo  *repository.CabinInventoryRepository
+	sailRepo *repository.SailingRepository
+	logger   *zap.Logger
 }
 
 // NewCruiseRefundService creates a new CruiseRefundService.

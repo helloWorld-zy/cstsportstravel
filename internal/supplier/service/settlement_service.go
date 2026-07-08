@@ -1,17 +1,37 @@
 package service
 
 import (
+	"context"
 	"fmt"
+	"math"
 	"time"
 
 	"go.uber.org/zap"
+	"gorm.io/gorm"
 
+	orderrepo "github.com/travel-booking/server/internal/order/repository"
+	paymentmodel "github.com/travel-booking/server/internal/payment/model"
+	paymentrepo "github.com/travel-booking/server/internal/payment/repository"
 	"github.com/travel-booking/server/internal/supplier/model"
 	"github.com/travel-booking/server/internal/supplier/repository"
 )
 
+// Settlement approval role constants.
+const (
+	ApproverRoleFinance  = "finance"
+	ApproverRoleDirector = "director"
+)
+
+// Settlement amount thresholds (yuan).
+const (
+	Tier1ThresholdYuan = 10000
+	Tier2ThresholdYuan = 50000
+)
+
+const fenPerYuan = 100
+
 // SettlementService implements the 5-step settlement flow.
-// Step 1: Auto-generate settlement statement PDF
+// Step 1: Auto-generate settlement statement
 // Step 2: Supplier 7-day review (confirm or dispute)
 // Step 3: Payment approval (tiered by amount)
 // Step 4: Execute bank transfer and upload voucher
@@ -19,6 +39,9 @@ import (
 type SettlementService struct {
 	settlementRepo *repository.SettlementRepository
 	supplierRepo   *repository.SupplierRepository
+	orderRepo      *orderrepo.OrderRepository
+	paymentRepo    *paymentrepo.PaymentRepository
+	db             *gorm.DB
 	logger         *zap.Logger
 }
 
@@ -26,11 +49,17 @@ type SettlementService struct {
 func NewSettlementService(
 	settlementRepo *repository.SettlementRepository,
 	supplierRepo *repository.SupplierRepository,
+	orderRepo *orderrepo.OrderRepository,
+	paymentRepo *paymentrepo.PaymentRepository,
+	db *gorm.DB,
 	logger *zap.Logger,
 ) *SettlementService {
 	return &SettlementService{
 		settlementRepo: settlementRepo,
 		supplierRepo:   supplierRepo,
+		orderRepo:      orderRepo,
+		paymentRepo:    paymentRepo,
+		db:             db,
 		logger:         logger,
 	}
 }
@@ -45,10 +74,10 @@ type GenerateSettlementRequest struct {
 
 // GenerateResult contains the result of settlement generation.
 type GenerateResult struct {
-	SettlementNo string  `json:"settlement_no"`
-	OrderCount   int     `json:"order_count"`
-	TotalAmount  float64 `json:"total_amount"`
-	PayableAmount float64 `json:"payable_amount"`
+	SettlementNo  string `json:"settlement_no"`
+	OrderCount    int    `json:"order_count"`
+	TotalAmount   int64  `json:"total_amount"`   // cents
+	PayableAmount int64  `json:"payable_amount"` // cents
 }
 
 // GenerateSettlement creates a new settlement statement (Step 1).
@@ -64,22 +93,43 @@ func (s *SettlementService) GenerateSettlement(req GenerateSettlementRequest) (*
 		return nil, fmt.Errorf("generate settlement number: %w", err)
 	}
 
-	// TODO: aggregate order data for the period
-	// TODO: calculate commissions, refunds, payable amount
-	// TODO: generate PDF
+	// Aggregate real order/refund data for the period (amounts in cents).
+	agg, err := s.aggregatePeriodData(req.TenantID, req.SupplierID, req.PeriodStart, req.PeriodEnd)
+	if err != nil {
+		return nil, fmt.Errorf("aggregate period data: %w", err)
+	}
 
+	// Determine supplier commission rate (platform commission rate) in basis points.
+	rateBps := int64(0)
+	if supplier.CommissionRate != nil {
+		rateBps = int64(math.Round(*supplier.CommissionRate * 100))
+	}
+
+	platformCommission := calcCommission(agg.OrderTotalAmountCents, rateBps)
+	refundCommissionDeduct := calcCommission(agg.RefundAmountCents, rateBps)
+	payableAmount := agg.OrderTotalAmountCents - agg.RefundAmountCents - platformCommission + refundCommissionDeduct
+	if payableAmount < 0 {
+		payableAmount = 0
+	}
+
+	now := time.Now()
+	reviewDeadline := now.Add(7 * 24 * time.Hour)
 	settlement := &model.SettlementStatement{
-		TenantID:           req.TenantID,
-		SettlementNo:       settlementNo,
-		SupplierID:         req.SupplierID,
-		PeriodStart:        req.PeriodStart,
-		PeriodEnd:          req.PeriodEnd,
-		OrderCount:         0,  // TODO: aggregate
-		OrderTotalAmount:   0,  // TODO: aggregate
-		RefundAmount:       0,  // TODO: aggregate
-		PlatformCommission: 0,  // TODO: calculate
-		PayableAmount:      0,  // TODO: calculate
-		Status:             model.SettlementStatusPending,
+		TenantID:               req.TenantID,
+		SettlementNo:           settlementNo,
+		SupplierID:             req.SupplierID,
+		PeriodStart:            req.PeriodStart,
+		PeriodEnd:              req.PeriodEnd,
+		OrderCount:             agg.OrderCount,
+		OrderTotalAmount:       agg.OrderTotalAmountCents,
+		RefundAmount:           agg.RefundAmountCents,
+		PlatformCommission:     platformCommission,
+		RefundCommissionDeduct: refundCommissionDeduct,
+		PayableAmount:          payableAmount,
+		Status:                 model.SettlementStatusPending,
+		ReviewDeadline:         &reviewDeadline,
+		CreatedAt:              now,
+		UpdatedAt:              now,
 	}
 
 	if err := s.settlementRepo.Create(settlement); err != nil {
@@ -89,6 +139,8 @@ func (s *SettlementService) GenerateSettlement(req GenerateSettlementRequest) (*
 	s.logger.Info("settlement generated",
 		zap.String("settlement_no", settlementNo),
 		zap.Int64("supplier_id", req.SupplierID),
+		zap.Int("order_count", settlement.OrderCount),
+		zap.Int64("payable_amount", settlement.PayableAmount),
 	)
 
 	return &GenerateResult{
@@ -97,6 +149,45 @@ func (s *SettlementService) GenerateSettlement(req GenerateSettlementRequest) (*
 		TotalAmount:   settlement.OrderTotalAmount,
 		PayableAmount: settlement.PayableAmount,
 	}, nil
+}
+
+// periodAggregation holds aggregated period data in integer cents.
+type periodAggregation struct {
+	OrderCount            int
+	OrderTotalAmountCents int64
+	RefundAmountCents     int64
+}
+
+// aggregatePeriodData aggregates order and refund data for a supplier in a period.
+func (s *SettlementService) aggregatePeriodData(tenantID, supplierID int64, periodStart, periodEnd time.Time) (*periodAggregation, error) {
+	ctx := context.Background()
+
+	agg, err := s.orderRepo.AggregateSupplierSettlementData(ctx, tenantID, supplierID, periodStart, periodEnd)
+	if err != nil {
+		return nil, fmt.Errorf("aggregate supplier orders: %w", err)
+	}
+
+	var refundAmountCents int64
+	if len(agg.OrderIDs) > 0 {
+		refundAmountCents, err = s.paymentRepo.SumRefundAmountByOrderIDs(ctx, tenantID, agg.OrderIDs, periodStart, periodEnd, []string{paymentmodel.RefundStatusSuccess})
+		if err != nil {
+			return nil, fmt.Errorf("aggregate refunds: %w", err)
+		}
+	}
+
+	return &periodAggregation{
+		OrderCount:            agg.OrderCount,
+		OrderTotalAmountCents: agg.OrderTotal,
+		RefundAmountCents:     refundAmountCents,
+	}, nil
+}
+
+// calcCommission computes the platform commission in cents from a basis-point rate.
+func calcCommission(amountCents, rateBps int64) int64 {
+	if amountCents == 0 || rateBps == 0 {
+		return 0
+	}
+	return (amountCents*rateBps + 5000) / 10000
 }
 
 // CheckPendingReviewTimeout checks for settlements pending review > 7 days.
@@ -119,8 +210,11 @@ func (s *SettlementService) CheckPendingReviewTimeout() error {
 }
 
 // ApprovePayment approves a confirmed settlement for payment (Step 3).
-// Tiered approval: ≤1万 财务专员, 1-5万 财务主管, >5万 总监联合审批.
-func (s *SettlementService) ApprovePayment(tenantID, settlementID, approverID int64) error {
+// Tiered approval thresholds (yuan):
+//   - amount < 1万: any valid approver
+//   - 1万 <= amount < 5万: requires finance (or director) role
+//   - amount >= 5万: requires director role
+func (s *SettlementService) ApprovePayment(tenantID, settlementID int64, approverID int64, approverRole string) error {
 	settlement, err := s.settlementRepo.FindByID(tenantID, settlementID)
 	if err != nil {
 		return err
@@ -130,13 +224,40 @@ func (s *SettlementService) ApprovePayment(tenantID, settlementID, approverID in
 		return fmt.Errorf("settlement must be confirmed before payment approval, current status: %s", settlement.Status)
 	}
 
+	if err := s.checkApprovalAuthority(settlement.PayableAmount, approverRole); err != nil {
+		return err
+	}
+
+	if !settlement.CanTransitionTo(model.SettlementStatusApproved) {
+		return fmt.Errorf("invalid status transition from %s to %s", settlement.Status, model.SettlementStatusApproved)
+	}
+
 	now := time.Now()
 	settlement.ApprovedBy = &approverID
 	settlement.ApprovedAt = &now
-
-	// TODO: check approval authority based on payable amount
+	settlement.Status = model.SettlementStatusApproved
 
 	return s.settlementRepo.Update(settlement)
+}
+
+// checkApprovalAuthority validates the approver role against the payable amount.
+func (s *SettlementService) checkApprovalAuthority(payableAmountCents int64, approverRole string) error {
+	if payableAmountCents < Tier1ThresholdYuan*fenPerYuan {
+		return nil
+	}
+	if payableAmountCents < Tier2ThresholdYuan*fenPerYuan {
+		if approverRole == "" {
+			return fmt.Errorf("amount >= %d yuan requires finance role approval", Tier1ThresholdYuan)
+		}
+		if approverRole != ApproverRoleFinance && approverRole != ApproverRoleDirector {
+			return fmt.Errorf("amount >= %d yuan requires finance or director role, got %s", Tier1ThresholdYuan, approverRole)
+		}
+		return nil
+	}
+	if approverRole != ApproverRoleDirector {
+		return fmt.Errorf("amount >= %d yuan requires director role, got %s", Tier2ThresholdYuan, approverRole)
+	}
+	return nil
 }
 
 // ExecutePayment records the bank transfer and uploads the voucher (Step 4).
@@ -146,14 +267,19 @@ func (s *SettlementService) ExecutePayment(tenantID, settlementID int64, voucher
 		return err
 	}
 
-	if settlement.Status != model.SettlementStatusConfirmed {
-		return fmt.Errorf("settlement must be confirmed before payment, current status: %s", settlement.Status)
+	if settlement.Status != model.SettlementStatusApproved {
+		return fmt.Errorf("settlement must be approved before payment execution, current status: %s", settlement.Status)
+	}
+
+	if settlement.ApprovedBy == nil || settlement.ApprovedAt == nil {
+		return fmt.Errorf("settlement must be approved before payment execution")
 	}
 
 	if err := s.settlementRepo.UpdateStatus(tenantID, settlementID, model.SettlementStatusPaid); err != nil {
 		return err
 	}
 
+	settlement.Status = model.SettlementStatusPaid
 	settlement.PaymentVoucherURL = voucherURL
 	now := time.Now()
 	settlement.PaidAt = &now

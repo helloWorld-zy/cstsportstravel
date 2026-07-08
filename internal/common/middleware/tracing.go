@@ -115,7 +115,7 @@ func InitTracing(cfg TracingConfig) (func(), error) {
 		resource.WithAttributes(
 			semconv.ServiceName(cfg.ServiceName),
 			semconv.ServiceVersion(cfg.ServiceVersion),
-			semconv.DeploymentEnvironmentName(cfg.Environment),
+			semconv.DeploymentEnvironment(cfg.Environment),
 		),
 	)
 	if err != nil {

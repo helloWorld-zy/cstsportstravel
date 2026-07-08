@@ -9,6 +9,7 @@ import (
 // PaymentTransaction represents a payment attempt.
 type PaymentTransaction struct {
 	ID               int64           `gorm:"primaryKey;autoIncrement" json:"id"`
+	TenantID         int64           `gorm:"column:tenant_id;not null;index" json:"tenant_id"`
 	OrderID          int64           `gorm:"column:order_id;not null;index:idx_payment_order" json:"order_id"`
 	PaymentNo        string          `gorm:"column:payment_no;size:30;uniqueIndex;not null" json:"payment_no"`
 	Channel          string          `gorm:"column:channel;size:20;not null;index:idx_payment_order" json:"channel"`
@@ -35,6 +36,7 @@ func (PaymentTransaction) TableName() string {
 // RefundRecord represents a refund request and execution.
 type RefundRecord struct {
 	ID              int64      `gorm:"primaryKey;autoIncrement" json:"id"`
+	TenantID        int64      `gorm:"column:tenant_id;not null;index" json:"tenant_id"`
 	OrderID         int64      `gorm:"column:order_id;not null;index" json:"order_id"`
 	PaymentID       int64      `gorm:"column:payment_id;not null" json:"payment_id"`
 	RefundNo        string     `gorm:"column:refund_no;size:30;uniqueIndex;not null" json:"refund_no"`
@@ -45,8 +47,9 @@ type RefundRecord struct {
 	ApprovalLevel   string     `gorm:"column:approval_level;size:30;not null" json:"approval_level"`
 	ApprovedBy      *int64     `gorm:"column:approved_by" json:"approved_by,omitempty"`
 	ApprovedAt      *time.Time `gorm:"column:approved_at" json:"approved_at,omitempty"`
-	ChannelRefundNo string     `gorm:"column:channel_refund_no;size:100" json:"channel_refund_no,omitempty"`
-	CompletedAt     *time.Time `gorm:"column:completed_at" json:"completed_at,omitempty"`
+	ChannelRefundNo     string     `gorm:"column:channel_refund_no;size:100" json:"channel_refund_no,omitempty"`
+	CompletedAt         *time.Time `gorm:"column:completed_at" json:"completed_at,omitempty"`
+	PreviousOrderStatus string     `gorm:"column:previous_order_status;size:30" json:"previous_order_status,omitempty"`
 	CreatedAt       time.Time  `gorm:"column:created_at;not null;default:now()" json:"created_at"`
 	UpdatedAt       time.Time  `gorm:"column:updated_at;not null;default:now()" json:"updated_at"`
 }

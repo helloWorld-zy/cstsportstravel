@@ -14,16 +14,20 @@ func TestVisaOrder_TableName(t *testing.T) {
 
 func TestVisaOrder_CanTransitionTo(t *testing.T) {
 	tests := []struct {
-		name   string
-		from   string
-		to     string
-		want   bool
+		name string
+		from string
+		to   string
+		want bool
 	}{
 		{"pending_submit → reviewing", VisaStatusPendingSubmit, VisaStatusReviewing, true},
 		{"pending_submit → submitted", VisaStatusPendingSubmit, VisaStatusSubmitted, false},
 		{"reviewing → submitted", VisaStatusReviewing, VisaStatusSubmitted, true},
 		{"reviewing → approved", VisaStatusReviewing, VisaStatusApproved, false},
 		{"reviewing → rejected", VisaStatusReviewing, VisaStatusRejected, true},
+		{"reviewing → materials_required", VisaStatusReviewing, VisaStatusMaterialsRequired, true},
+		{"materials_required → reviewing", VisaStatusMaterialsRequired, VisaStatusReviewing, true},
+		{"materials_required → rejected", VisaStatusMaterialsRequired, VisaStatusRejected, true},
+		{"materials_required → submitted", VisaStatusMaterialsRequired, VisaStatusSubmitted, false},
 		{"submitted → approved", VisaStatusSubmitted, VisaStatusApproved, true},
 		{"submitted → rejected", VisaStatusSubmitted, VisaStatusRejected, true},
 		{"approved → anything", VisaStatusApproved, VisaStatusPendingSubmit, false},
@@ -80,6 +84,56 @@ func TestVisaOrder_TransitionTo_Invalid(t *testing.T) {
 	}
 }
 
+func TestVisaOrder_TransitionTo_MaterialsRequiredLoop(t *testing.T) {
+	v := &VisaOrder{
+		ID:       1,
+		TenantID: 1,
+		Status:   VisaStatusReviewing,
+	}
+
+	// reviewing → materials_required
+	progress, err := v.TransitionTo(VisaStatusMaterialsRequired, 200, "缺少在职证明")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if v.Status != VisaStatusMaterialsRequired {
+		t.Errorf("expected status '%s', got '%s'", VisaStatusMaterialsRequired, v.Status)
+	}
+	if v.MaterialsRequiredAt == nil {
+		t.Error("expected materials_required_at to be set")
+	}
+	if progress.ToStatus != VisaStatusMaterialsRequired {
+		t.Errorf("expected to_status '%s', got '%s'", VisaStatusMaterialsRequired, progress.ToStatus)
+	}
+
+	// materials_required → reviewing
+	_, err = v.TransitionTo(VisaStatusReviewing, 100, "补件已提交")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if v.Status != VisaStatusReviewing {
+		t.Errorf("expected status '%s', got '%s'", VisaStatusReviewing, v.Status)
+	}
+
+	// reviewing → submitted
+	_, err = v.TransitionTo(VisaStatusSubmitted, 200, "材料审核通过，已送签")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if v.Status != VisaStatusSubmitted {
+		t.Errorf("expected status '%s', got '%s'", VisaStatusSubmitted, v.Status)
+	}
+
+	// submitted → approved
+	_, err = v.TransitionTo(VisaStatusApproved, 200, "审核通过")
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if v.Status != VisaStatusApproved {
+		t.Errorf("expected status '%s', got '%s'", VisaStatusApproved, v.Status)
+	}
+}
+
 func TestVisaStatusName(t *testing.T) {
 	tests := []struct {
 		status string
@@ -87,6 +141,7 @@ func TestVisaStatusName(t *testing.T) {
 	}{
 		{VisaStatusPendingSubmit, "待提交"},
 		{VisaStatusReviewing, "审核中"},
+		{VisaStatusMaterialsRequired, "需补件"},
 		{VisaStatusSubmitted, "已送签"},
 		{VisaStatusApproved, "已出签"},
 		{VisaStatusRejected, "已拒签"},

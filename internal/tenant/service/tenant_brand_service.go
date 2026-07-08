@@ -1,6 +1,7 @@
 package service
 
 import (
+	"encoding/json"
 	"fmt"
 
 	"go.uber.org/zap"
@@ -84,6 +85,18 @@ func (s *TenantBrandService) Update(tenantID int64, req UpdateBrandRequest, oper
 	if req.FontFamily != nil {
 		brand.FontFamily = req.FontFamily
 	}
+	if req.BannerConfig != nil {
+		brand.BannerConfig = marshalRawMessage(req.BannerConfig)
+	}
+	if req.RecommendationConfig != nil {
+		brand.RecommendationConfig = marshalRawMessage(req.RecommendationConfig)
+	}
+	if req.FooterConfig != nil {
+		brand.FooterConfig = marshalRawMessage(req.FooterConfig)
+	}
+	if req.MiniprogramTheme != nil {
+		brand.MiniprogramTheme = marshalRawMessage(req.MiniprogramTheme)
+	}
 
 	if err := s.brandRepo.Upsert(brand); err != nil {
 		return fmt.Errorf("save brand config: %w", err)
@@ -111,4 +124,13 @@ func (s *TenantBrandService) publishBrandUpdate(tenantID int64) {
 		zap.Int64("tenant_id", tenantID),
 		zap.String("subject", "tenant.brand.updated"),
 	)
+}
+
+// marshalRawMessage marshals a value to json.RawMessage, returning nil on error.
+func marshalRawMessage(v interface{}) json.RawMessage {
+	b, err := json.Marshal(v)
+	if err != nil {
+		return nil
+	}
+	return json.RawMessage(b)
 }

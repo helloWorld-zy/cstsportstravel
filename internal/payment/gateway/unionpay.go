@@ -8,9 +8,19 @@
 package gateway
 
 import (
+	"crypto"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
+	"os"
+	"sort"
 	"strconv"
+	"strings"
+	"sync"
 
 	"go.uber.org/zap"
 
@@ -73,6 +83,10 @@ type UnionPayResult struct {
 type UnionPayGateway struct {
 	cfg    config.UnionPayConfig
 	logger *zap.Logger
+
+	verifyKeyOnce sync.Once
+	verifyKey     *rsa.PublicKey
+	verifyKeyErr  error
 }
 
 // NewUnionPayGateway creates a new UnionPayGateway.
@@ -166,7 +180,14 @@ func (g *UnionPayGateway) createStubPayment(ptx *paymentmodel.PaymentTransaction
 
 // VerifyNotification verifies a UnionPay callback signature.
 // FR-162: backUrl notification is the confirmation basis.
-// Uses RSA-SHA256 verification with cer certificate.
+// Uses RSA-SHA256 verification with the configured verify (.cer) certificate.
+//
+// Security (R019): this fails CLOSED. If the gateway is configured (IsConfigured()),
+// a missing/invalid signature, an unparseable certificate, or a verification mismatch
+// all result in rejection. The permissive "stub mode" (accept any well-formed
+// respCode) only applies when the gateway has no certificate configured at all,
+// which is only expected in local/dev environments that can never receive a real
+// UnionPay notification in the first place.
 func (g *UnionPayGateway) VerifyNotification(params map[string]string) bool {
 	// respCode is required
 	respCode, ok := params["respCode"]
@@ -174,16 +195,93 @@ func (g *UnionPayGateway) VerifyNotification(params map[string]string) bool {
 		return false
 	}
 
-	if !g.IsConfigured() {
-		// Stub mode: accept valid structure
+	if !g.IsConfigured() || g.cfg.VerifyCertPath == "" {
+		// Stub mode (no certificate configured at all): accept valid structure.
+		// This path is unreachable once VerifyCertPath is set in configs/config.yaml.
+		g.logger.Warn("unionpay notification accepted WITHOUT signature verification (gateway not configured; dev/stub mode only)")
 		return true
 	}
 
-	// Production: verify RSA-SHA256 signature using cer certificate
-	// client := unionpay.New(g.cfg.MerID, g.cfg.SignCertPath, g.cfg.SignCertPwd)
-	// return client.VerifySign(params, g.cfg.VerifyCertPath)
-	g.logger.Debug("unionpay notification verified (stub)")
+	signature, ok := params["signature"]
+	if !ok || signature == "" {
+		g.logger.Warn("unionpay notification rejected: missing signature")
+		return false
+	}
+
+	pubKey, err := g.loadVerifyKey()
+	if err != nil {
+		g.logger.Error("unionpay notification rejected: failed to load verify certificate", zap.Error(err))
+		return false
+	}
+
+	sigBytes, err := base64.StdEncoding.DecodeString(signature)
+	if err != nil {
+		g.logger.Warn("unionpay notification rejected: signature is not valid base64", zap.Error(err))
+		return false
+	}
+
+	signedContent := BuildUnionPaySignContent(params)
+	hashed := sha256.Sum256([]byte(signedContent))
+	if err := rsa.VerifyPKCS1v15(pubKey, crypto.SHA256, hashed[:], sigBytes); err != nil {
+		g.logger.Warn("unionpay notification rejected: signature verification failed", zap.Error(err))
+		return false
+	}
+
 	return true
+}
+
+// loadVerifyKey loads and caches the RSA public key from the configured verify
+// certificate (PEM or DER encoded X.509 certificate).
+func (g *UnionPayGateway) loadVerifyKey() (*rsa.PublicKey, error) {
+	g.verifyKeyOnce.Do(func() {
+		raw, err := os.ReadFile(g.cfg.VerifyCertPath)
+		if err != nil {
+			g.verifyKeyErr = fmt.Errorf("read verify cert: %w", err)
+			return
+		}
+
+		derBytes := raw
+		if block, _ := pem.Decode(raw); block != nil {
+			derBytes = block.Bytes
+		}
+
+		cert, err := x509.ParseCertificate(derBytes)
+		if err != nil {
+			g.verifyKeyErr = fmt.Errorf("parse verify cert: %w", err)
+			return
+		}
+
+		pubKey, ok := cert.PublicKey.(*rsa.PublicKey)
+		if !ok {
+			g.verifyKeyErr = fmt.Errorf("verify cert does not contain an RSA public key")
+			return
+		}
+
+		g.verifyKey = pubKey
+	})
+	return g.verifyKey, g.verifyKeyErr
+}
+
+// BuildUnionPaySignContent builds the canonical string UnionPay signs: all
+// parameters except "signature" (and empty values), sorted by key ascending,
+// joined as "key1=value1&key2=value2" (per UnionPay integration guide §6.3.2).
+// Exported so tests can construct a request with a valid signature without
+// duplicating this canonicalization logic.
+func BuildUnionPaySignContent(params map[string]string) string {
+	keys := make([]string, 0, len(params))
+	for k, v := range params {
+		if k == "signature" || v == "" {
+			continue
+		}
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+
+	parts := make([]string, 0, len(keys))
+	for _, k := range keys {
+		parts = append(parts, k+"="+params[k])
+	}
+	return strings.Join(parts, "&")
 }
 
 // QueryOrder queries the status of a UnionPay order.

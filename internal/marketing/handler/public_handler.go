@@ -2,6 +2,7 @@
 package handler
 
 import (
+	"html"
 	"net/http"
 	"strconv"
 
@@ -116,9 +117,14 @@ func (h *PublicHandler) GetPublicCampaignPage(c *gin.Context) {
 		return
 	}
 
-	// Build SEO metadata from first banner component or page name
+	// Sanitize component props before returning to public clients.
+	for i := range page.Components {
+		page.Components[i].Props = domain.EscapeComponentStrings(page.Components[i].Props)
+	}
+
+	// Build SEO metadata from first banner component or page name.
 	seo := domain.CampaignPageSEO{
-		Title: page.Name,
+		Title: html.EscapeString(page.Name),
 	}
 	for _, comp := range page.Components {
 		if comp.Type == domain.ComponentTypeBanner {
@@ -126,14 +132,17 @@ func (h *PublicHandler) GetPublicCampaignPage(c *gin.Context) {
 				seo.Title = title
 			}
 			if imageURL, ok := comp.Props["image_url"].(string); ok {
-				seo.Image = imageURL
+				seo.Image = html.EscapeString(imageURL)
+			}
+			if description, ok := comp.Props["description"].(string); ok {
+				seo.Description = html.EscapeString(description)
 			}
 			break
 		}
 	}
 
 	resp := domain.CampaignPagePublicResponse{
-		Name:       page.Name,
+		Name:       html.EscapeString(page.Name),
 		Components: page.Components,
 		SEO:        seo,
 	}

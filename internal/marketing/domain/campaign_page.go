@@ -6,6 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"time"
 )
 
@@ -26,7 +27,48 @@ const (
 	ComponentTypeShare      = "share"        // 分享配置
 )
 
-// Valid component types.
+// EscapeComponentStrings recursively HTML-escapes all string values in component props.
+// This prevents XSS when component props are rendered on public pages.
+func EscapeComponentStrings(props map[string]interface{}) map[string]interface{} {
+	if props == nil {
+		return nil
+	}
+	escaped := make(map[string]interface{}, len(props))
+	for k, v := range props {
+		switch val := v.(type) {
+		case string:
+			escaped[k] = html.EscapeString(val)
+		case map[string]interface{}:
+			escaped[k] = EscapeComponentStrings(val)
+		case []interface{}:
+			escaped[k] = escapeSliceStrings(val)
+		default:
+			escaped[k] = v
+		}
+	}
+	return escaped
+}
+
+func escapeSliceStrings(items []interface{}) []interface{} {
+	if items == nil {
+		return nil
+	}
+	escaped := make([]interface{}, len(items))
+	for i, v := range items {
+		switch val := v.(type) {
+		case string:
+			escaped[i] = html.EscapeString(val)
+		case map[string]interface{}:
+			escaped[i] = EscapeComponentStrings(val)
+		case []interface{}:
+			escaped[i] = escapeSliceStrings(val)
+		default:
+			escaped[i] = v
+		}
+	}
+	return escaped
+}
+
 var validComponentTypes = map[string]bool{
 	ComponentTypeBanner:      true,
 	ComponentTypeCouponClaim: true,
@@ -78,7 +120,15 @@ func (a ComponentConfigArray) Value() (driver.Value, error) {
 	if a == nil {
 		return "[]", nil
 	}
-	return json.Marshal(a)
+	escaped := make(ComponentConfigArray, len(a))
+	for i, comp := range a {
+		escaped[i] = ComponentConfig{
+			Type:  comp.Type,
+			Order: comp.Order,
+			Props: EscapeComponentStrings(comp.Props),
+		}
+	}
+	return json.Marshal(escaped)
 }
 
 // Scan implements the sql.Scanner interface for database retrieval.

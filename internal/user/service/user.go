@@ -5,13 +5,14 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
 	"github.com/travel-booking/server/internal/common/config"
-	"github.com/travel-booking/server/internal/common/encrypt"
 	"github.com/travel-booking/server/internal/common/middleware"
 	"github.com/travel-booking/server/internal/common/response"
+	"github.com/travel-booking/server/internal/shared/encryption"
 	"github.com/travel-booking/server/internal/user/model"
 	"github.com/travel-booking/server/internal/user/repository"
 )
@@ -26,9 +27,10 @@ const (
 // UserService provides business logic for user registration, login, and profile.
 type UserService struct {
 	repo       *repository.UserRepository
+	rdb        *redis.Client
 	smsService *SMSService
 	jwtManager *middleware.JWTManager
-	encryptor  *encrypt.Encryptor
+	encryptor  *encryption.Encryptor
 	logger     *zap.Logger
 	cfg        *config.Config
 }
@@ -36,14 +38,16 @@ type UserService struct {
 // NewUserService creates a new UserService.
 func NewUserService(
 	repo *repository.UserRepository,
+	rdb *redis.Client,
 	smsService *SMSService,
 	jwtManager *middleware.JWTManager,
-	encryptor *encrypt.Encryptor,
+	encryptor *encryption.Encryptor,
 	logger *zap.Logger,
 	cfg *config.Config,
 ) *UserService {
 	return &UserService{
 		repo:       repo,
+		rdb:        rdb,
 		smsService: smsService,
 		jwtManager: jwtManager,
 		encryptor:  encryptor,
@@ -75,24 +79,100 @@ type UserResponse struct {
 	RealNameStatus string `json:"real_name_status"`
 	MemberLevel    int    `json:"member_level"`
 	Status         string `json:"status"`
+	LastLogin      string `json:"last_login,omitempty"`
 	CreatedAt      string `json:"created_at"`
 }
 
+// SetPasswordRequest is the request body for setting a password.
+type SetPasswordRequest struct {
+	Password string `json:"password" binding:"required"`
+}
+
+// loginLockKey returns the Redis key tracking failed login attempts for a phone hash.
+func loginLockKey(phoneHash string) string {
+	return fmt.Sprintf("user:login_lock:%s", phoneHash)
+}
+
+// isAccountLocked checks whether the account is temporarily locked in Redis.
+func (s *UserService) isAccountLocked(ctx context.Context, phoneHash string) (bool, error) {
+	if s.rdb == nil {
+		return false, nil
+	}
+	expiresAt, err := s.rdb.Get(ctx, loginLockKey(phoneHash)).Result()
+	if err == redis.Nil {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	lockedUntil, err := time.Parse(time.RFC3339, expiresAt)
+	if err != nil {
+		return false, err
+	}
+	return time.Now().Before(lockedUntil), nil
+}
+
+// recordLoginFailure increments failed login attempts and sets/extends the lock.
+func (s *UserService) recordLoginFailure(ctx context.Context, phoneHash string) error {
+	if s.rdb == nil {
+		return nil
+	}
+	key := loginLockKey(phoneHash)
+	count, err := s.rdb.Incr(ctx, key+":count").Result()
+	if err != nil {
+		return err
+	}
+	if count >= maxLoginAttempts {
+		lockedUntil := time.Now().Add(lockDuration).Format(time.RFC3339)
+		if err := s.rdb.Set(ctx, key, lockedUntil, lockDuration).Err(); err != nil {
+			return err
+		}
+	}
+	// Expire the counter shortly after the lock window so it self-resets.
+	_ = s.rdb.Expire(ctx, key+":count", lockDuration+time.Minute)
+	return nil
+}
+
+// resetLoginFailure clears failed login attempts from Redis.
+func (s *UserService) resetLoginFailure(ctx context.Context, phoneHash string) error {
+	if s.rdb == nil {
+		return nil
+	}
+	return s.rdb.Del(ctx, loginLockKey(phoneHash), loginLockKey(phoneHash)+":count").Err()
+}
+
 // LoginOrRegister handles phone+SMS code login, creating a new user if not found.
-func (s *UserService) LoginOrRegister(req LoginRequest) (*LoginResponse, error) {
+func (s *UserService) LoginOrRegister(ctx context.Context, req LoginRequest) (*LoginResponse, error) {
+	phoneHash := s.encryptor.HashDeterministic(req.Phone)
+
+	// R110: Check Redis-based account lock before attempting login.
+	locked, err := s.isAccountLocked(ctx, phoneHash)
+	if err != nil {
+		s.logger.Warn("failed to check login lock", zap.Error(err))
+	}
+	if locked {
+		return nil, ErrAccountLocked
+	}
+
 	// Verify SMS code
-	if err := s.smsService.VerifyCode(context.Background(), req.Phone, req.Code); err != nil {
+	if err := s.smsService.VerifyCode(ctx, req.Phone, req.Code); err != nil {
+		_ = s.recordLoginFailure(ctx, phoneHash)
 		return nil, err
 	}
 
 	// Find or create user
-	user, err := s.repo.FindByPhone(req.Phone)
+	user, err := s.repo.FindByPhoneHash(phoneHash)
 	isNewUser := false
 
 	if err == gorm.ErrRecordNotFound {
+		encryptedPhone, encErr := s.encryptor.Encrypt(req.Phone)
+		if encErr != nil {
+			return nil, fmt.Errorf("encrypt phone: %w", encErr)
+		}
 		// Create new user
 		user = &model.UserAccount{
-			Phone:          req.Phone,
+			Phone:          encryptedPhone,
+			PhoneHash:      phoneHash,
 			Nickname:       fmt.Sprintf("%s%s", defaultNicknamePrefix, req.Phone[7:]),
 			AvatarURL:      defaultAvatarURL,
 			RealNameStatus: model.RNStatusUnverified,
@@ -100,13 +180,13 @@ func (s *UserService) LoginOrRegister(req LoginRequest) (*LoginResponse, error) 
 			Status:         model.UserStatusActive,
 		}
 		if err := s.repo.Create(user); err != nil {
-			s.logger.Error("failed to create user", zap.String("phone", req.Phone), zap.Error(err))
+			s.logger.Error("failed to create user", zap.Error(err))
 			return nil, fmt.Errorf("create user: %w", err)
 		}
 		isNewUser = true
-		s.logger.Info("new user registered", zap.Int64("user_id", user.ID), zap.String("phone", req.Phone))
+		s.logger.Info("new user registered", zap.Int64("user_id", user.ID))
 	} else if err != nil {
-		s.logger.Error("failed to find user", zap.String("phone", req.Phone), zap.Error(err))
+		s.logger.Error("failed to find user", zap.Error(err))
 		return nil, fmt.Errorf("find user: %w", err)
 	}
 
@@ -118,15 +198,8 @@ func (s *UserService) LoginOrRegister(req LoginRequest) (*LoginResponse, error) 
 		return nil, ErrAccountDeleted
 	}
 
-	// Check if account is locked
-	if user.LockedUntil != nil && user.LockedUntil.After(time.Now()) {
-		return nil, ErrAccountLocked
-	}
-
-	// Reset login fail count on successful login
-	if user.LoginFailCount > 0 {
-		s.repo.ResetLoginFailCount(user.ID)
-	}
+	// Clear Redis lock on successful login
+	_ = s.resetLoginFailure(ctx, phoneHash)
 
 	// Generate tokens
 	accessToken, refreshToken, err := s.jwtManager.GenerateTokenPair(
@@ -137,8 +210,11 @@ func (s *UserService) LoginOrRegister(req LoginRequest) (*LoginResponse, error) 
 		return nil, fmt.Errorf("generate tokens: %w", err)
 	}
 
-	// Update last login
-	s.repo.UpdateLastLogin(user.ID)
+	// R111: Update dedicated last_login timestamp
+	now := time.Now()
+	if err := s.repo.UpdateLastLogin(user.ID, now); err != nil {
+		s.logger.Warn("failed to update last login", zap.Int64("user_id", user.ID), zap.Error(err))
+	}
 
 	return &LoginResponse{
 		User:         s.toUserResponse(user),
@@ -146,6 +222,30 @@ func (s *UserService) LoginOrRegister(req LoginRequest) (*LoginResponse, error) 
 		RefreshToken: refreshToken,
 		IsNewUser:    isNewUser,
 	}, nil
+}
+
+// SetPassword sets or updates the user's password after enforcing the admin password policy.
+func (s *UserService) SetPassword(userID int64, req SetPasswordRequest) error {
+	if err := encryption.ValidatePasswordComplexity(req.Password); err != nil {
+		return err
+	}
+
+	hash, err := encryption.HashPasswordArgon2id(req.Password)
+	if err != nil {
+		return fmt.Errorf("hash password: %w", err)
+	}
+
+	if err := s.repo.Update(&model.UserAccount{ID: userID}, map[string]interface{}{
+		"password_hash": hash,
+	}); err != nil {
+		return fmt.Errorf("update password: %w", err)
+	}
+	return nil
+}
+
+// RequestPasswordReset returns a clear error because the password-reset channel is not open yet.
+func (s *UserService) RequestPasswordReset(phone string) error {
+	return ErrPasswordResetNotAvailable
 }
 
 // GetProfile returns the user profile for the given user ID.
@@ -207,8 +307,13 @@ func (s *UserService) RefreshToken(refreshTokenStr string) (accessToken, refresh
 
 // toUserResponse converts a UserAccount to a UserResponse with masked phone.
 func (s *UserService) toUserResponse(user *model.UserAccount) *UserResponse {
-	maskedPhone := response.MaskPhone(user.Phone)
-	return &UserResponse{
+	phone, err := s.encryptor.Decrypt(user.Phone)
+	if err != nil {
+		s.logger.Warn("failed to decrypt user phone", zap.Int64("user_id", user.ID), zap.Error(err))
+		phone = ""
+	}
+	maskedPhone := response.MaskPhone(phone)
+	resp := &UserResponse{
 		ID:             user.ID,
 		Phone:          maskedPhone,
 		Nickname:       user.Nickname,
@@ -218,11 +323,16 @@ func (s *UserService) toUserResponse(user *model.UserAccount) *UserResponse {
 		Status:         user.Status,
 		CreatedAt:      user.CreatedAt.Format(time.RFC3339),
 	}
+	if user.LastLogin != nil {
+		resp.LastLogin = user.LastLogin.Format(time.RFC3339)
+	}
+	return resp
 }
 
 // Domain errors.
 var (
-	ErrAccountFrozen  = fmt.Errorf("account has been frozen")
-	ErrAccountDeleted = fmt.Errorf("account has been deleted")
-	ErrAccountLocked  = fmt.Errorf("account is locked due to too many failed attempts")
+	ErrAccountFrozen            = fmt.Errorf("account has been frozen")
+	ErrAccountDeleted           = fmt.Errorf("account has been deleted")
+	ErrAccountLocked            = fmt.Errorf("account is locked due to too many failed attempts")
+	ErrPasswordResetNotAvailable = fmt.Errorf("password reset is not available; please contact customer service")
 )

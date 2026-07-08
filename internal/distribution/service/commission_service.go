@@ -1,9 +1,7 @@
-// Package service provides business logic for the Distribution domain.
 package service
 
 import (
 	"fmt"
-	"math"
 	"time"
 
 	"go.uber.org/zap"
@@ -66,7 +64,8 @@ func NewCommissionService(
 type CommissionInput struct {
 	TenantID          int64   `json:"tenant_id"`
 	OrderID           int64   `json:"order_id"`
-	OrderActualAmount float64 `json:"order_actual_amount"` // 实付金额（扣除优惠后）
+	// OrderActualAmount is the paid amount in integer fen (cents) after discounts.
+	OrderActualAmount int64   `json:"order_actual_amount"` // 实付金额（整数分）
 	ProductCategory   string  `json:"product_category"`    // domestic, outbound, cruise
 	DistributorIDL1   *int64  `json:"distributor_id_l1"`   // 直接推广者
 	DistributorIDL2   *int64  `json:"distributor_id_l2"`   // 上级分销商（可为nil）
@@ -89,7 +88,7 @@ type CommissionResult struct {
 func (s *CommissionService) CalculateCommission(input CommissionInput) (*CommissionResult, error) {
 	// Validate input
 	if input.OrderActualAmount <= 0 {
-		return nil, fmt.Errorf("order actual amount must be positive, got %.2f", input.OrderActualAmount)
+		return nil, fmt.Errorf("order actual amount must be positive, got %d fen", input.OrderActualAmount)
 	}
 	if input.DistributorIDL1 == nil {
 		return nil, fmt.Errorf("distributor_id_l1 is required")
@@ -106,37 +105,40 @@ func (s *CommissionService) CalculateCommission(input CommissionInput) (*Commiss
 		return nil, fmt.Errorf("level2 rate (%.2f%%) cannot exceed level1 rate (%.2f%%)", input.Level2Rate, input.Level1Rate)
 	}
 
-	// Calculate level 1 commission
-	level1Amount := input.OrderActualAmount * input.Level1Rate / 100
+	// Calculate level 1 commission (in integer fen).
+	orderFen := input.OrderActualAmount
+	level1Fen := roundFen(float64(orderFen) * input.Level1Rate / 100)
 
-	// Calculate level 2 commission (only if there's a level 2 distributor)
-	var level2Amount float64
+	// Calculate level 2 commission (only if there's a level 2 distributor).
+	var level2Fen int64
 	if input.DistributorIDL2 != nil && input.Level2Rate > 0 {
-		level2Amount = input.OrderActualAmount * input.Level2Rate / 100
+		level2Fen = roundFen(float64(orderFen) * input.Level2Rate / 100)
 	}
 
 	// 上限规则: 单笔订单总佣金 ≤ 实付金额的 50%
-	totalCommission := level1Amount + level2Amount
-	maxCommission := input.OrderActualAmount * 0.5
-	if totalCommission > maxCommission {
+	totalFen := level1Fen + level2Fen
+	maxFen := orderFen / 2
+	if totalFen > maxFen {
 		// 按比例压缩
-		ratio := maxCommission / totalCommission
-		level1Amount = math.Round(level1Amount*ratio*100) / 100
-		level2Amount = math.Round(level2Amount*ratio*100) / 100
-		totalCommission = level1Amount + level2Amount
+		ratio := float64(maxFen) / float64(totalFen)
+		level1Fen = roundFen(float64(level1Fen) * ratio)
+		level2Fen = roundFen(float64(level2Fen) * ratio)
+		totalFen = level1Fen + level2Fen
 		s.logger.Warn("commission capped at 50% of order amount",
-			zap.Float64("order_amount", input.OrderActualAmount),
-			zap.Float64("original_total", totalCommission),
-			zap.Float64("capped_total", maxCommission),
+			zap.Int64("order_amount_fen", input.OrderActualAmount),
+			zap.Float64("original_total_fen", float64(input.OrderActualAmount)*(input.Level1Rate+input.Level2Rate)/100),
+			zap.Int64("capped_total_fen", maxFen),
 		)
 	}
 
-	// Round to 2 decimal places
-	level1Amount = math.Round(level1Amount*100) / 100
-	level2Amount = math.Round(level2Amount*100) / 100
+	// Determine distributor grade for freeze acceleration (R096)
+	var grade string
+	if distributor, err := s.distributorRepo.FindByID(input.TenantID, *input.DistributorIDL1); err == nil {
+		grade = distributor.Grade
+	}
 
 	// Calculate freeze until date
-	freezeDays := s.getFreezeDays(input.ProductCategory)
+	freezeDays := s.getFreezeDays(input.ProductCategory, grade)
 	freezeUntil := time.Now().AddDate(0, 0, freezeDays)
 
 	result := &CommissionResult{
@@ -145,24 +147,24 @@ func (s *CommissionService) CalculateCommission(input CommissionInput) (*Commiss
 			OrderID:           input.OrderID,
 			DistributorID:     *input.DistributorIDL1,
 			CommissionLevel:   domain.DistributorLevel1,
-			OrderActualAmount: input.OrderActualAmount,
+			OrderActualAmount: fenToYuan(orderFen),
 			CommissionRate:    input.Level1Rate,
-			CommissionAmount:  level1Amount,
+			CommissionAmount:  fenToYuan(level1Fen),
 			Status:            domain.CommissionStatusPending,
 			FrozenUntil:       &freezeUntil,
 		},
 	}
 
 	// Only create level 2 commission if there's a level 2 distributor
-	if input.DistributorIDL2 != nil && level2Amount > 0 {
+	if input.DistributorIDL2 != nil && level2Fen > 0 {
 		result.Level2Commission = &domain.CommissionDetail{
 			TenantID:          input.TenantID,
 			OrderID:           input.OrderID,
 			DistributorID:     *input.DistributorIDL2,
 			CommissionLevel:   domain.DistributorLevel2,
-			OrderActualAmount: input.OrderActualAmount,
+			OrderActualAmount: fenToYuan(orderFen),
 			CommissionRate:    input.Level2Rate,
-			CommissionAmount:  level2Amount,
+			CommissionAmount:  fenToYuan(level2Fen),
 			Status:            domain.CommissionStatusPending,
 			FrozenUntil:       &freezeUntil,
 		}
@@ -186,13 +188,13 @@ func (s *CommissionService) SaveCommission(result *CommissionResult) error {
 			}
 		}
 
-		// Update distributor totals
-		if err := s.distributorRepo.UpdateCommissionTotals(result.Level1Commission.DistributorID); err != nil {
+		// Update distributor totals within the same transaction
+		if err := s.distributorRepo.UpdateCommissionTotalsWithTx(tx, result.Level1Commission.DistributorID); err != nil {
 			return fmt.Errorf("failed to update distributor1 totals: %w", err)
 		}
 
 		if result.Level2Commission != nil {
-			if err := s.distributorRepo.UpdateCommissionTotals(result.Level2Commission.DistributorID); err != nil {
+			if err := s.distributorRepo.UpdateCommissionTotalsWithTx(tx, result.Level2Commission.DistributorID); err != nil {
 				return fmt.Errorf("failed to update distributor2 totals: %w", err)
 			}
 		}
@@ -202,7 +204,11 @@ func (s *CommissionService) SaveCommission(result *CommissionResult) error {
 }
 
 // getFreezeDays returns the freeze days for a product category.
-func (s *CommissionService) getFreezeDays(category string) int {
+// R096: senior distributors receive T+3 accelerated settlement.
+func (s *CommissionService) getFreezeDays(category, grade string) int {
+	if grade == domain.DistributorGradeSenior {
+		return 3
+	}
 	switch category {
 	case "domestic":
 		return s.freezeConfig.DomesticDays

@@ -94,6 +94,20 @@ func (r *SettlementRepository) ListPendingReview(tenantID int64, olderThanDays i
 	return settlements, err
 }
 
+// ListPendingReviewBefore returns pending settlements whose review deadline is
+// approaching (deadline <= before) and have not yet been confirmed. If tenantID
+// is 0, all tenants are scanned.
+func (r *SettlementRepository) ListPendingReviewBefore(tenantID int64, before time.Time) ([]model.SettlementStatement, error) {
+	var settlements []model.SettlementStatement
+	query := r.db.Model(&model.SettlementStatement{}).
+		Where("status = ? AND review_deadline IS NOT NULL AND review_deadline <= ?", model.SettlementStatusPending, before)
+	if tenantID != 0 {
+		query = query.Where("tenant_id = ?", tenantID)
+	}
+	err := query.Order("review_deadline ASC").Find(&settlements).Error
+	return settlements, err
+}
+
 // GenerateSettlementNo generates a unique settlement number.
 func (r *SettlementRepository) GenerateSettlementNo(supplierCode string) (string, error) {
 	dateStr := time.Now().Format("20060102")

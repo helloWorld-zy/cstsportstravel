@@ -73,6 +73,27 @@ func (r *TenantRepository) UpdateStatus(id int64, status string) error {
 	return r.db.Model(&model.Tenant{}).Where("id = ?", id).Update("status", status).Error
 }
 
+// UpdateJWTKeys persists the tenant-specific JWT key pair.
+func (r *TenantRepository) UpdateJWTKeys(tenantID int64, privateKeyPEM, publicKeyPEM string) error {
+	return r.db.Model(&model.Tenant{}).Where("id = ?", tenantID).Updates(map[string]interface{}{
+		"jwt_private_key": privateKeyPEM,
+		"jwt_public_key":  publicKeyPEM,
+	}).Error
+}
+
+// GetJWTKeysByID returns the tenant-specific JWT key pair.
+func (r *TenantRepository) GetJWTKeysByID(tenantID int64) (privateKeyPEM, publicKeyPEM string, err error) {
+	var t model.Tenant
+	err = r.db.Where("id = ?", tenantID).Select("jwt_private_key", "jwt_public_key").First(&t).Error
+	if err != nil {
+		return "", "", err
+	}
+	if t.JWTPrivateKeyPEM == nil || t.JWTPublicKeyPEM == nil {
+		return "", "", fmt.Errorf("JWT keys not configured for tenant %d", tenantID)
+	}
+	return *t.JWTPrivateKeyPEM, *t.JWTPublicKeyPEM, nil
+}
+
 // List returns a paginated list of tenants with optional filters.
 func (r *TenantRepository) List(filter TenantFilter) ([]model.Tenant, int64, error) {
 	var tenants []model.Tenant

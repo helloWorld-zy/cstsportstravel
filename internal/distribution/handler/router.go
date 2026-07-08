@@ -7,6 +7,8 @@ import (
 
 	"github.com/travel-booking/server/internal/distribution/repository"
 	"github.com/travel-booking/server/internal/distribution/service"
+	paymentrepository "github.com/travel-booking/server/internal/payment/repository"
+	"github.com/travel-booking/server/internal/shared/encryption"
 	"github.com/travel-booking/server/internal/shared/middleware"
 )
 
@@ -15,7 +17,9 @@ func RegisterDistributionRoutes(
 	rg *gin.RouterGroup,
 	db *gorm.DB,
 	jwtValidator middleware.JWTValidator,
+	encryptor *encryption.Encryptor,
 	logger *zap.Logger,
+	payRepo *paymentrepository.PaymentRepository,
 ) {
 	// Initialize repositories
 	distributorRepo := repository.NewDistributorRepository(db)
@@ -30,11 +34,11 @@ func RegisterDistributionRoutes(
 	trackingService := service.NewTrackingService(promotionLinkRepo, clickRepo, distributorRepo, antiFraudService, db, logger)
 	commissionService := service.NewCommissionService(commissionRepo, distributorRepo, db, logger)
 	freezeService := service.NewFreezeService(commissionRepo, distributorRepo, db, logger)
-	recoveryService := service.NewRecoveryService(commissionRepo, distributorRepo, db, logger)
+	recoveryService := service.NewRecoveryService(commissionRepo, distributorRepo, payRepo, db, logger)
 	gradeService := service.NewGradeService(distributorRepo, db, logger)
 
 	// Initialize handlers
-	appHandler := NewApplicationHandler(distributorRepo, relationRepo, db, logger)
+	appHandler := NewApplicationHandler(distributorRepo, relationRepo, db, encryptor, logger)
 	auditHandler := NewAuditHandler(distributorRepo, db, logger)
 	agreementHandler := NewAgreementHandler(distributorRepo, db, logger)
 	invitationHandler := NewInvitationHandler(distributorRepo, relationRepo, db, logger)

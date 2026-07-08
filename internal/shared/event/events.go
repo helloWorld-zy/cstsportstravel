@@ -109,7 +109,7 @@ const (
 	// ── Cruise Check-in Events ──
 	// Published by cruise-service when a cabin room is assigned to an order.
 	// Consumed by cruise-service to trigger instant check-in reminders.
-	SubjectCabinAssigned   = "cabin.assigned.v1"
+	SubjectCabinAssigned   = "cruise.cabin.assigned"
 	SubjectTicketUploaded  = "ticket.uploaded.v1"
 	SubjectCheckinReminder = "checkin.reminder.v1"
 )

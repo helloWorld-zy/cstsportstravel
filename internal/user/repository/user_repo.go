@@ -24,10 +24,12 @@ func (r *UserRepository) Create(user *model.UserAccount) error {
 	return r.db.Create(user).Error
 }
 
-// FindByPhone looks up a user by phone number.
-func (r *UserRepository) FindByPhone(phone string) (*model.UserAccount, error) {
+// FindByPhoneHash looks up a user by the HMAC-SHA256 blind index of their
+// phone number (R008: phone itself is stored AES-256-GCM encrypted and is
+// not queryable directly).
+func (r *UserRepository) FindByPhoneHash(phoneHash string) (*model.UserAccount, error) {
 	var user model.UserAccount
-	err := r.db.Where("phone = ?", phone).First(&user).Error
+	err := r.db.Where("phone_hash = ?", phoneHash).First(&user).Error
 	if err != nil {
 		return nil, err
 	}
@@ -54,33 +56,27 @@ func (r *UserRepository) FindByWechatOpenID(openid string) (*model.UserAccount, 
 	return &user, nil
 }
 
+// FindByIDCardHash counts active users sharing the same ID card hash.
+func (r *UserRepository) CountByIDCardHash(idCardHash string) (int64, error) {
+	var count int64
+	err := r.db.Model(&model.UserAccount{}).
+		Where("id_card_hash = ? AND status != ?", idCardHash, model.UserStatusDeleted).
+		Count(&count).Error
+	return count, err
+}
+
 // Update updates a user account with the given fields.
 func (r *UserRepository) Update(user *model.UserAccount, fields map[string]interface{}) error {
 	return r.db.Model(user).Updates(fields).Error
 }
 
-// UpdateLoginFailCount updates the login fail count and locked_until fields.
-func (r *UserRepository) UpdateLoginFailCount(userID int64, count int, lockedUntil *time.Time) error {
-	return r.db.Model(&model.UserAccount{}).Where("id = ?", userID).Updates(map[string]interface{}{
-		"login_fail_count": count,
-		"locked_until":     lockedUntil,
-	}).Error
-}
-
-// ResetLoginFailCount resets login fail count and lock.
-func (r *UserRepository) ResetLoginFailCount(userID int64) error {
-	return r.db.Model(&model.UserAccount{}).Where("id = ?", userID).Updates(map[string]interface{}{
-		"login_fail_count": 0,
-		"locked_until":     nil,
-	}).Error
-}
-
-// UpdateRealNameStatus updates the real-name verification status.
-func (r *UserRepository) UpdateRealNameStatus(userID int64, status string, realName, idCardNo string) error {
+// UpdateRealNameStatus updates the real-name verification status and encrypted fields.
+func (r *UserRepository) UpdateRealNameStatus(userID int64, status string, realName, idCardNo, idCardHash string) error {
 	return r.db.Model(&model.UserAccount{}).Where("id = ?", userID).Updates(map[string]interface{}{
 		"real_name_status": status,
 		"real_name":        realName,
 		"id_card_no":       idCardNo,
+		"id_card_hash":     idCardHash,
 	}).Error
 }
 
@@ -92,8 +88,8 @@ func (r *UserRepository) BindWechat(userID int64, openID, unionID string) error 
 	}).Error
 }
 
-// UpdateLastLogin updates the last login timestamp (stored in updated_at for now).
-func (r *UserRepository) UpdateLastLogin(userID int64) error {
+// UpdateLastLogin updates the dedicated last_login timestamp.
+func (r *UserRepository) UpdateLastLogin(userID int64, t time.Time) error {
 	return r.db.Model(&model.UserAccount{}).Where("id = ?", userID).
-		Update("updated_at", time.Now()).Error
+		Update("last_login", t).Error
 }

@@ -8,27 +8,34 @@
 package handler
 
 import (
+	"context"
 	"net/http"
+	"strconv"
 	"sync"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"github.com/travel-booking/server/internal/common/middleware"
+	ordermodel "github.com/travel-booking/server/internal/order/model"
 	"github.com/travel-booking/server/internal/payment/gateway"
 )
 
-// PaymentUpdater defines the interface for updating payment status.
-type PaymentUpdater interface {
-	UpdatePaymentStatus(paymentNo string, status string, channelTradeNo string) error
-	IsProcessed(paymentNo string) bool
+// paymentCallbackHandler is the subset of *paymentservice.PaymentService needed
+// by UnionPayNotifyHandler. Declared as a narrow interface (rather than
+// depending on the concrete type) so tests can substitute a mock without
+// standing up a full PaymentService (DB + Redis + Alipay/Wechat clients).
+type paymentCallbackHandler interface {
+	HandleCallbackByPaymentNo(ctx context.Context, tenantID int64, paymentNo string, channelTradeNo string, success bool, notifiedAmountCents int64) (*ordermodel.MainOrder, error)
 }
 
 // UnionPayNotifyHandler handles UnionPay callback notifications.
 // FR-162: backUrl is confirmation basis, frontUrl is display-only.
 type UnionPayNotifyHandler struct {
-	gw      *gateway.UnionPayGateway
-	updater PaymentUpdater
-	logger  *zap.Logger
+	gw                *gateway.UnionPayGateway
+	paymentService    paymentCallbackHandler
+	commissionTrigger CommissionTrigger
+	logger            *zap.Logger
 
 	// Idempotency: track processed payment numbers
 	mu        sync.RWMutex
@@ -36,16 +43,21 @@ type UnionPayNotifyHandler struct {
 }
 
 // NewUnionPayNotifyHandler creates a new UnionPayNotifyHandler.
-func NewUnionPayNotifyHandler(gw *gateway.UnionPayGateway, updater PaymentUpdater, logger *zap.Logger) *UnionPayNotifyHandler {
+func NewUnionPayNotifyHandler(gw *gateway.UnionPayGateway, paymentService paymentCallbackHandler, logger *zap.Logger) *UnionPayNotifyHandler {
 	if logger == nil {
 		logger = zap.NewNop()
 	}
 	return &UnionPayNotifyHandler{
-		gw:        gw,
-		updater:   updater,
-		logger:    logger,
-		processed: make(map[string]bool),
+		gw:             gw,
+		paymentService: paymentService,
+		logger:         logger,
+		processed:      make(map[string]bool),
 	}
+}
+
+// SetCommissionTrigger wires the distribution commission trigger (R041).
+func (h *UnionPayNotifyHandler) SetCommissionTrigger(t CommissionTrigger) {
+	h.commissionTrigger = t
 }
 
 // HandleBackNotification handles the UnionPay backUrl callback.
@@ -80,7 +92,7 @@ func (h *UnionPayNotifyHandler) HandleBackNotification(c *gin.Context) {
 		return
 	}
 
-	// Verify signature (FR-162)
+	// Verify signature (FR-162, R019: real RSA-SHA256 verification, fails closed)
 	if !h.gw.VerifyNotification(params) {
 		h.logger.Warn("unionpay notification signature verification failed",
 			zap.String("order_id", orderID),
@@ -112,20 +124,30 @@ func (h *UnionPayNotifyHandler) HandleBackNotification(c *gin.Context) {
 	)
 
 	// Process based on response code
-	if gateway.IsSuccessResponse(respCode) {
-		// Payment successful - update status
-		if h.updater != nil {
-			if err := h.updater.UpdatePaymentStatus(orderID, "paid", orderID); err != nil {
-				h.logger.Error("failed to update payment status",
-					zap.String("order_id", orderID),
-					zap.Error(err),
-				)
-				// Still return 200 to UnionPay to prevent retries
+	success := gateway.IsSuccessResponse(respCode)
+	if h.paymentService != nil {
+		// R023: txnAmt is already in fen (cents), matching our internal unit.
+		var notifiedAmountCents int64
+		if txnAmt != "" {
+			if v, err := strconv.ParseInt(txnAmt, 10, 64); err == nil {
+				notifiedAmountCents = v
 			}
 		}
-		h.logger.Info("unionpay payment confirmed",
-			zap.String("order_id", orderID),
-		)
+
+		order, err := h.paymentService.HandleCallbackByPaymentNo(c.Request.Context(), middleware.GetTenantID(c), orderID, orderID, success, notifiedAmountCents)
+		if err != nil {
+			h.logger.Error("failed to update payment status",
+				zap.String("order_id", orderID),
+				zap.Error(err),
+			)
+			// Still return 200 to UnionPay to prevent retries
+		} else 		if success && order != nil {
+			h.triggerCommissionForOrder(c.Request.Context(), order)
+		}
+	}
+
+	if success {
+		h.logger.Info("unionpay payment confirmed", zap.String("order_id", orderID))
 	} else {
 		h.logger.Info("unionpay payment failed",
 			zap.String("order_id", orderID),
@@ -135,6 +157,16 @@ func (h *UnionPayNotifyHandler) HandleBackNotification(c *gin.Context) {
 
 	// Always return 200 to UnionPay (HTTP 200 = success acknowledgment)
 	c.String(http.StatusOK, "ok")
+}
+
+// triggerCommissionForOrder is a best-effort, non-fatal hook (R041).
+func (h *UnionPayNotifyHandler) triggerCommissionForOrder(ctx context.Context, order *ordermodel.MainOrder) {
+	if h.commissionTrigger == nil || order == nil {
+		return
+	}
+	if err := h.commissionTrigger.TriggerForOrder(ctx, order.TenantID, order.ID); err != nil {
+		h.logger.Error("commission trigger failed", zap.Int64("order_id", order.ID), zap.Error(err))
+	}
 }
 
 // HandleFrontNotification handles the UnionPay frontUrl callback.

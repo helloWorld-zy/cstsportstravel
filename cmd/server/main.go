@@ -73,6 +73,9 @@ func main() {
 
 	// Setup router
 	r := router.New(cfg, db, rdb, jwtManager, log)
+	if err := r.StartBackground(); err != nil {
+		log.Fatal("failed to start background workers", zap.Error(err))
+	}
 
 	// HTTP server with TLS 1.3 support (Constitution Principle III)
 	srv := &http.Server{
@@ -116,6 +119,8 @@ func main() {
 
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+
+	r.Stop()
 
 	if err := srv.Shutdown(ctx); err != nil {
 		log.Error("server forced shutdown", zap.Error(err))

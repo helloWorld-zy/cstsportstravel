@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/hibiken/asynq"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
@@ -40,7 +41,7 @@ func NewRFMCalculationTask(db *gorm.DB, logger *zap.Logger) *RFMCalculationTask 
 }
 
 // ProcessTask implements the Asynq task handler interface.
-func (t *RFMCalculationTask) ProcessTask(ctx context.Context, task *asynqTask) error {
+func (t *RFMCalculationTask) ProcessTask(ctx context.Context, task *asynq.Task) error {
 	var payload RFMCalculationPayload
 	if err := json.Unmarshal(task.Payload(), &payload); err != nil {
 		return fmt.Errorf("unmarshal payload: %w", err)
@@ -59,9 +60,9 @@ func (t *RFMCalculationTask) ProcessTask(ctx context.Context, task *asynqTask) e
 	// Step 1: Calculate raw R/F/M values for each user
 	type UserMetrics struct {
 		UserID           int64
-		LastOrderDate    time.Time
-		Frequency90D     int
-		MonetaryCents90D int64
+		LastOrderDate    string `gorm:"column:last_order_date"`
+		Frequency90D     int    `gorm:"column:frequency_90d"`
+		MonetaryCents90D int64  `gorm:"column:monetary_cents_90d"`
 	}
 
 	var metrics []UserMetrics
@@ -93,7 +94,12 @@ func (t *RFMCalculationTask) ProcessTask(ctx context.Context, task *asynqTask) e
 	mValues := make([]int, len(metrics))
 
 	for i, m := range metrics {
-		rValues[i] = int(now.Sub(m.LastOrderDate).Hours() / 24)
+		lastDate, err := parseDateTime(m.LastOrderDate)
+		if err != nil {
+			t.logger.Warn("failed to parse last order date", zap.String("value", m.LastOrderDate), zap.Error(err))
+			continue
+		}
+		rValues[i] = int(now.Sub(lastDate).Hours() / 24)
 		fValues[i] = m.Frequency90D
 		mValues[i] = int(m.MonetaryCents90D)
 	}
@@ -108,7 +114,12 @@ func (t *RFMCalculationTask) ProcessTask(ctx context.Context, task *asynqTask) e
 		fScore := fScores[i]
 		mScore := mScores[i]
 		segment := classifyRFMSegment(rScore, fScore, mScore)
-		recencyDays := int(now.Sub(m.LastOrderDate).Hours() / 24)
+		lastDate, err := parseDateTime(m.LastOrderDate)
+		if err != nil {
+			t.logger.Warn("failed to parse last order date", zap.String("value", m.LastOrderDate), zap.Error(err))
+			continue
+		}
+		recencyDays := int(now.Sub(lastDate).Hours() / 24)
 
 		record := domain.UserRFM{
 			TenantID:         payload.TenantID,
@@ -123,7 +134,7 @@ func (t *RFMCalculationTask) ProcessTask(ctx context.Context, task *asynqTask) e
 			CalculatedAt:     now,
 		}
 
-		err := t.db.WithContext(ctx).
+		err = t.db.WithContext(ctx).
 			Where("tenant_id = ? AND user_id = ?", payload.TenantID, m.UserID).
 			Assign(record).
 			FirstOrCreate(&domain.UserRFM{}).Error
@@ -141,6 +152,22 @@ func (t *RFMCalculationTask) ProcessTask(ctx context.Context, task *asynqTask) e
 		zap.Int("user_count", len(metrics)),
 	)
 	return nil
+}
+
+func parseDateTime(v string) (time.Time, error) {
+	layouts := []string{
+		"2006-01-02 15:04:05.999999999Z07:00",
+		"2006-01-02 15:04:05.999999999",
+		"2006-01-02 15:04:05Z07:00",
+		"2006-01-02 15:04:05",
+		"2006-01-02",
+	}
+	for _, layout := range layouts {
+		if t, err := time.Parse(layout, v); err == nil {
+			return t, nil
+		}
+	}
+	return time.Time{}, fmt.Errorf("parse datetime: %s", v)
 }
 
 // calculateQuintileScores assigns 1-5 scores based on quintile distribution.

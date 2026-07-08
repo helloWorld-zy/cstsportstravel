@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"time"
 
 	"go.uber.org/zap"
 	"gorm.io/gorm"
@@ -54,8 +55,9 @@ func (r *SearchFallbackRepo) Search(ctx context.Context, filter SearchFilter) ([
 			product.id, product_no, product_name, category_id, product_type,
 			destination_country_id, origin_city, days, nights, transport_mode,
 			cover_image, summary, status, supplier_id, order_count, view_count,
-			satisfaction_rate, product_grade
+			satisfaction_rate, product_grade, product.created_at, COALESCE(dd_price.adult_price, 0) AS adult_price
 		`).
+		Joins("LEFT JOIN (SELECT product_id, MIN(adult_price) AS adult_price FROM departure_date WHERE status = 'open' GROUP BY product_id) dd_price ON dd_price.product_id = product.id").
 		Where("product.status = ?", "approved")
 
 	// Full-text search using tsvector
@@ -98,9 +100,9 @@ func (r *SearchFallbackRepo) Search(ctx context.Context, filter SearchFilter) ([
 	// Sort
 	switch filter.Sort {
 	case "price_asc":
-		query = query.Order("adult_price ASC")
+		query = query.Order("dd_price.adult_price ASC NULLS LAST")
 	case "price_desc":
-		query = query.Order("adult_price DESC")
+		query = query.Order("dd_price.adult_price DESC NULLS LAST")
 	case "days_asc":
 		query = query.Order("days ASC")
 	case "days_desc":
@@ -108,7 +110,7 @@ func (r *SearchFallbackRepo) Search(ctx context.Context, filter SearchFilter) ([
 	case "popularity":
 		query = query.Order("order_count DESC")
 	default:
-		query = query.Order("order_count DESC, created_at DESC")
+		query = query.Order("product.created_at DESC")
 	}
 
 	// Pagination
@@ -143,12 +145,14 @@ func (r *SearchFallbackRepo) Search(ctx context.Context, filter SearchFilter) ([
 			viewCount            int
 			satisfactionRate     *float64
 			productGrade         string
+			adultPrice           int
+			createdAt            time.Time
 		)
 		if err := rows.Scan(
 			&id, &productNo, &productName, &categoryID, &productType,
 			&destinationCountryID, &originCity, &days, &nights, &transportMode,
 			&coverImage, &summary, &status, &supplierID, &orderCount, &viewCount,
-			&satisfactionRate, &productGrade,
+			&satisfactionRate, &productGrade, &createdAt, &adultPrice,
 		); err != nil {
 			r.logger.Warn("scan product row failed", zap.Error(err))
 			continue
@@ -169,6 +173,8 @@ func (r *SearchFallbackRepo) Search(ctx context.Context, filter SearchFilter) ([
 			"status":        status,
 			"order_count":   orderCount,
 			"view_count":    viewCount,
+			"adult_price":   adultPrice,
+			"created_at":    createdAt,
 		}
 		if destinationCountryID != nil {
 			item["country_id"] = *destinationCountryID

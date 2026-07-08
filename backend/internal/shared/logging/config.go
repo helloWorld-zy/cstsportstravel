@@ -13,7 +13,7 @@ import (
 
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
-	"gopkg.in/natefinish/lumberjack.v2"
+	"gopkg.in/natefinch/lumberjack.v2"
 )
 
 // Config holds logging configuration for all services.

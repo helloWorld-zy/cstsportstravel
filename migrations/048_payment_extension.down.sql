@@ -1,0 +1,22 @@
+DROP INDEX IF EXISTS idx_payment_unionpay;
+DROP INDEX IF EXISTS idx_payment_type;
+ALTER TABLE payment_transaction DROP COLUMN IF EXISTS unionpay_query_id;
+ALTER TABLE payment_transaction DROP COLUMN IF EXISTS unionpay_trade_no;
+ALTER TABLE payment_transaction DROP COLUMN IF EXISTS payment_type;
+
+DROP INDEX IF EXISTS idx_order_promotion_code;
+DROP INDEX IF EXISTS idx_order_distributor_l2;
+DROP INDEX IF EXISTS idx_order_distributor_l1;
+ALTER TABLE main_order DROP COLUMN IF EXISTS activity_discount;
+ALTER TABLE main_order DROP COLUMN IF EXISTS activity_id;
+ALTER TABLE main_order DROP COLUMN IF EXISTS coupon_discount;
+ALTER TABLE main_order DROP COLUMN IF EXISTS coupon_claim_id;
+ALTER TABLE main_order DROP COLUMN IF EXISTS promotion_code;
+ALTER TABLE main_order DROP COLUMN IF EXISTS distributor_id_l2;
+ALTER TABLE main_order DROP COLUMN IF EXISTS distributor_id_l1;
+ALTER TABLE main_order DROP COLUMN IF EXISTS balance_paid_at;
+ALTER TABLE main_order DROP COLUMN IF EXISTS deposit_paid_at;
+ALTER TABLE main_order DROP COLUMN IF EXISTS balance_deadline;
+ALTER TABLE main_order DROP COLUMN IF EXISTS balance_amount;
+ALTER TABLE main_order DROP COLUMN IF EXISTS deposit_amount;
+ALTER TABLE main_order DROP COLUMN IF EXISTS payment_mode;

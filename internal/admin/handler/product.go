@@ -15,12 +15,12 @@ import (
 
 // AdminProductHandler handles HTTP requests for admin product management.
 type AdminProductHandler struct {
-	productSvc    *service.AdminProductService
-	itinerarySvc  *service.ItineraryService
-	priceCalSvc   *service.PriceCalendarService
-	departureSvc  *service.DepartureService
-	reviewSvc     *service.ReviewService
-	logger        *zap.Logger
+	productSvc   *service.AdminProductService
+	itinerarySvc *service.ItineraryService
+	priceCalSvc  *service.PriceCalendarService
+	departureSvc *service.DepartureService
+	reviewSvc    *service.ReviewService
+	logger       *zap.Logger
 }
 
 // NewAdminProductHandler creates a new AdminProductHandler.

@@ -1,0 +1,1 @@
+DROP TABLE IF EXISTS port_of_call CASCADE;

@@ -27,9 +27,9 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/travel-booking/server/internal/common/config"
-	"github.com/travel-booking/server/internal/common/encrypt"
 	"github.com/travel-booking/server/internal/common/middleware"
 	"github.com/travel-booking/server/internal/common/response"
+	"github.com/travel-booking/server/internal/shared/encryption"
 
 	adminmodel "github.com/travel-booking/server/internal/admin/model"
 	productmodel "github.com/travel-booking/server/internal/product/model"
@@ -220,10 +220,11 @@ var sqliteDDL = []string{
 		contact_phone TEXT NOT NULL,
 		channel TEXT NOT NULL DEFAULT 'web',
 		remark TEXT,
-		paid_at DATETIME,
-		departed_at DATETIME,
-		completed_at DATETIME,
-		cancelled_at DATETIME,
+    paid_at DATETIME,
+    departed_at DATETIME,
+    completed_at DATETIME,
+    check_in_completed_at DATETIME,
+    cancelled_at DATETIME,
 		cancel_reason TEXT,
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -308,6 +309,8 @@ var sqliteDDL = []string{
 		status TEXT NOT NULL DEFAULT 'active',
 		must_change_password INTEGER NOT NULL DEFAULT 1,
 		totp_secret TEXT,
+		mfa_enabled INTEGER NOT NULL DEFAULT 0,
+		mfa_verified_at DATETIME,
 		last_login_at DATETIME,
 		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
@@ -389,7 +392,7 @@ type testEnv struct {
 	DB         *gorm.DB
 	Router     *gin.Engine
 	JWT        *middleware.JWTManager
-	Encryptor  *encrypt.Encryptor
+	Encryptor  *encryption.Encryptor
 	PrivateKey *rsa.PrivateKey
 	T          *testing.T
 }
@@ -432,7 +435,7 @@ func setupTestEnv(t *testing.T) *testEnv {
 	}
 
 	// AES-256-GCM encryptor with a fixed test key (64 hex chars = 32 bytes).
-	enc, err := encrypt.NewEncryptor(hex.EncodeToString(make([]byte, 32)))
+	enc, err := encryption.NewEncryptor(hex.EncodeToString(make([]byte, 32)))
 	if err != nil {
 		t.Fatalf("create encryptor: %v", err)
 	}
@@ -683,7 +686,7 @@ func TestFieldEncryptionAES256GCM(t *testing.T) {
 		t.Fatalf("generate key: %v", err)
 	}
 
-	enc, err := encrypt.NewEncryptor(hex.EncodeToString(key))
+	enc, err := encryption.NewEncryptor(hex.EncodeToString(key))
 	if err != nil {
 		t.Fatalf("create encryptor: %v", err)
 	}
@@ -738,7 +741,7 @@ func TestFieldEncryptionAES256GCM(t *testing.T) {
 
 // TestFieldEncryptionEmptyString verifies that empty strings pass through without error.
 func TestFieldEncryptionEmptyString(t *testing.T) {
-	enc, err := encrypt.NewEncryptor(hex.EncodeToString(make([]byte, 32)))
+	enc, err := encryption.NewEncryptor(hex.EncodeToString(make([]byte, 32)))
 	if err != nil {
 		t.Fatalf("create encryptor: %v", err)
 	}
@@ -763,13 +766,13 @@ func TestFieldEncryptionEmptyString(t *testing.T) {
 // TestFieldEncryptionInvalidKey verifies that invalid keys are rejected.
 func TestFieldEncryptionInvalidKey(t *testing.T) {
 	// Too short key.
-	_, err := encrypt.NewEncryptor("abcdef")
+	_, err := encryption.NewEncryptor("abcdef")
 	if err == nil {
 		t.Error("expected error for short key, got nil")
 	}
 
 	// Invalid hex.
-	_, err = encrypt.NewEncryptor("zzzz")
+	_, err = encryption.NewEncryptor("zzzz")
 	if err == nil {
 		t.Error("expected error for invalid hex key, got nil")
 	}

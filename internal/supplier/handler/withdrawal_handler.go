@@ -1,24 +1,38 @@
 package handler
 
 import (
+	"context"
+	"errors"
+	"math"
+
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
 	"github.com/travel-booking/server/internal/common/response"
 	"github.com/travel-booking/server/internal/shared/middleware"
+	"github.com/travel-booking/server/internal/supplier/model"
 	"github.com/travel-booking/server/internal/supplier/repository"
+	"github.com/travel-booking/server/internal/supplier/service"
 )
+
+// WithdrawalService defines the business logic required by WithdrawalHandler.
+type WithdrawalService interface {
+	ApplyWithdrawal(ctx context.Context, tenantID, supplierID, bankAccountID, amountCents int64) (*model.SupplierWithdrawal, error)
+	ListWithdrawals(tenantID, supplierID int64, status string, page, pageSize int) ([]model.SupplierWithdrawal, int64, error)
+}
 
 // WithdrawalHandler handles supplier withdrawal requests.
 type WithdrawalHandler struct {
 	supplierRepo *repository.SupplierRepository
+	svc          WithdrawalService
 	logger       *zap.Logger
 }
 
 // NewWithdrawalHandler creates a new WithdrawalHandler.
-func NewWithdrawalHandler(supplierRepo *repository.SupplierRepository, logger *zap.Logger) *WithdrawalHandler {
+func NewWithdrawalHandler(supplierRepo *repository.SupplierRepository, svc WithdrawalService, logger *zap.Logger) *WithdrawalHandler {
 	return &WithdrawalHandler{
 		supplierRepo: supplierRepo,
+		svc:          svc,
 		logger:       logger,
 	}
 }
@@ -51,21 +65,43 @@ func (h *WithdrawalHandler) ApplyWithdrawal(c *gin.Context) {
 		return
 	}
 
-	// TODO: Check available balance
-	// TODO: Create withdrawal record
-	// TODO: Submit for approval
+	// Check available balance
+	amountCents := int64(math.Round(req.Amount * 100))
+	withdrawal, err := h.svc.ApplyWithdrawal(c.Request.Context(), tenantID, supplierID, req.BankAccountID, amountCents)
+	if err != nil {
+		if errors.Is(err, service.ErrInsufficientBalance) {
+			response.BusinessError(c, response.CodeInsufficient, "insufficient balance")
+			return
+		}
+		h.logger.Error("withdrawal application failed", zap.Error(err))
+		response.ServerError(c, "withdrawal application failed")
+		return
+	}
 
 	response.OK(c, gin.H{
-		"message": "withdrawal application submitted",
-		"amount":  req.Amount,
+		"withdrawal_no": withdrawal.WithdrawalNo,
+		"amount":        withdrawal.Amount,
+		"status":        withdrawal.Status,
 	})
 }
 
 // ListWithdrawals handles GET /api/v2/supplier/withdrawals.
 func (h *WithdrawalHandler) ListWithdrawals(c *gin.Context) {
-	// TODO: implement withdrawal list with pagination
+	tenantID := middleware.GetTenantID(c)
+	supplierID := getSupplierID(c)
+	status := c.DefaultQuery("status", "all")
+	page := parseIntDefault(c, "page", 1)
+	pageSize := parseIntDefault(c, "pageSize", 20)
+
+	items, total, err := h.svc.ListWithdrawals(tenantID, supplierID, status, page, pageSize)
+	if err != nil {
+		h.logger.Error("list withdrawals failed", zap.Error(err))
+		response.ServerError(c, "list withdrawals failed")
+		return
+	}
+
 	response.OK(c, gin.H{
-		"items": []interface{}{},
-		"total": 0,
+		"items": items,
+		"total": total,
 	})
 }

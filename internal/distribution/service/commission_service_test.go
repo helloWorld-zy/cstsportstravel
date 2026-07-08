@@ -3,145 +3,252 @@ package service
 import (
 	"fmt"
 	"testing"
+	"time"
+
+	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
+	"go.uber.org/zap"
+	"gorm.io/driver/sqlite"
+	"gorm.io/gorm"
+
+	"github.com/travel-booking/server/internal/distribution/domain"
+	"github.com/travel-booking/server/internal/distribution/repository"
 )
 
-func TestCommissionService_CalculateCommission(t *testing.T) {
-	// Note: These tests validate the commission calculation logic.
-	// Database-dependent tests require integration test setup.
+func setupCommissionCalcTestDB(t *testing.T) *gorm.DB {
+	dsn := fmt.Sprintf("file:commission-calc-test-%s-%d?mode=memory&cache=shared", t.Name(), time.Now().UnixNano())
+	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	require.NoError(t, err)
 
-	t.Run("valid commission calculation", func(t *testing.T) {
-		distID1 := int64(1)
-		distID2 := int64(2)
+	schema := `
+CREATE TABLE distributor (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_id INTEGER NOT NULL DEFAULT 1,
+    user_id INTEGER NOT NULL,
+    distributor_no TEXT NOT NULL,
+    distributor_type TEXT NOT NULL DEFAULT 'personal',
+    level INTEGER NOT NULL DEFAULT 1,
+    grade TEXT NOT NULL DEFAULT 'normal',
+    status TEXT NOT NULL DEFAULT 'pending',
+    audit_deadline DATETIME,
+    real_name TEXT,
+    id_card_number TEXT,
+    id_card_front_url TEXT,
+    id_card_back_url TEXT,
+    enterprise_name TEXT,
+    credit_code TEXT,
+    business_license_url TEXT,
+    bank_name TEXT,
+    bank_account_name TEXT,
+    bank_account_number TEXT,
+    phone TEXT NOT NULL,
+    email TEXT,
+    promotion_channel TEXT,
+    invite_code TEXT,
+    agreement_signed_at DATETIME,
+    agreement_signed_ip TEXT,
+    agreement_deadline DATETIME,
+    grade_valid_until DATETIME,
+    frozen_reason TEXT,
+    frozen_until DATETIME,
+    total_commission REAL NOT NULL DEFAULT 0,
+    withdrawable_amount REAL NOT NULL DEFAULT 0,
+    frozen_amount REAL NOT NULL DEFAULT 0,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE commission_detail (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_id INTEGER NOT NULL,
+    order_id INTEGER NOT NULL,
+    distributor_id INTEGER NOT NULL,
+    commission_level INTEGER NOT NULL,
+    order_actual_amount REAL NOT NULL DEFAULT 0,
+    commission_rate REAL NOT NULL DEFAULT 0,
+    commission_amount REAL NOT NULL DEFAULT 0,
+    status TEXT NOT NULL DEFAULT 'pending',
+    frozen_until DATETIME,
+    settled_at DATETIME,
+    withdrawn_at DATETIME,
+    recovered_amount REAL,
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+`
+	require.NoError(t, db.Exec(schema).Error)
+	return db
+}
 
-		input := CommissionInput{
-			TenantID:          1,
-			OrderID:           100,
-			OrderActualAmount: 10000,
-			ProductCategory:   "outbound",
-			DistributorIDL1:   &distID1,
-			DistributorIDL2:   &distID2,
-			Level1Rate:        8.0,
-			Level2Rate:        3.0,
-		}
+func createCommissionCalcDistributor(t *testing.T, db *gorm.DB, userID int64, grade string) *domain.Distributor {
+	d := &domain.Distributor{
+		TenantID:        1,
+		UserID:          userID,
+		DistributorNo: fmt.Sprintf("D%03d", userID),
+		DistributorType: domain.DistributorTypePersonal,
+		Grade:           grade,
+		Status:          domain.DistributorStatusActive,
+		Phone:           "13800000000",
+		RealName:        "Test",
+	}
+	require.NoError(t, db.Create(d).Error)
+	return d
+}
 
-		// Validate input rules manually (since we can't call service without DB)
-		if input.Level2Rate > input.Level1Rate {
-			t.Error("level2 rate should not exceed level1 rate")
-		}
-
-		// Calculate expected values
-		level1Amount := input.OrderActualAmount * input.Level1Rate / 100
-		level2Amount := input.OrderActualAmount * input.Level2Rate / 100
-		total := level1Amount + level2Amount
-		maxCommission := input.OrderActualAmount * 0.5
-
-		if total > maxCommission {
-			t.Errorf("total commission %.2f exceeds 50%% cap %.2f", total, maxCommission)
-		}
-
-		if level1Amount != 800 {
-			t.Errorf("expected level1 commission 800, got %.2f", level1Amount)
-		}
-		if level2Amount != 300 {
-			t.Errorf("expected level2 commission 300, got %.2f", level2Amount)
-		}
-	})
-
-	t.Run("50% cap enforcement", func(t *testing.T) {
-		distID1 := int64(1)
-		distID2 := int64(2)
-
-		input := CommissionInput{
-			TenantID:          1,
-			OrderID:           101,
-			OrderActualAmount: 1000,
-			ProductCategory:   "domestic",
-			DistributorIDL1:   &distID1,
-			DistributorIDL2:   &distID2,
-			Level1Rate:        40.0, // 40% level1
-			Level2Rate:        20.0, // 20% level2 = 60% total > 50%
-		}
-
-		// This should fail validation: level2 rate > level1 rate is not the issue here
-		// The issue is total > 50%
-		level1Amount := input.OrderActualAmount * input.Level1Rate / 100
-		level2Amount := input.OrderActualAmount * input.Level2Rate / 100
-		total := level1Amount + level2Amount
-		maxCommission := input.OrderActualAmount * 0.5
-
-		if total <= maxCommission {
-			t.Error("test setup error: total should exceed 50% cap")
-		}
-
-		// After capping
-		ratio := maxCommission / total
-		cappedL1 := level1Amount * ratio
-		cappedL2 := level2Amount * ratio
-		cappedTotal := cappedL1 + cappedL2
-
-		if cappedTotal > maxCommission+0.01 {
-			t.Errorf("capped total %.2f should not exceed %.2f", cappedTotal, maxCommission)
-		}
-	})
-
-	t.Run("level2 rate cannot exceed level1 rate", func(t *testing.T) {
-		input := CommissionInput{
-			Level1Rate: 5.0,
-			Level2Rate: 8.0,
-		}
-
-		if input.Level2Rate > input.Level1Rate {
-			// This is the expected validation failure
-			t.Log("Correctly detected: level2 rate exceeds level1 rate")
-		} else {
-			t.Error("Should have detected level2 rate exceeds level1 rate")
-		}
-	})
-
-	t.Run("no level2 distributor means no level2 commission", func(t *testing.T) {
-		distID1 := int64(1)
-
-		input := CommissionInput{
-			TenantID:          1,
-			OrderID:           102,
-			OrderActualAmount: 5000,
-			ProductCategory:   "domestic",
-			DistributorIDL1:   &distID1,
-			DistributorIDL2:   nil, // No level 2 distributor
-			Level1Rate:        5.0,
-			Level2Rate:        2.0,
-		}
-
-		level1Amount := input.OrderActualAmount * input.Level1Rate / 100
-		var level2Amount float64
-		if input.DistributorIDL2 != nil {
-			level2Amount = input.OrderActualAmount * input.Level2Rate / 100
-		}
-
-		if level1Amount != 250 {
-			t.Errorf("expected level1 commission 250, got %.2f", level1Amount)
-		}
-		if level2Amount != 0 {
-			t.Errorf("expected level2 commission 0 (no level2 distributor), got %.2f", level2Amount)
-		}
-	})
+func int64Ptr(v int64) *int64 {
+	return &v
 }
 
 func TestDefaultFreezeDaysConfig(t *testing.T) {
 	config := DefaultFreezeDaysConfig()
-
-	if config.DomesticDays != 7 {
-		t.Errorf("expected domestic days 7, got %d", config.DomesticDays)
-	}
-	if config.OutboundDays != 15 {
-		t.Errorf("expected outbound days 15, got %d", config.OutboundDays)
-	}
-	if config.CruiseDays != 15 {
-		t.Errorf("expected cruise days 15, got %d", config.CruiseDays)
-	}
+	assert.Equal(t, 7, config.DomesticDays)
+	assert.Equal(t, 15, config.OutboundDays)
+	assert.Equal(t, 15, config.CruiseDays)
 }
 
-func TestCommissionInput_Validation(t *testing.T) {
+func TestCommissionService_CalculateCommission_Level1AndLevel2(t *testing.T) {
+	db := setupCommissionCalcTestDB(t)
+	dist1 := createCommissionCalcDistributor(t, db, 1, domain.DistributorGradeNormal)
+	dist2 := createCommissionCalcDistributor(t, db, 2, domain.DistributorGradeNormal)
+	distRepo := repository.NewDistributorRepository(db)
+	svc := NewCommissionService(nil, distRepo, db, zap.NewNop())
+
+	input := CommissionInput{
+		TenantID:          1,
+		OrderID:           100,
+		OrderActualAmount: 10000, // 10000 fen = 100 yuan
+		ProductCategory:   "outbound",
+		DistributorIDL1:   &dist1.ID,
+		DistributorIDL2:   &dist2.ID,
+		Level1Rate:        8.0,
+		Level2Rate:        3.0,
+	}
+
+	result, err := svc.CalculateCommission(input)
+	require.NoError(t, err)
+	require.NotNil(t, result.Level1Commission)
+	require.NotNil(t, result.Level2Commission)
+
+	assert.Equal(t, int64(800), toFen(result.Level1Commission.CommissionAmount))
+	assert.Equal(t, int64(300), toFen(result.Level2Commission.CommissionAmount))
+	assert.Equal(t, domain.DistributorLevel1, result.Level1Commission.CommissionLevel)
+	assert.Equal(t, domain.DistributorLevel2, result.Level2Commission.CommissionLevel)
+}
+
+func TestCommissionService_CalculateCommission_Level2Nil(t *testing.T) {
+	db := setupCommissionCalcTestDB(t)
+	dist1 := createCommissionCalcDistributor(t, db, 3, domain.DistributorGradeNormal)
+	distRepo := repository.NewDistributorRepository(db)
+	svc := NewCommissionService(nil, distRepo, db, zap.NewNop())
+
+	input := CommissionInput{
+		TenantID:          1,
+		OrderID:           101,
+		OrderActualAmount: 5000, // 50 yuan
+		ProductCategory:   "domestic",
+		DistributorIDL1:   &dist1.ID,
+		DistributorIDL2:   nil,
+		Level1Rate:        5.0,
+		Level2Rate:        2.0,
+	}
+
+	result, err := svc.CalculateCommission(input)
+	require.NoError(t, err)
+	require.NotNil(t, result.Level1Commission)
+	assert.Nil(t, result.Level2Commission)
+	assert.Equal(t, int64(250), toFen(result.Level1Commission.CommissionAmount))
+}
+
+func TestCommissionService_CalculateCommission_CapAt50Percent(t *testing.T) {
+	db := setupCommissionCalcTestDB(t)
+	dist1 := createCommissionCalcDistributor(t, db, 5, domain.DistributorGradeNormal)
+	dist2 := createCommissionCalcDistributor(t, db, 6, domain.DistributorGradeNormal)
+	distRepo := repository.NewDistributorRepository(db)
+	svc := NewCommissionService(nil, distRepo, db, zap.NewNop())
+
+	input := CommissionInput{
+		TenantID:          1,
+		OrderID:           102,
+		OrderActualAmount: 1000, // 10 yuan
+		ProductCategory:   "domestic",
+		DistributorIDL1:   &dist1.ID,
+		DistributorIDL2:   &dist2.ID,
+		Level1Rate:        40,
+		Level2Rate:        20, // total 60% > 50% cap
+	}
+
+	result, err := svc.CalculateCommission(input)
+	require.NoError(t, err)
+	require.NotNil(t, result.Level1Commission)
+	require.NotNil(t, result.Level2Commission)
+
+	// 50% cap on 1000 fen = 500 fen total
+	assert.Equal(t, int64(500), toFen(result.Level1Commission.CommissionAmount+result.Level2Commission.CommissionAmount))
+}
+
+func TestCommissionService_CalculateCommission_RoundsToFen(t *testing.T) {
+	db := setupCommissionCalcTestDB(t)
+	dist := createCommissionCalcDistributor(t, db, 7, domain.DistributorGradeNormal)
+	distRepo := repository.NewDistributorRepository(db)
+	svc := NewCommissionService(nil, distRepo, db, zap.NewNop())
+
+	input := CommissionInput{
+		TenantID:          1,
+		OrderID:           103,
+		OrderActualAmount: 10000, // 100 yuan
+		ProductCategory:   "domestic",
+		DistributorIDL1:   &dist.ID,
+		DistributorIDL2:   nil,
+		Level1Rate:        33.335, // 33.335% of 10000 fen = 3333.5 fen -> round to 3334 fen
+		Level2Rate:        0,
+	}
+
+	result, err := svc.CalculateCommission(input)
+	require.NoError(t, err)
+	require.NotNil(t, result.Level1Commission)
+	assert.Equal(t, int64(3334), toFen(result.Level1Commission.CommissionAmount))
+}
+
+func TestCommissionService_CalculateCommission_SeniorFreezeAcceleration(t *testing.T) {
+	db := setupCommissionCalcTestDB(t)
+	distNormal := createCommissionCalcDistributor(t, db, 8, domain.DistributorGradeNormal)
+	distSenior := createCommissionCalcDistributor(t, db, 9, domain.DistributorGradeSenior)
+	distRepo := repository.NewDistributorRepository(db)
+	svc := NewCommissionService(nil, distRepo, db, zap.NewNop())
+
+	normalResult, err := svc.CalculateCommission(CommissionInput{
+		TenantID:          1,
+		OrderID:           104,
+		OrderActualAmount: 10000,
+		ProductCategory:   "domestic",
+		DistributorIDL1:   &distNormal.ID,
+		Level1Rate:        5,
+		Level2Rate:        0,
+	})
+	require.NoError(t, err)
+
+	seniorResult, err := svc.CalculateCommission(CommissionInput{
+		TenantID:          1,
+		OrderID:           105,
+		OrderActualAmount: 10000,
+		ProductCategory:   "domestic",
+		DistributorIDL1:   &distSenior.ID,
+		Level1Rate:        5,
+		Level2Rate:        0,
+	})
+	require.NoError(t, err)
+
+	// Senior grade gets T+3 freeze regardless of category.
+	require.NotNil(t, normalResult.Level1Commission.FrozenUntil)
+	require.NotNil(t, seniorResult.Level1Commission.FrozenUntil)
+	assert.True(t, seniorResult.Level1Commission.FrozenUntil.Before(*normalResult.Level1Commission.FrozenUntil))
+}
+
+func TestCommissionService_CalculateCommission_Validation(t *testing.T) {
+	db := setupCommissionCalcTestDB(t)
+	dist := createCommissionCalcDistributor(t, db, 10, domain.DistributorGradeNormal)
+	distRepo := repository.NewDistributorRepository(db)
+	svc := NewCommissionService(nil, distRepo, db, zap.NewNop())
+
 	tests := []struct {
 		name    string
 		input   CommissionInput
@@ -152,7 +259,7 @@ func TestCommissionInput_Validation(t *testing.T) {
 			name: "valid input",
 			input: CommissionInput{
 				OrderActualAmount: 1000,
-				DistributorIDL1:   int64Ptr(1),
+				DistributorIDL1:   &dist.ID,
 				Level1Rate:        5.0,
 				Level2Rate:        2.0,
 			},
@@ -162,7 +269,7 @@ func TestCommissionInput_Validation(t *testing.T) {
 			name: "zero order amount",
 			input: CommissionInput{
 				OrderActualAmount: 0,
-				DistributorIDL1:   int64Ptr(1),
+				DistributorIDL1:   &dist.ID,
 				Level1Rate:        5.0,
 				Level2Rate:        2.0,
 			},
@@ -173,7 +280,7 @@ func TestCommissionInput_Validation(t *testing.T) {
 			name: "negative order amount",
 			input: CommissionInput{
 				OrderActualAmount: -100,
-				DistributorIDL1:   int64Ptr(1),
+				DistributorIDL1:   &dist.ID,
 				Level1Rate:        5.0,
 				Level2Rate:        2.0,
 			},
@@ -184,7 +291,7 @@ func TestCommissionInput_Validation(t *testing.T) {
 			name: "level1 rate too low",
 			input: CommissionInput{
 				OrderActualAmount: 1000,
-				DistributorIDL1:   int64Ptr(1),
+				DistributorIDL1:   &dist.ID,
 				Level1Rate:        0.05,
 				Level2Rate:        0.02,
 			},
@@ -195,7 +302,7 @@ func TestCommissionInput_Validation(t *testing.T) {
 			name: "level1 rate too high",
 			input: CommissionInput{
 				OrderActualAmount: 1000,
-				DistributorIDL1:   int64Ptr(1),
+				DistributorIDL1:   &dist.ID,
 				Level1Rate:        51.0,
 				Level2Rate:        2.0,
 			},
@@ -206,7 +313,7 @@ func TestCommissionInput_Validation(t *testing.T) {
 			name: "level2 rate exceeds level1",
 			input: CommissionInput{
 				OrderActualAmount: 1000,
-				DistributorIDL1:   int64Ptr(1),
+				DistributorIDL1:   &dist.ID,
 				Level1Rate:        3.0,
 				Level2Rate:        5.0,
 			},
@@ -227,30 +334,58 @@ func TestCommissionInput_Validation(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Validate basic rules
-			var err error
-			if tt.input.OrderActualAmount <= 0 {
-				err = fmt.Errorf("order actual amount must be positive")
-			} else if tt.input.DistributorIDL1 == nil {
-				err = fmt.Errorf("distributor_id_l1 is required")
-			} else if tt.input.Level1Rate < 0.1 || tt.input.Level1Rate > 50 {
-				err = fmt.Errorf("level1 rate must be between 0.1%% and 50%%")
-			} else if tt.input.Level2Rate < 0 || tt.input.Level2Rate > 30 {
-				err = fmt.Errorf("level2 rate must be between 0%% and 30%%")
-			} else if tt.input.Level2Rate > tt.input.Level1Rate {
-				err = fmt.Errorf("level2 rate exceeds level1 rate")
-			}
-
-			if tt.wantErr && err == nil {
-				t.Error("expected error but got nil")
-			}
-			if !tt.wantErr && err != nil {
-				t.Errorf("unexpected error: %v", err)
+			_, err := svc.CalculateCommission(tt.input)
+			if tt.wantErr {
+				require.Error(t, err)
+				assert.Contains(t, err.Error(), tt.errMsg)
+			} else {
+				require.NoError(t, err)
 			}
 		})
 	}
 }
 
-func int64Ptr(v int64) *int64 {
-	return &v
+func TestCommissionService_SaveCommission(t *testing.T) {
+	db := setupCommissionCalcTestDB(t)
+	dist1 := createCommissionCalcDistributor(t, db, 20, domain.DistributorGradeNormal)
+	dist2 := createCommissionCalcDistributor(t, db, 21, domain.DistributorGradeNormal)
+	distRepo := repository.NewDistributorRepository(db)
+	commRepo := repository.NewCommissionRepository(db)
+	svc := NewCommissionService(commRepo, distRepo, db, zap.NewNop())
+
+	now := time.Now()
+	result := &CommissionResult{
+		Level1Commission: &domain.CommissionDetail{
+			TenantID:          1,
+			OrderID:           200,
+			DistributorID:     dist1.ID,
+			CommissionLevel:   domain.DistributorLevel1,
+			OrderActualAmount: 100,
+			CommissionRate:    5,
+			CommissionAmount:  5,
+			Status:            domain.CommissionStatusPending,
+			FrozenUntil:       &now,
+		},
+		Level2Commission: &domain.CommissionDetail{
+			TenantID:          1,
+			OrderID:           200,
+			DistributorID:     dist2.ID,
+			CommissionLevel:   domain.DistributorLevel2,
+			OrderActualAmount: 100,
+			CommissionRate:    3,
+			CommissionAmount:  3,
+			Status:            domain.CommissionStatusPending,
+			FrozenUntil:       &now,
+		},
+	}
+
+	require.NoError(t, svc.SaveCommission(result))
+
+	commissions, err := commRepo.FindByOrderID(200)
+	require.NoError(t, err)
+	assert.Len(t, commissions, 2)
+
+	dist1Updated, err := distRepo.FindByID(1, dist1.ID)
+	require.NoError(t, err)
+	assert.InDelta(t, 5.0, dist1Updated.TotalCommission, 0.001)
 }

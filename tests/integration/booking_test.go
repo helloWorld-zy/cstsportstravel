@@ -133,12 +133,12 @@ func TestBookingFlow(t *testing.T) {
 					"gender":     "female",
 				},
 				{
-					"real_name":             "儿童一",
-					"id_card_no":            "110101202001013456",
-					"birth_date":            "2020-01-01",
-					"gender":                "male",
-					"is_child":              true,
-					"linked_adult_index":    0,
+					"real_name":          "儿童一",
+					"id_card_no":         "110101202001013456",
+					"birth_date":         "2020-01-01",
+					"gender":             "male",
+					"is_child":           true,
+					"linked_adult_index": 0,
 				},
 			},
 		}
@@ -543,7 +543,7 @@ func (e *testEnv) registerOrderRoutes() {
 				return
 			}
 			e.DB.Model(&order).Updates(map[string]interface{}{
-				"order_status": ordermodel.OrderStatusCancelled,
+				"order_status":  ordermodel.OrderStatusCancelled,
 				"cancel_reason": "user_cancel",
 			})
 			response.OK(c, map[string]interface{}{"status": ordermodel.OrderStatusCancelled})
@@ -629,7 +629,7 @@ func (e *testEnv) registerPaymentRoutes() {
 			// Update payment transaction.
 			e.DB.Model(&paymentmodel.PaymentTransaction{}).Where("order_id = ?", req.OrderID).
 				Updates(map[string]interface{}{
-					"status": paymentmodel.PaymentTxnStatusPaid,
+					"status":  paymentmodel.PaymentTxnStatusPaid,
 					"paid_at": time.Now(),
 				})
 

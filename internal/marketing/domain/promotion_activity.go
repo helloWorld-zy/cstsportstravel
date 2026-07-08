@@ -1,15 +1,17 @@
+// Package domain defines GORM models for the Marketing domain.
 package domain
 
 import (
 	"encoding/json"
+	"errors"
 	"time"
 )
 
 // Promotion activity type constants.
 const (
 	ActivityTypeFlashSale     = "flash_sale"     // 限时特惠
-	ActivityTypeFullReduction = "full_reduction"  // 满减活动
-	ActivityTypeEarlyBird     = "early_bird"      // 早鸟优惠
+	ActivityTypeFullReduction = "full_reduction" // 满减活动
+	ActivityTypeEarlyBird     = "early_bird"    // 早鸟优惠
 )
 
 // Promotion activity status constants.
@@ -20,17 +22,22 @@ const (
 	ActivityStatusCancelled = "cancelled" // 已取消
 )
 
-// FlashSaleRule defines rules for flash sale activities.
+// Errors for promotion activity operations.
+var (
+	ErrNoActivityStock = errors.New("activity stock insufficient")
+)
+
+// FlashSaleRule defines rules for flash sale activities. Monetary amounts are in cents.
 type FlashSaleRule struct {
-	FlashPrice    float64 `json:"flash_price"`     // 秒杀价/特惠价
-	ActivityStock int     `json:"activity_stock"`   // 活动库存
-	PerUserLimit  int     `json:"per_user_limit"`   // 每人限购
+	FlashPriceCents int64 `json:"flash_price_cents"` // 秒杀价/特惠价（分）
+	ActivityStock   int   `json:"activity_stock"`     // 活动库存
+	PerUserLimit    int   `json:"per_user_limit"`     // 每人限购
 }
 
-// ReductionTier defines a single tier in a full-reduction activity.
+// ReductionTier defines a single tier in a full-reduction activity. Amounts are in cents.
 type ReductionTier struct {
-	Threshold float64 `json:"threshold"` // 满减门槛
-	Discount  float64 `json:"discount"`  // 减免金额
+	ThresholdCents int64 `json:"threshold_cents"` // 满减门槛（分）
+	DiscountCents  int64 `json:"discount_cents"`  // 减免金额（分）
 }
 
 // FullReductionRule defines rules for full-reduction activities.
@@ -40,8 +47,8 @@ type FullReductionRule struct {
 
 // EarlyBirdTier defines a single tier in an early-bird activity.
 type EarlyBirdTier struct {
-	DaysBeforeDeparture int     `json:"days_before_departure"` // 提前天数
-	Rate                float64 `json:"rate"`                  // 折扣比例（如 80 = 8折）
+	DaysBeforeDeparture int   `json:"days_before_departure"` // 提前天数
+	Rate                int64 `json:"rate"`                  // 折扣比例（如 80 = 8折）
 }
 
 // EarlyBirdRule defines rules for early-bird activities.
@@ -51,22 +58,23 @@ type EarlyBirdRule struct {
 
 // PromotionActivity represents a marketing promotion activity.
 type PromotionActivity struct {
-	ID                  int64      `gorm:"primaryKey;autoIncrement" json:"id"`
-	TenantID            int64      `gorm:"column:tenant_id;not null;index:idx_promotion_activity_status" json:"tenant_id"`
-	ActivityName        string     `gorm:"column:activity_name;size:200;not null" json:"activity_name"`
-	ActivityType        string     `gorm:"column:activity_type;size:20;not null" json:"activity_type"`
-	StartTime           time.Time  `gorm:"column:start_time;not null;index:idx_promotion_activity_time" json:"start_time"`
-	EndTime             time.Time  `gorm:"column:end_time;not null;index:idx_promotion_activity_time" json:"end_time"`
-	ApplicableProducts  []int64    `gorm:"column:applicable_products;type:bigint[]" json:"applicable_products,omitempty"`
+	ID                   int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	TenantID             int64     `gorm:"column:tenant_id;not null;index:idx_promotion_activity_status" json:"tenant_id"`
+	ActivityName         string    `gorm:"column:activity_name;size:200;not null" json:"activity_name"`
+	ActivityType         string    `gorm:"column:activity_type;size:20;not null" json:"activity_type"`
+	StartTime            time.Time `gorm:"column:start_time;not null;index:idx_promotion_activity_time" json:"start_time"`
+	EndTime              time.Time `gorm:"column:end_time;not null;index:idx_promotion_activity_time" json:"end_time"`
+	ApplicableProducts   []int64   `gorm:"column:applicable_products;type:bigint[]" json:"applicable_products,omitempty"`
 	ApplicableCategories []int64   `gorm:"column:applicable_categories;type:bigint[]" json:"applicable_categories,omitempty"`
-	Rules               JSONB      `gorm:"column:rules;type:jsonb;not null" json:"rules"`
-	ActivityStock       *int       `gorm:"column:activity_stock" json:"activity_stock,omitempty"`
-	PerUserLimit        *int       `gorm:"column:per_user_limit" json:"per_user_limit,omitempty"`
-	StackableWithCoupon bool       `gorm:"column:stackable_with_coupon;not null;default:false" json:"stackable_with_coupon"`
-	Status              string     `gorm:"column:status;size:20;not null;default:draft;index:idx_promotion_activity_status" json:"status"`
-	CreatedBy           int64      `gorm:"column:created_by;not null" json:"created_by"`
-	CreatedAt           time.Time  `gorm:"column:created_at;not null;default:now()" json:"created_at"`
-	UpdatedAt           time.Time  `gorm:"column:updated_at;not null;default:now()" json:"updated_at"`
+	Rules                JSONB     `gorm:"column:rules;type:jsonb;not null" json:"rules"`
+	ActivityStock        *int      `gorm:"column:activity_stock" json:"activity_stock,omitempty"`
+	UsedStock            int       `gorm:"column:used_stock;not null;default:0" json:"used_stock"`
+	PerUserLimit         *int      `gorm:"column:per_user_limit" json:"per_user_limit,omitempty"`
+	StackableWithCoupon  bool      `gorm:"column:stackable_with_coupon;not null;default:false" json:"stackable_with_coupon"`
+	Status               string    `gorm:"column:status;size:20;not null;default:draft;index:idx_promotion_activity_status" json:"status"`
+	CreatedBy            int64     `gorm:"column:created_by;not null" json:"created_by"`
+	CreatedAt            time.Time `gorm:"column:created_at;not null;default:now()" json:"created_at"`
+	UpdatedAt            time.Time `gorm:"column:updated_at;not null;default:now()" json:"updated_at"`
 }
 
 // JSONB is a type alias for JSONB columns that marshals/unmarshals to JSON.

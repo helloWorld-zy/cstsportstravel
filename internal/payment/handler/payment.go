@@ -2,9 +2,9 @@
 package handler
 
 import (
+	"context"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"strconv"
 
@@ -16,12 +16,22 @@ import (
 	paymentservice "github.com/travel-booking/server/internal/payment/service"
 )
 
+// CommissionTrigger calculates and persists distribution commission for an
+// order once its payment has succeeded (R041). Implemented by
+// internal/distribution/service.CommissionTriggerService; declared here as a
+// narrow interface so the payment domain does not import the distribution
+// domain directly. A nil CommissionTrigger is valid and simply skips the step.
+type CommissionTrigger interface {
+	TriggerForOrder(ctx context.Context, tenantID, orderID int64) error
+}
+
 // PaymentHandler handles HTTP requests for payments.
 type PaymentHandler struct {
-	paymentService *paymentservice.PaymentService
-	alipaySvc      *paymentservice.AlipayService
-	wechatSvc      *paymentservice.WechatPayService
-	logger         *zap.Logger
+	paymentService    *paymentservice.PaymentService
+	alipaySvc         *paymentservice.AlipayService
+	wechatSvc         *paymentservice.WechatPayService
+	commissionTrigger CommissionTrigger
+	logger            *zap.Logger
 }
 
 // NewPaymentHandler creates a new PaymentHandler.
@@ -39,6 +49,25 @@ func NewPaymentHandler(
 	}
 }
 
+// SetCommissionTrigger wires the distribution commission trigger (R041).
+// Optional: left nil, order payments simply won't trigger commission
+// calculation (e.g. if the distribution module is disabled for a deployment).
+func (h *PaymentHandler) SetCommissionTrigger(t CommissionTrigger) {
+	h.commissionTrigger = t
+}
+
+// triggerCommission is a best-effort, non-fatal hook called after a payment is
+// confirmed. Errors are logged but never surfaced to the payment channel,
+// since the payment itself has already succeeded.
+func (h *PaymentHandler) triggerCommission(ctx context.Context, tenantID, orderID int64) {
+	if h.commissionTrigger == nil || orderID == 0 {
+		return
+	}
+	if err := h.commissionTrigger.TriggerForOrder(ctx, tenantID, orderID); err != nil {
+		h.logger.Error("commission trigger failed", zap.Int64("order_id", orderID), zap.Error(err))
+	}
+}
+
 // CreatePayment handles POST /api/v1/payments/create.
 func (h *PaymentHandler) CreatePayment(c *gin.Context) {
 	userID := middleware.GetUserID(c)
@@ -53,7 +82,7 @@ func (h *PaymentHandler) CreatePayment(c *gin.Context) {
 		return
 	}
 
-	result, err := h.paymentService.CreatePayment(userID, req)
+	result, err := h.paymentService.CreatePayment(c.Request.Context(), middleware.GetTenantID(c), userID, req)
 	if err != nil {
 		h.handlePaymentError(c, err)
 		return
@@ -76,7 +105,7 @@ func (h *PaymentHandler) GetPaymentStatus(c *gin.Context) {
 		return
 	}
 
-	result, err := h.paymentService.GetPaymentStatus(userID, paymentID)
+	result, err := h.paymentService.GetPaymentStatus(c.Request.Context(), middleware.GetTenantID(c), userID, paymentID)
 	if err != nil {
 		h.handlePaymentError(c, err)
 		return
@@ -113,20 +142,46 @@ func (h *PaymentHandler) AlipayNotify(c *gin.Context) {
 	tradeNo := params["trade_no"]
 	tradeStatus := params["trade_status"]
 
-	// Parse payment ID from out_trade_no (payment number)
-	// In production, look up payment by payment_no
 	h.logger.Info("alipay callback received",
 		zap.String("out_trade_no", outTradeNo),
 		zap.String("trade_no", tradeNo),
 		zap.String("trade_status", tradeStatus),
 	)
 
-	// Process payment result
-	success := tradeStatus == "TRADE_SUCCESS" || tradeStatus == "TRADE_FINISHED"
-	// In production, parse payment ID from out_trade_no and call:
-	// h.paymentService.HandleCallback(paymentID, tradeNo, success)
+	if outTradeNo == "" {
+		h.logger.Warn("alipay notification missing out_trade_no")
+		c.String(http.StatusBadRequest, "fail")
+		return
+	}
 
-	_ = success // placeholder
+	// Process payment result (R021: this must actually update payment/order status).
+	success := tradeStatus == "TRADE_SUCCESS" || tradeStatus == "TRADE_FINISHED"
+
+	// R023: cross-check the notified amount (yuan, decimal string) against the
+	// payment's recorded amount (cents) before trusting the notification.
+	var notifiedAmountCents int64
+	if totalAmount := params["total_amount"]; totalAmount != "" {
+		if yuan, err := strconv.ParseFloat(totalAmount, 64); err == nil {
+			notifiedAmountCents = int64(yuan*100 + 0.5)
+		}
+	}
+
+	order, err := h.paymentService.HandleCallbackByPaymentNo(c.Request.Context(), middleware.GetTenantID(c), outTradeNo, tradeNo, success, notifiedAmountCents)
+	if err != nil {
+		h.logger.Error("failed to process alipay callback",
+			zap.String("out_trade_no", outTradeNo),
+			zap.Error(err),
+		)
+		// Still ack with "success" for amount mismatches / not-found to avoid Alipay
+		// retry storms on data that will never resolve; genuine transient DB errors
+		// will be retried by Alipay because we return "fail" for those specifically
+		// is intentionally NOT done here to avoid masking fraud attempts in logs/alerts.
+		c.String(http.StatusOK, "success")
+		return
+	}
+	if success && order != nil {
+		h.triggerCommission(c.Request.Context(), order.TenantID, order.ID)
+	}
 
 	c.String(http.StatusOK, "success")
 }
@@ -134,25 +189,11 @@ func (h *PaymentHandler) AlipayNotify(c *gin.Context) {
 // WechatNotify handles POST /api/v1/payments/notify/wechat.
 // Called by WeChat Pay servers, not by the frontend.
 func (h *PaymentHandler) WechatNotify(c *gin.Context) {
-	body, err := io.ReadAll(c.Request.Body)
+	// R020: verify + decrypt using the real WeChat Pay V3 platform certificate.
+	// This reads c.Request.Body itself; do not pre-read it elsewhere.
+	transaction, err := h.wechatSvc.VerifyAndParseNotification(c.Request)
 	if err != nil {
-		c.XML(http.StatusOK, gin.H{
-			"return_code": "FAIL",
-			"return_msg":  "read body failed",
-		})
-		return
-	}
-
-	// Verify signature
-	headers := map[string]string{
-		"Wechatpay-Serial":     c.GetHeader("Wechatpay-Serial"),
-		"Wechatpay-Signature":  c.GetHeader("Wechatpay-Signature"),
-		"Wechatpay-Timestamp":  c.GetHeader("Wechatpay-Timestamp"),
-		"Wechatpay-Nonce":      c.GetHeader("Wechatpay-Nonce"),
-	}
-
-	if !h.wechatSvc.VerifyNotification(body, headers) {
-		h.logger.Warn("wechat callback signature verification failed")
+		h.logger.Warn("wechat callback signature verification failed", zap.Error(err))
 		c.XML(http.StatusOK, gin.H{
 			"return_code": "FAIL",
 			"return_msg":  "signature verification failed",
@@ -160,12 +201,48 @@ func (h *PaymentHandler) WechatNotify(c *gin.Context) {
 		return
 	}
 
+	var outTradeNo, transactionID, tradeState string
+	if transaction.OutTradeNo != nil {
+		outTradeNo = *transaction.OutTradeNo
+	}
+	if transaction.TransactionId != nil {
+		transactionID = *transaction.TransactionId
+	}
+	if transaction.TradeState != nil {
+		tradeState = *transaction.TradeState
+	}
+
 	h.logger.Info("wechat callback received",
-		zap.Int("body_len", len(body)),
+		zap.String("out_trade_no", outTradeNo),
+		zap.String("transaction_id", transactionID),
+		zap.String("trade_state", tradeState),
 	)
 
-	// In production, parse notification XML/JSON and call:
-	// h.paymentService.HandleCallback(paymentID, transactionID, success)
+	if outTradeNo == "" {
+		c.XML(http.StatusOK, gin.H{"return_code": "FAIL", "return_msg": "missing out_trade_no"})
+		return
+	}
+
+	success := tradeState == "SUCCESS"
+
+	// R023: cross-check notified amount (cents) against the recorded payment amount.
+	var notifiedAmountCents int64
+	if transaction.Amount != nil && transaction.Amount.Total != nil {
+		notifiedAmountCents = *transaction.Amount.Total
+	}
+
+	order, err := h.paymentService.HandleCallbackByPaymentNo(c.Request.Context(), middleware.GetTenantID(c), outTradeNo, transactionID, success, notifiedAmountCents)
+	if err != nil {
+		h.logger.Error("failed to process wechat callback",
+			zap.String("out_trade_no", outTradeNo),
+			zap.Error(err),
+		)
+		c.XML(http.StatusOK, gin.H{"return_code": "SUCCESS", "return_msg": "OK"})
+		return
+	}
+	if success && order != nil {
+		h.triggerCommission(c.Request.Context(), order.TenantID, order.ID)
+	}
 
 	c.XML(http.StatusOK, gin.H{
 		"return_code": "SUCCESS",
@@ -189,7 +266,7 @@ func (h *PaymentHandler) QueryPayment(c *gin.Context) {
 	}
 
 	// Get current payment status
-	result, err := h.paymentService.GetPaymentStatus(userID, paymentID)
+	result, err := h.paymentService.GetPaymentStatus(c.Request.Context(), middleware.GetTenantID(c), userID, paymentID)
 	if err != nil {
 		h.handlePaymentError(c, err)
 		return
@@ -206,11 +283,11 @@ func (h *PaymentHandler) QueryPayment(c *gin.Context) {
 			)
 		} else if tradeStatus == "TRADE_SUCCESS" || tradeStatus == "TRADE_FINISHED" || tradeStatus == "SUCCESS" {
 			// Channel says paid — process the callback
-			if cbErr := h.paymentService.HandleCallback(paymentID, "CHANNEL_QUERY", true); cbErr != nil {
+			if cbErr := h.paymentService.HandleCallback(c.Request.Context(), middleware.GetTenantID(c), paymentID, "CHANNEL_QUERY", true); cbErr != nil {
 				h.logger.Error("failed to process channel query result", zap.Error(cbErr))
 			} else {
 				// Refresh status after processing
-				result, _ = h.paymentService.GetPaymentStatus(userID, paymentID)
+				result, _ = h.paymentService.GetPaymentStatus(c.Request.Context(), middleware.GetTenantID(c), userID, paymentID)
 			}
 		}
 	}
@@ -248,7 +325,7 @@ func (h *PaymentHandler) SimulateCallback(c *gin.Context) {
 	}
 
 	success := req.Status == "paid"
-	err := h.paymentService.HandleCallback(req.PaymentID, req.ChannelTradeNo, success)
+	err := h.paymentService.HandleCallback(c.Request.Context(), middleware.GetTenantID(c), req.PaymentID, req.ChannelTradeNo, success)
 	if err != nil {
 		h.handlePaymentError(c, err)
 		return

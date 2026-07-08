@@ -44,13 +44,16 @@ func (h *OrderHandler) CreateOrder(c *gin.Context) {
 		return
 	}
 
+	req.IPAddress = c.ClientIP()
+	req.DeviceFingerprint = c.GetHeader("X-Device-Fingerprint")
+
 	// Determine channel from context (default: web)
 	channel := model.ChannelWeb
 	if c.GetHeader("X-Client") == "miniapp" {
 		channel = model.ChannelMiniApp
 	}
 
-	result, err := h.orderService.CreateOrder(userID, req, channel)
+	result, err := h.orderService.CreateOrder(c.Request.Context(), userID, middleware.GetTenantID(c), req, channel)
 	if err != nil {
 		h.handleOrderError(c, err)
 		return
@@ -78,7 +81,7 @@ func (h *OrderHandler) ListOrders(c *gin.Context) {
 		pageSize = 20
 	}
 
-	items, total, err := h.orderService.GetOrderList(userID, status, page, pageSize)
+	items, total, err := h.orderService.GetOrderList(c.Request.Context(), middleware.GetTenantID(c), userID, status, page, pageSize)
 	if err != nil {
 		h.logger.Error("failed to list orders", zap.Int64("user_id", userID), zap.Error(err))
 		response.ServerError(c, "failed to list orders")
@@ -107,7 +110,7 @@ func (h *OrderHandler) GetOrder(c *gin.Context) {
 		return
 	}
 
-	result, err := h.orderService.GetOrderDetail(userID, orderID)
+	result, err := h.orderService.GetOrderDetail(c.Request.Context(), middleware.GetTenantID(c), userID, orderID)
 	if err != nil {
 		h.handleOrderError(c, err)
 		return
@@ -137,7 +140,7 @@ func (h *OrderHandler) CancelOrder(c *gin.Context) {
 		req.Reason = "user cancelled"
 	}
 
-	if err := h.orderService.CancelOrder(userID, orderID, req.Reason); err != nil {
+	if err := h.orderService.CancelOrder(c.Request.Context(), middleware.GetTenantID(c), userID, orderID, req.Reason); err != nil {
 		h.handleOrderError(c, err)
 		return
 	}
@@ -154,7 +157,7 @@ func (h *OrderHandler) GetOrderStats(c *gin.Context) {
 		return
 	}
 
-	stats, err := h.orderService.GetOrderStats(userID)
+	stats, err := h.orderService.GetOrderStats(c.Request.Context(), middleware.GetTenantID(c), userID)
 	if err != nil {
 		h.logger.Error("failed to get order stats", zap.Int64("user_id", userID), zap.Error(err))
 		response.ServerError(c, "failed to get order stats")
@@ -178,7 +181,7 @@ func (h *OrderHandler) ConfirmOrder(c *gin.Context) {
 		return
 	}
 
-	if err := h.orderService.ConfirmOrder(userID, orderID); err != nil {
+	if err := h.orderService.ConfirmOrder(c.Request.Context(), middleware.GetTenantID(c), userID, orderID); err != nil {
 		h.handleOrderError(c, err)
 		return
 	}
@@ -195,6 +198,8 @@ func (h *OrderHandler) handleOrderError(c *gin.Context, err error) {
 		response.BadRequest(c, "order cannot be cancelled")
 	case errors.Is(err, orderservice.ErrNotRealNameVerified):
 		response.BusinessError(c, response.CodeValidation, "real-name verification required")
+	case errors.Is(err, orderservice.ErrOrderBlocked):
+		response.BusinessError(c, response.CodeForbidden, "order blocked by anti-fraud policy")
 	case errors.Is(err, productservice.ErrInsufficientStock):
 		response.Fail(c, http.StatusConflict, response.CodeStockEmpty, "insufficient stock")
 	case errors.Is(err, productservice.ErrDepartureNotOpen):

@@ -8,6 +8,7 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/travel-booking/server/internal/common/response"
+	"github.com/travel-booking/server/internal/shared/encryption"
 	"github.com/travel-booking/server/internal/shared/middleware"
 	"github.com/travel-booking/server/internal/supplier/model"
 	"github.com/travel-booking/server/internal/supplier/repository"
@@ -17,6 +18,7 @@ import (
 type AuditHandler struct {
 	supplierRepo *repository.SupplierRepository
 	qualRepo     *repository.QualificationRepository
+	encryptor    *encryption.Encryptor
 	logger       *zap.Logger
 }
 
@@ -24,11 +26,13 @@ type AuditHandler struct {
 func NewAuditHandler(
 	supplierRepo *repository.SupplierRepository,
 	qualRepo *repository.QualificationRepository,
+	encryptor *encryption.Encryptor,
 	logger *zap.Logger,
 ) *AuditHandler {
 	return &AuditHandler{
 		supplierRepo: supplierRepo,
 		qualRepo:     qualRepo,
+		encryptor:    encryptor,
 		logger:       logger,
 	}
 }
@@ -127,7 +131,11 @@ func (h *AuditHandler) handleApprove(c *gin.Context, supplier *model.Supplier, t
 
 	case model.SupplierStatusReviewing:
 		// Second review approval → activate supplier
-		if err := h.supplierRepo.UpdateStatus(tenantID, supplier.ID, model.SupplierStatusActive); err != nil {
+		contractDeadline := time.Now().Add(7 * 24 * time.Hour)
+		supplier.Status = model.SupplierStatusActive
+		supplier.ContractDeadline = &contractDeadline
+		supplier.UpdatedAt = time.Now()
+		if err := h.supplierRepo.Update(supplier); err != nil {
 			h.logger.Error("failed to activate supplier", zap.Error(err))
 			response.ServerError(c, "failed to approve")
 			return
@@ -198,8 +206,48 @@ func (h *AuditHandler) GetApplicationDetail(c *gin.Context) {
 
 	quals, _ := h.qualRepo.FindBySupplierID(tenantID, supplier.ID)
 
+	// Decrypt sensitive fields for admin display (Constitution §III).
+	legalPersonIDCard := supplier.LegalPersonIDCard
+	bankAccountNumber := supplier.BankAccountNumber
+	if h.encryptor != nil {
+		if decrypted, err := h.encryptor.Decrypt(supplier.LegalPersonIDCard); err == nil {
+			legalPersonIDCard = decrypted
+		}
+		if decrypted, err := h.encryptor.Decrypt(supplier.BankAccountNumber); err == nil {
+			bankAccountNumber = decrypted
+		}
+	}
+
 	response.OK(c, gin.H{
-		"supplier":      supplier,
+		"supplier": gin.H{
+			"id":                        supplier.ID,
+			"tenant_id":                 supplier.TenantID,
+			"supplier_no":               supplier.SupplierNo,
+			"company_name":              supplier.CompanyName,
+			"unified_social_credit_code": supplier.UnifiedSocialCreditCode,
+			"registered_address":        supplier.RegisteredAddress,
+			"registered_capital":        supplier.RegisteredCapital,
+			"establishment_date":        supplier.EstablishmentDate,
+			"business_license_url":      supplier.BusinessLicenseURL,
+			"legal_person_name":         supplier.LegalPersonName,
+			"legal_person_id_card":      legalPersonIDCard,
+			"business_scope":            supplier.BusinessScope,
+			"travel_license_no":         supplier.TravelLicenseNo,
+			"travel_license_url":        supplier.TravelLicenseURL,
+			"contact_name":              supplier.ContactName,
+			"contact_phone":             supplier.ContactPhone,
+			"contact_email":             supplier.ContactEmail,
+			"finance_contact_name":      supplier.FinanceContactName,
+			"finance_contact_phone":     supplier.FinanceContactPhone,
+			"bank_name":                 supplier.BankName,
+			"bank_account_name":         supplier.BankAccountName,
+			"bank_account_number":       bankAccountNumber,
+			"settlement_cycle":          supplier.SettlementCycle,
+			"status":                    supplier.Status,
+			"application_no":            supplier.ApplicationNo,
+			"applied_at":                supplier.AppliedAt,
+			"approved_at":               supplier.ApprovedAt,
+		},
 		"qualifications": quals,
 	})
 }

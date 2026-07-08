@@ -12,7 +12,9 @@ package encryption
 import (
 	"crypto/aes"
 	"crypto/cipher"
+	"crypto/hmac"
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
@@ -38,6 +40,23 @@ func NewEncryptor(hexKey string) (*Encryptor, error) {
 		return nil, fmt.Errorf("encryption key must be 32 bytes, got %d", len(key))
 	}
 	return &Encryptor{key: key}, nil
+}
+
+// HashDeterministic computes a deterministic HMAC-SHA256 "blind index" for a
+// sensitive field (e.g. phone number), hex-encoded. Unlike Encrypt (which uses
+// a random IV and therefore produces a different ciphertext every time), this
+// always produces the same output for the same input, so it can be used as a
+// lookup/uniqueness key without ever storing the sensitive value in plaintext
+// (R008). It reuses the encryptor's key as the HMAC key; since HMAC and
+// AES-GCM are cryptographically independent constructions, sharing the key
+// does not weaken either.
+func (e *Encryptor) HashDeterministic(plaintext string) string {
+	if plaintext == "" {
+		return ""
+	}
+	mac := hmac.New(sha256.New, e.key)
+	mac.Write([]byte(plaintext))
+	return hex.EncodeToString(mac.Sum(nil))
 }
 
 // Encrypt encrypts plaintext using AES-256-GCM with a random 12-byte IV.

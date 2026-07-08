@@ -113,34 +113,44 @@ func (r *DistributorRepository) UpdateGrade(tenantID, id int64, grade string) er
 
 // UpdateCommissionTotals updates the commission totals for a distributor.
 func (r *DistributorRepository) UpdateCommissionTotals(distributorID int64) error {
+	return r.updateCommissionTotals(r.db, distributorID)
+}
+
+// UpdateCommissionTotalsWithTx updates the commission totals for a distributor within a transaction.
+func (r *DistributorRepository) UpdateCommissionTotalsWithTx(tx *gorm.DB, distributorID int64) error {
+	return r.updateCommissionTotals(tx, distributorID)
+}
+
+// updateCommissionTotals is the shared implementation for commission total recalculation.
+func (r *DistributorRepository) updateCommissionTotals(db *gorm.DB, distributorID int64) error {
 	var totalCommission, withdrawableAmount, frozenAmount float64
 
-	// Calculate totals from commission_detail table
-	err := r.db.Model(&domain.CommissionDetail{}).
+	// Calculate totals from commission_detail table, subtracting any already recovered amounts.
+	err := db.Model(&domain.CommissionDetail{}).
 		Where("distributor_id = ? AND status != ?", distributorID, domain.CommissionStatusRecovered).
-		Select("COALESCE(SUM(commission_amount), 0)").
+		Select("COALESCE(SUM(commission_amount - COALESCE(recovered_amount, 0)), 0)").
 		Scan(&totalCommission).Error
 	if err != nil {
 		return err
 	}
 
-	err = r.db.Model(&domain.CommissionDetail{}).
+	err = db.Model(&domain.CommissionDetail{}).
 		Where("distributor_id = ? AND status = ?", distributorID, domain.CommissionStatusWithdrawable).
-		Select("COALESCE(SUM(commission_amount), 0)").
+		Select("COALESCE(SUM(commission_amount - COALESCE(recovered_amount, 0)), 0)").
 		Scan(&withdrawableAmount).Error
 	if err != nil {
 		return err
 	}
 
-	err = r.db.Model(&domain.CommissionDetail{}).
+	err = db.Model(&domain.CommissionDetail{}).
 		Where("distributor_id = ? AND status = ?", distributorID, domain.CommissionStatusFrozen).
-		Select("COALESCE(SUM(commission_amount), 0)").
+		Select("COALESCE(SUM(commission_amount - COALESCE(recovered_amount, 0)), 0)").
 		Scan(&frozenAmount).Error
 	if err != nil {
 		return err
 	}
 
-	return r.db.Model(&domain.Distributor{}).
+	return db.Model(&domain.Distributor{}).
 		Where("id = ?", distributorID).
 		Updates(map[string]interface{}{
 			"total_commission":    totalCommission,
@@ -196,6 +206,20 @@ func (r *DistributorRepository) ListByTypeAndGrade(tenantID int64, distributorTy
 	offset := (page - 1) * pageSize
 	err := query.Offset(offset).Limit(pageSize).Order("created_at DESC").Find(&distributors).Error
 	return distributors, total, err
+}
+
+// ListPendingAuditBefore returns distributors whose audit deadline is approaching
+// (deadline <= before) and are still in pending status. If tenantID is 0, all
+// tenants are scanned.
+func (r *DistributorRepository) ListPendingAuditBefore(tenantID int64, before time.Time) ([]domain.Distributor, error) {
+	var distributors []domain.Distributor
+	query := r.db.Model(&domain.Distributor{}).
+		Where("status = ? AND audit_deadline IS NOT NULL AND audit_deadline <= ?", domain.DistributorStatusPending, before)
+	if tenantID != 0 {
+		query = query.Where("tenant_id = ?", tenantID)
+	}
+	err := query.Order("audit_deadline ASC").Find(&distributors).Error
+	return distributors, err
 }
 
 // GenerateDistributorNo generates a unique 8-character alphanumeric distributor code.

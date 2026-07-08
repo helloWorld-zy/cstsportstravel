@@ -7,6 +7,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 
 	"github.com/travel-booking/server/internal/order/domain"
 	ordermodel "github.com/travel-booking/server/internal/order/model"
+	orderrepo "github.com/travel-booking/server/internal/order/repository"
 )
 
 // DepositService handles deposit payment business logic.
@@ -21,11 +23,12 @@ type DepositService struct {
 	defaultRatio float64 // default deposit ratio (0.30)
 	deadlineDays int     // balance deadline: N days before departure
 	graceHours   int     // grace period after deadline
+	orderRepo    *orderrepo.OrderRepository
 	logger       *zap.Logger
 }
 
 // NewDepositService creates a new DepositService.
-func NewDepositService(defaultRatio float64, deadlineDays, graceHours int, logger *zap.Logger) *DepositService {
+func NewDepositService(defaultRatio float64, deadlineDays, graceHours int, orderRepo *orderrepo.OrderRepository, logger *zap.Logger) *DepositService {
 	if defaultRatio <= 0 {
 		defaultRatio = domain.DefaultDepositRatio
 	}
@@ -35,6 +38,9 @@ func NewDepositService(defaultRatio float64, deadlineDays, graceHours int, logge
 	if graceHours <= 0 {
 		graceHours = domain.DefaultGracePeriodHours
 	}
+	if orderRepo == nil {
+		panic("orderRepo is required")
+	}
 	if logger == nil {
 		logger = zap.NewNop()
 	}
@@ -42,6 +48,7 @@ func NewDepositService(defaultRatio float64, deadlineDays, graceHours int, logge
 		defaultRatio: defaultRatio,
 		deadlineDays: deadlineDays,
 		graceHours:   graceHours,
+		orderRepo:    orderRepo,
 		logger:       logger,
 	}
 }
@@ -50,8 +57,8 @@ func NewDepositService(defaultRatio float64, deadlineDays, graceHours int, logge
 type CreateDepositPaymentInput struct {
 	OrderID      int64   `json:"order_id"`
 	Channel      string  `json:"channel"`       // alipay/wechat/unionpay
-	Method       string  `json:"method"`         // pc/wap/native/gateway
-	DepositRatio float64 `json:"deposit_ratio"`  // 0.10-0.50, 0 = use default
+	Method       string  `json:"method"`        // pc/wap/native/gateway
+	DepositRatio float64 `json:"deposit_ratio"` // 0.10-0.50, 0 = use default
 }
 
 // CreateDepositPaymentResult holds the result of creating a deposit payment.
@@ -119,7 +126,7 @@ func (s *DepositService) CreateDepositPayment(order *ordermodel.MainOrder, input
 
 // OnDepositSuccess handles post-deposit success processing.
 // FR-164: Transitions order to paid_deposit, records deposit amount and deadline.
-func (s *DepositService) OnDepositSuccess(order *ordermodel.MainOrder, depositAmount int64, paidAt time.Time) error {
+func (s *DepositService) OnDepositSuccess(ctx context.Context, tenantID int64, order *ordermodel.MainOrder, depositAmount int64, paidAt time.Time) error {
 	// Calculate balance amount (total - deposit)
 	balance := order.PayableAmount - depositAmount
 	if balance < 0 {
@@ -127,9 +134,12 @@ func (s *DepositService) OnDepositSuccess(order *ordermodel.MainOrder, depositAm
 	}
 
 	// Calculate balance deadline
+	var deadline time.Time
 	if order.BalanceDeadline == nil {
-		deadline := time.Now().AddDate(0, 0, s.deadlineDays)
+		deadline = time.Now().AddDate(0, 0, s.deadlineDays)
 		order.BalanceDeadline = &deadline
+	} else {
+		deadline = *order.BalanceDeadline
 	}
 
 	order.OrderStatus = ordermodel.OrderStatusPaidDeposit
@@ -137,6 +147,10 @@ func (s *DepositService) OnDepositSuccess(order *ordermodel.MainOrder, depositAm
 	order.DepositAmount = depositAmount
 	order.BalanceAmount = balance
 	order.DepositPaidAt = &paidAt
+
+	if err := s.orderRepo.UpdateDepositSuccess(ctx, tenantID, order.ID, depositAmount, balance, deadline, paidAt); err != nil {
+		return fmt.Errorf("persist deposit success: %w", err)
+	}
 
 	s.logger.Info("deposit payment successful, order transitioned to paid_deposit",
 		zap.Int64("order_id", order.ID),

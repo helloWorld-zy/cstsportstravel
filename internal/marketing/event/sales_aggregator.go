@@ -17,6 +17,7 @@ const (
 	EventOrderPaid     = "order.paid"
 	EventOrderRefunded = "order.refunded"
 	EventOrderCanceled = "order.canceled"
+	EventPaymentSuccess = "payment.success"
 )
 
 // SalesEvent represents an order/payment/refund event from NATS.
@@ -78,7 +79,7 @@ func (a *SalesAggregator) HandleEvent(ctx context.Context, event *SalesEvent) er
 			pipe.HIncrBy(ctx, chKey, "gmv_cents", event.AmountCents)
 		}
 
-	case EventOrderPaid:
+	case EventOrderPaid, EventPaymentSuccess:
 		pipe.HIncrBy(ctx, redisKey, "paid_gmv_cents", event.PaidAmount)
 		pipe.HIncrBy(ctx, redisKey, "paid_count", 1)
 

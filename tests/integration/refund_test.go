@@ -200,9 +200,9 @@ func TestRefundCancellationRuleCalculation(t *testing.T) {
 	env := setupTestEnv(t)
 
 	testCases := []struct {
-		name              string
+		name                string
 		daysBeforeDeparture int
-		expectedPercentage float64
+		expectedPercentage  float64
 	}{
 		{"30 days before → 100%", 30, 100},
 		{"15 days before → 100%", 15, 100},
@@ -359,13 +359,13 @@ func (e *testEnv) registerRefundRoutes() {
 
 			// Create refund record.
 			refund := paymentmodel.RefundRecord{
-				OrderID:      order.ID,
-				PaymentID:    1, // simplified
-				RefundNo:     fmt.Sprintf("REF-%s-%04d", time.Now().Format("20060102150405"), 1),
-				RefundAmount: refundAmount,
-				RefundReason: "行程变更",
-				RefundType:   paymentmodel.RefundTypeFull,
-				Status:       paymentmodel.RefundStatusPending,
+				OrderID:       order.ID,
+				PaymentID:     1, // simplified
+				RefundNo:      fmt.Sprintf("REF-%s-%04d", time.Now().Format("20060102150405"), 1),
+				RefundAmount:  refundAmount,
+				RefundReason:  "行程变更",
+				RefundType:    paymentmodel.RefundTypeFull,
+				Status:        paymentmodel.RefundStatusPending,
 				ApprovalLevel: approvalLevel,
 			}
 			e.DB.Create(&refund)

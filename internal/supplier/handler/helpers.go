@@ -8,6 +8,11 @@ import (
 	"github.com/travel-booking/server/internal/shared/middleware"
 )
 
+// parseID parses an integer path parameter.
+func parseID(c *gin.Context, key string) (int64, error) {
+	return strconv.ParseInt(c.Param(key), 10, 64)
+}
+
 // getSupplierID extracts the supplier ID from Gin context.
 func getSupplierID(c *gin.Context) int64 {
 	if sid, exists := c.Get(middleware.ContextKeySupplierID); exists {

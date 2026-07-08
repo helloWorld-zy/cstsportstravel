@@ -9,6 +9,7 @@ import (
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
+	"github.com/travel-booking/server/internal/common/response"
 	ordermodel "github.com/travel-booking/server/internal/order/model"
 	paymentmodel "github.com/travel-booking/server/internal/payment/model"
 	productmodel "github.com/travel-booking/server/internal/product/model"
@@ -17,13 +18,18 @@ import (
 
 // AdminOrderService provides business logic for admin order management.
 type AdminOrderService struct {
-	db     *gorm.DB
-	logger *zap.Logger
+	db                  *gorm.DB
+	logger              *zap.Logger
+	fieldPermissionCheck FieldPermissionChecker
 }
 
 // NewAdminOrderService creates a new AdminOrderService.
-func NewAdminOrderService(db *gorm.DB, logger *zap.Logger) *AdminOrderService {
-	return &AdminOrderService{db: db, logger: logger}
+func NewAdminOrderService(db *gorm.DB, logger *zap.Logger, checker ...FieldPermissionChecker) *AdminOrderService {
+	svc := &AdminOrderService{db: db, logger: logger}
+	if len(checker) > 0 {
+		svc.fieldPermissionCheck = checker[0]
+	}
+	return svc
 }
 
 // --- Request/Response DTOs ---
@@ -138,7 +144,7 @@ type PaginatedAdminOrdersResponse struct {
 // --- Service Methods ---
 
 // ListOrders returns a paginated admin order list with multi-dimension filters.
-func (s *AdminOrderService) ListOrders(req AdminOrderListRequest) (*PaginatedAdminOrdersResponse, error) {
+func (s *AdminOrderService) ListOrders(req AdminOrderListRequest, roles []string) (*PaginatedAdminOrdersResponse, error) {
 	if req.Page < 1 {
 		req.Page = 1
 	}
@@ -211,6 +217,8 @@ func (s *AdminOrderService) ListOrders(req AdminOrderListRequest) (*PaginatedAdm
 		}
 	}
 
+	canViewPhone := s.hasFieldPermission(roles, "user", "phone")
+
 	// Build response
 	items := make([]AdminOrderResponse, len(orders))
 	for i, o := range orders {
@@ -222,7 +230,7 @@ func (s *AdminOrderService) ListOrders(req AdminOrderListRequest) (*PaginatedAdm
 		items[i] = AdminOrderResponse{
 			ID:            o.ID,
 			OrderNo:       o.OrderNo,
-			UserPhone:     maskPhone(o.ContactPhone),
+			UserPhone:     s.maskPhone(o.ContactPhone, canViewPhone),
 			ProductName:   prodName,
 			OrderStatus:   o.OrderStatus,
 			PayableAmount: o.PayableAmount,
@@ -244,7 +252,7 @@ func (s *AdminOrderService) ListOrders(req AdminOrderListRequest) (*PaginatedAdm
 }
 
 // GetOrderDetail returns the full order detail with all relations.
-func (s *AdminOrderService) GetOrderDetail(orderID int64) (*AdminOrderDetailResponse, error) {
+func (s *AdminOrderService) GetOrderDetail(orderID int64, roles []string) (*AdminOrderDetailResponse, error) {
 	var order ordermodel.MainOrder
 	err := s.db.
 		Preload("Travellers", func(db *gorm.DB) *gorm.DB {
@@ -358,6 +366,7 @@ func (s *AdminOrderService) GetOrderDetail(orderID int64) (*AdminOrderDetailResp
 	}
 
 	// Build timestamps
+	canViewPhone := s.hasFieldPermission(roles, "user", "phone")
 	var paidAt, cancelledAt, completedAt *string
 	if order.PaidAt != nil {
 		s := order.PaidAt.Format(time.RFC3339)
@@ -376,7 +385,7 @@ func (s *AdminOrderService) GetOrderDetail(orderID int64) (*AdminOrderDetailResp
 		AdminOrderResponse: AdminOrderResponse{
 			ID:            order.ID,
 			OrderNo:       order.OrderNo,
-			UserPhone:     maskPhone(user.Phone),
+			UserPhone:     s.maskPhone(user.Phone, canViewPhone),
 			ProductName:   product.ProductName,
 			OrderStatus:   order.OrderStatus,
 			PayableAmount: order.PayableAmount,
@@ -391,7 +400,7 @@ func (s *AdminOrderService) GetOrderDetail(orderID int64) (*AdminOrderDetailResp
 		DiscountAmount:         order.DiscountAmount,
 		SingleSupplementAmount: order.SingleSupplementAmount,
 		AddonAmount:            order.AddonAmount,
-		ContactPhone:           maskPhone(order.ContactPhone),
+		ContactPhone:           s.maskPhone(order.ContactPhone, canViewPhone),
 		Remark:                 order.Remark,
 		PaymentStatus:          order.PaymentStatus,
 		CancelReason:           order.CancelReason,
@@ -405,10 +414,35 @@ func (s *AdminOrderService) GetOrderDetail(orderID int64) (*AdminOrderDetailResp
 	}, nil
 }
 
-// maskPhone masks a phone number: 138****8000.
-func maskPhone(phone string) string {
-	if len(phone) < 7 {
+// hasFieldPermission checks whether any of the provided roles can access the given field.
+// It uses the injected FieldPermissionChecker if available; otherwise it defaults to
+// denying access to sensitive fields for safety (fail closed).
+func (s *AdminOrderService) hasFieldPermission(roleCodes []string, resource, field string) bool {
+	if s.fieldPermissionCheck != nil {
+		return s.fieldPermissionCheck(roleCodes, resource, field)
+	}
+	// Default fail-closed: only allow phone view for admin/super_admin/finance roles.
+	if resource == "user" && field == "phone" {
+		for _, role := range roleCodes {
+			if role == "admin" || role == "super_admin" || role == "finance" {
+				return true
+			}
+		}
+		return false
+	}
+	return true
+}
+
+// maskPhone returns the masked phone unless the caller has explicit field permission.
+func (s *AdminOrderService) maskPhone(phone string, canView bool) string {
+	if canView {
 		return phone
 	}
-	return phone[:3] + "****" + phone[len(phone)-4:]
+	return response.MaskPhone(phone)
+}
+
+// maskPhoneStandalone masks a phone number: 138****8000.
+// Kept for callers without role context; prefer maskPhone for RBAC-aware masking.
+func maskPhone(phone string) string {
+	return response.MaskPhone(phone)
 }

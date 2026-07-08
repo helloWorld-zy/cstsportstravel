@@ -41,6 +41,15 @@ func MaskBankCard(cardNo string) string {
 	return cardNo[:6] + strings.Repeat("*", len(cardNo)-10) + cardNo[len(cardNo)-4:]
 }
 
+// MaskPassportNo masks a passport number showing first 2 and last 2 characters.
+// Example: "E12345678" -> "E1*****78"
+func MaskPassportNo(passportNo string) string {
+	if len(passportNo) < 6 {
+		return passportNo
+	}
+	return passportNo[:2] + strings.Repeat("*", len(passportNo)-4) + passportNo[len(passportNo)-2:]
+}
+
 // MaskEmail masks an email address showing first 3 characters of local part.
 // Example: "user@example.com" -> "use***@example.com"
 func MaskEmail(email string) string {

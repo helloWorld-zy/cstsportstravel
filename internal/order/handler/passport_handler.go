@@ -11,19 +11,24 @@ import (
 	"github.com/travel-booking/server/internal/common/response"
 	"github.com/travel-booking/server/internal/order/model"
 	"github.com/travel-booking/server/internal/order/service"
+	productrepo "github.com/travel-booking/server/internal/product/repository"
 )
 
 // PassportHandler handles HTTP requests for passport management.
 type PassportHandler struct {
-	ocrAdapter service.OCRAdapter
-	logger     *zap.Logger
+	passportSvc *service.PassportService
+	ocrAdapter  service.OCRAdapter
+	countryRepo *productrepo.CountryRepository
+	logger      *zap.Logger
 }
 
 // NewPassportHandler creates a new PassportHandler.
-func NewPassportHandler(ocrAdapter service.OCRAdapter, logger *zap.Logger) *PassportHandler {
+func NewPassportHandler(passportSvc *service.PassportService, ocrAdapter service.OCRAdapter, countryRepo *productrepo.CountryRepository, logger *zap.Logger) *PassportHandler {
 	return &PassportHandler{
-		ocrAdapter: ocrAdapter,
-		logger:     logger,
+		passportSvc: passportSvc,
+		ocrAdapter:  ocrAdapter,
+		countryRepo: countryRepo,
+		logger:      logger,
 	}
 }
 
@@ -53,6 +58,7 @@ func (h *PassportHandler) CreatePassport(c *gin.Context) {
 		response.Unauthorized(c, "user not authenticated")
 		return
 	}
+	tenantID := middleware.GetTenantID(c)
 
 	// Parse passport expiry
 	expiry, err := time.Parse("2006-01-02", req.PassportExpiry)
@@ -68,9 +74,24 @@ func (h *PassportHandler) CreatePassport(c *gin.Context) {
 		return
 	}
 
-	_ = userID // Will be used for DB insert
+	passport, err := h.passportSvc.Create(tenantID, userID, service.UpsertPassportInput{
+		NameCN:         req.NameCN,
+		NamePinyin:     req.NamePinyin,
+		PassportNumber: req.PassportNumber,
+		PassportExpiry: req.PassportExpiry,
+		IssuePlace:     req.IssuePlace,
+		Nationality:    req.Nationality,
+		Gender:         req.Gender,
+		BirthDate:      req.BirthDate,
+		IsDefault:      req.IsDefault,
+	})
+	if err != nil {
+		h.logger.Error("failed to create passport", zap.Int64("user_id", userID), zap.Error(err))
+		response.ServerError(c, "创建护照信息失败")
+		return
+	}
 
-	response.OKMessage(c, "passport created successfully")
+	response.Created(c, passport)
 }
 
 // ValidatePassportExpiryRequest holds the request for passport expiry validation.
@@ -101,8 +122,14 @@ func (h *PassportHandler) ValidatePassportExpiry(c *gin.Context) {
 		return
 	}
 
-	// Default to 6 months requirement
+	// Default to 6 months requirement, or the destination country's configured
+	// PassportValidityMonths when country_id is provided (R076).
 	requiredMonths := 6
+	if req.CountryID > 0 && h.countryRepo != nil {
+		if country, err := h.countryRepo.FindByID(req.CountryID); err == nil && country.PassportValidityMonths > 0 {
+			requiredMonths = country.PassportValidityMonths
+		}
+	}
 
 	passport := &model.PassportInfo{
 		PassportExpiry: expiry,
@@ -153,9 +180,15 @@ func (h *PassportHandler) GetPassportList(c *gin.Context) {
 		response.Unauthorized(c, "user not authenticated")
 		return
 	}
+	tenantID := middleware.GetTenantID(c)
 
-	_ = userID // Will be used for DB query
+	passports, err := h.passportSvc.List(tenantID, userID)
+	if err != nil {
+		h.logger.Error("failed to list passports", zap.Int64("user_id", userID), zap.Error(err))
+		response.ServerError(c, "获取护照信息失败")
+		return
+	}
 
-	// Placeholder - in production, query passport_info table
-	response.OK(c, []interface{}{})
+	response.OK(c, passports)
 }
+

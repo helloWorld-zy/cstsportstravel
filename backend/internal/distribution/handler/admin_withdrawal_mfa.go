@@ -12,7 +12,7 @@ import (
 	"net/http"
 
 	"github.com/gin-gonic/gin"
-	"github.com/travel-booking/server/internal/shared/middleware"
+	"github.com/travel-booking/server/backend/internal/shared/middleware"
 )
 
 // WithdrawalMFAOperation defines a withdrawal operation requiring MFA.

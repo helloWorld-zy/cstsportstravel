@@ -205,9 +205,9 @@ func TestUserFrequentTravellerCRUD(t *testing.T) {
 
 	// Create a user.
 	user := &usermodel.UserAccount{
-		Phone:   "13800138002",
+		Phone:    "13800138002",
 		Nickname: "旅行者002",
-		Status:  usermodel.UserStatusActive,
+		Status:   usermodel.UserStatusActive,
 	}
 	env.DB.Create(user)
 
@@ -313,8 +313,8 @@ func (e *testEnv) registerUserRoutes() {
 			user.POST("/me/real-name", func(c *gin.Context) {
 				userID := middleware.GetUserID(c)
 				var req struct {
-					RealName  string `json:"real_name"`
-					IDCardNo  string `json:"id_card_no"`
+					RealName string `json:"real_name"`
+					IDCardNo string `json:"id_card_no"`
 				}
 				if err := c.ShouldBindJSON(&req); err != nil {
 					response.BadRequest(c, "invalid request")
@@ -353,10 +353,10 @@ func (e *testEnv) registerUserRoutes() {
 				traveller.POST("", func(c *gin.Context) {
 					userID := middleware.GetUserID(c)
 					var req struct {
-						RealName  string `json:"real_name"`
-						IDCardNo  string `json:"id_card_no"`
-						Phone     string `json:"phone"`
-						Gender    string `json:"gender"`
+						RealName string `json:"real_name"`
+						IDCardNo string `json:"id_card_no"`
+						Phone    string `json:"phone"`
+						Gender   string `json:"gender"`
 					}
 					if err := c.ShouldBindJSON(&req); err != nil {
 						response.BadRequest(c, "invalid request")
@@ -377,10 +377,10 @@ func (e *testEnv) registerUserRoutes() {
 
 					// Return with masked fields.
 					response.OK(c, map[string]interface{}{
-						"id":       traveller.ID,
+						"id":        traveller.ID,
 						"real_name": req.RealName[:1] + "**",
-						"phone":    req.Phone[:3] + "****" + req.Phone[7:],
-						"gender":   req.Gender,
+						"phone":     req.Phone[:3] + "****" + req.Phone[7:],
+						"gender":    req.Gender,
 					})
 				})
 			}

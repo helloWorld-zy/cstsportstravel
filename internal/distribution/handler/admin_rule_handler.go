@@ -2,24 +2,32 @@ package handler
 
 import (
 	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
+
+	"github.com/travel-booking/server/internal/common/middleware"
+	"github.com/travel-booking/server/internal/common/response"
+	"github.com/travel-booking/server/internal/distribution/domain"
+	"github.com/travel-booking/server/internal/distribution/repository"
 )
 
 // AdminRuleHandler handles admin distribution rule configuration operations.
 type AdminRuleHandler struct {
-	db     *gorm.DB
-	logger *zap.Logger
+	db       *gorm.DB
+	ruleRepo *repository.CommissionRuleConfigRepository
+	logger   *zap.Logger
 }
 
 // NewAdminRuleHandler creates a new AdminRuleHandler.
 func NewAdminRuleHandler(db *gorm.DB, logger *zap.Logger) *AdminRuleHandler {
 	return &AdminRuleHandler{
-		db:     db,
-		logger: logger,
+		db:       db,
+		ruleRepo: repository.NewCommissionRuleConfigRepository(db),
+		logger:   logger,
 	}
 }
 
@@ -38,22 +46,58 @@ type CommissionRuleConfig struct {
 	CreatedAt    time.Time `json:"created_at"`
 }
 
+func toCommissionRuleConfig(r domain.CommissionRule) CommissionRuleConfig {
+	return CommissionRuleConfig{
+		ID:            r.ID,
+		TenantID:      r.TenantID,
+		ScopeType:     r.ScopeType,
+		ScopeID:       r.ScopeID,
+		Level1Rate:    r.Level1Rate,
+		Level2Rate:    r.Level2Rate,
+		EffectiveFrom: r.EffectiveFrom,
+		EffectiveTo:   r.EffectiveTo,
+		Status:        r.Status,
+		CreatedBy:     r.CreatedBy,
+		CreatedAt:     r.CreatedAt,
+	}
+}
+
 // ListCommissionRules handles GET /api/v2/admin/distribution/commission-rules
 // PRD §8.6.4: 三级佣金比例配置
 func (h *AdminRuleHandler) ListCommissionRules(c *gin.Context) {
-	tenantID, _ := c.Get("tenant_id")
-	_ = tenantID
+	tenantID := middleware.GetTenantID(c)
+	scopeType := c.Query("scope_type")
+	page, pageSize := parsePagination(c)
 
-	// TODO: Query from database
-	// For now, return placeholder structure
-	c.JSON(http.StatusOK, gin.H{
-		"code":    200,
-		"message": "Success",
-		"data": gin.H{
-			"rules": []gin.H{},
-			"total": 0,
-		},
+	rules, total, err := h.ruleRepo.List(tenantID, scopeType, page, pageSize)
+	if err != nil {
+		h.logger.Error("failed to list commission rules", zap.Error(err))
+		response.ServerError(c, "failed to list commission rules")
+		return
+	}
+
+	configs := make([]CommissionRuleConfig, 0, len(rules))
+	for _, r := range rules {
+		configs = append(configs, toCommissionRuleConfig(r))
+	}
+
+	response.OK(c, gin.H{
+		"rules": configs,
+		"total": total,
 	})
+}
+
+// parsePagination reads page/page_size query params with sane defaults.
+func parsePagination(c *gin.Context) (page, pageSize int) {
+	page = 1
+	pageSize = 20
+	if p, err := strconv.Atoi(c.Query("page")); err == nil && p > 0 {
+		page = p
+	}
+	if ps, err := strconv.Atoi(c.Query("page_size")); err == nil && ps > 0 && ps <= 100 {
+		pageSize = ps
+	}
+	return page, pageSize
 }
 
 // CreateCommissionRuleRequest represents the request body for creating a commission rule.
@@ -71,46 +115,45 @@ type CreateCommissionRuleRequest struct {
 func (h *AdminRuleHandler) CreateCommissionRule(c *gin.Context) {
 	var req CreateCommissionRuleRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "Invalid request: " + err.Error()})
+		response.BadRequest(c, "invalid request: "+err.Error())
 		return
 	}
 
 	// Validate: level1 rate >= level2 rate
 	if req.Level2Rate > req.Level1Rate {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"code":    400,
-			"message": "Level2 rate cannot exceed level1 rate",
-		})
+		response.BadRequest(c, "Level2 rate cannot exceed level1 rate")
 		return
 	}
 
 	// Validate scope
 	if req.ScopeType != "global" && req.ScopeID == nil {
-		c.JSON(http.StatusBadRequest, gin.H{
-			"code":    400,
-			"message": "Scope ID is required for category and product scope types",
-		})
+		response.BadRequest(c, "Scope ID is required for category and product scope types")
+		return
+	}
+	if req.ScopeType != "global" && req.ScopeID != nil && *req.ScopeID <= 0 {
+		response.BadRequest(c, "Scope ID must be a positive integer for category and product scope types")
 		return
 	}
 
-	// TODO: Save to database
-	// TODO: Invalidate cache (5-minute refresh)
+	adminID := middleware.GetUserID(c)
+	rule := &domain.CommissionRule{
+		TenantID:      middleware.GetTenantID(c),
+		ScopeType:     req.ScopeType,
+		ScopeID:       req.ScopeID,
+		Level1Rate:    req.Level1Rate,
+		Level2Rate:    req.Level2Rate,
+		EffectiveFrom: req.EffectiveFrom,
+		EffectiveTo:   req.EffectiveTo,
+		Status:        domain.CommissionRuleStatusActive,
+		CreatedBy:     adminID,
+	}
+	if err := h.ruleRepo.Create(rule); err != nil {
+		h.logger.Error("failed to create commission rule", zap.Error(err))
+		response.ServerError(c, "failed to create commission rule")
+		return
+	}
 
-	adminID, _ := c.Get("user_id")
-
-	c.JSON(http.StatusOK, gin.H{
-		"code":    200,
-		"message": "Commission rule created",
-		"data": gin.H{
-			"scope_type":     req.ScopeType,
-			"scope_id":       req.ScopeID,
-			"level1_rate":    req.Level1Rate,
-			"level2_rate":    req.Level2Rate,
-			"effective_from": req.EffectiveFrom,
-			"effective_to":   req.EffectiveTo,
-			"created_by":     adminID,
-		},
-	})
+	response.Created(c, toCommissionRuleConfig(*rule))
 }
 
 // SettlementRuleConfig represents settlement rule configuration.

@@ -49,8 +49,8 @@ func TestAlipayService_VerifyNotification_NotConfigured(t *testing.T) {
 	svc := NewAlipayService(config.AlipayConfig{}, zap.NewNop())
 
 	params := map[string]string{
-		"sign":          "test_sign",
-		"out_trade_no":  "PAY001",
+		"sign":         "test_sign",
+		"out_trade_no": "PAY001",
 	}
 
 	if svc.VerifyNotification(params) {
@@ -66,8 +66,8 @@ func TestAlipayService_VerifyNotification_NoClient(t *testing.T) {
 	svc := NewAlipayService(cfg, zap.NewNop())
 
 	params := map[string]string{
-		"sign":          "test_sign",
-		"out_trade_no":  "PAY001",
+		"sign":         "test_sign",
+		"out_trade_no": "PAY001",
 	}
 
 	// Client not initialized due to invalid key → should return false

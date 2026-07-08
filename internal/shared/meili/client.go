@@ -143,7 +143,7 @@ type SearchResult struct {
 type SearchRequest struct {
 	Limit                int
 	Offset               int
-	Filter               string
+	Filter               interface{}
 	Facets               []string
 	Sort                 []string
 	AttributesToRetrieve []string
@@ -159,7 +159,7 @@ func (c *Client) Search(indexUID string, query string, opts *SearchRequest) (*Se
 		Limit:  int64(opts.Limit),
 		Offset: int64(opts.Offset),
 	}
-	if opts.Filter != "" {
+	if opts.Filter != nil {
 		req.Filter = opts.Filter
 	}
 	if len(opts.Facets) > 0 {

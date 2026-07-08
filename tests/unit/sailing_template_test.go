@@ -16,7 +16,7 @@ func TestSailingTemplate_BasicGeneration(t *testing.T) {
 		DeparturePort:  "上海",
 		ArrivalPort:    "上海",
 		DurationDays:   5,
-		RepeatInterval: 7, // weekly
+		RepeatInterval: 7,                                           // weekly
 		StartDate:      time.Date(2026, 9, 5, 0, 0, 0, 0, time.UTC), // first Saturday
 		EndDate:        time.Date(2026, 10, 31, 0, 0, 0, 0, time.UTC),
 	}
@@ -138,14 +138,14 @@ type PortTemplate struct {
 }
 
 type SailingInstance struct {
-	SailingNumber  string
-	RouteName      string
-	DeparturePort  string
-	ArrivalPort    string
-	DepartureDate  time.Time
-	ReturnDate     time.Time
-	DurationDays   int
-	PortsOfCall    []PortTemplate
+	SailingNumber string
+	RouteName     string
+	DeparturePort string
+	ArrivalPort   string
+	DepartureDate time.Time
+	ReturnDate    time.Time
+	DurationDays  int
+	PortsOfCall   []PortTemplate
 }
 
 func GenerateFromTemplate(tmpl SailingTemplate) []SailingInstance {

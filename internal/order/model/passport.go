@@ -8,23 +8,23 @@ import (
 
 // PassportInfo represents a user's passport information for outbound travel.
 type PassportInfo struct {
-	ID              int64      `gorm:"primaryKey;autoIncrement" json:"id"`
-	TenantID        int64      `gorm:"column:tenant_id;not null;index:idx_passport_user" json:"tenant_id"`
-	UserID          int64      `gorm:"column:user_id;not null;index:idx_passport_user" json:"user_id"`
-	NameCN          string     `gorm:"column:name_cn;type:text;not null" json:"-"`          // AES-256-GCM encrypted
-	NamePinyin      string     `gorm:"column:name_pinyin;type:text;not null" json:"-"`      // AES-256-GCM encrypted
-	PassportNumber  string     `gorm:"column:passport_number;type:text;not null" json:"-"`  // AES-256-GCM encrypted
-	PassportExpiry  time.Time  `gorm:"column:passport_expiry;not null" json:"passport_expiry"`
-	IssuePlace      string     `gorm:"column:issue_place;size:100" json:"issue_place,omitempty"`
-	Nationality     string     `gorm:"column:nationality;size:50;not null;default:中国" json:"nationality"`
-	Gender          string     `gorm:"column:gender;size:10" json:"gender,omitempty"`
-	BirthDate       *time.Time `gorm:"column:birth_date" json:"birth_date,omitempty"`
-	BirthPlace      string     `gorm:"column:birth_place;size:100" json:"birth_place,omitempty"`
-	PassportPhotoURL string    `gorm:"column:passport_photo_url;size:500" json:"passport_photo_url,omitempty"`
-	IsDefault       bool       `gorm:"column:is_default;not null;default:false" json:"is_default"`
-	Status          string     `gorm:"column:status;size:20;not null;default:active" json:"status"`
-	CreatedAt       time.Time  `gorm:"column:created_at;not null;default:now()" json:"created_at"`
-	UpdatedAt       time.Time  `gorm:"column:updated_at;not null;default:now()" json:"updated_at"`
+	ID               int64      `gorm:"primaryKey;autoIncrement" json:"id"`
+	TenantID         int64      `gorm:"column:tenant_id;not null;index:idx_passport_user" json:"tenant_id"`
+	UserID           int64      `gorm:"column:user_id;not null;index:idx_passport_user" json:"user_id"`
+	NameCN           string     `gorm:"column:name_cn;type:text;not null" json:"-"`         // AES-256-GCM encrypted
+	NamePinyin       string     `gorm:"column:name_pinyin;type:text;not null" json:"-"`     // AES-256-GCM encrypted
+	PassportNumber   string     `gorm:"column:passport_number;type:text;not null" json:"-"` // AES-256-GCM encrypted
+	PassportExpiry   time.Time  `gorm:"column:passport_expiry;not null" json:"passport_expiry"`
+	IssuePlace       string     `gorm:"column:issue_place;size:100" json:"issue_place,omitempty"`
+	Nationality      string     `gorm:"column:nationality;size:50;not null;default:中国" json:"nationality"`
+	Gender           string     `gorm:"column:gender;size:10" json:"gender,omitempty"`
+	BirthDate        *time.Time `gorm:"column:birth_date" json:"birth_date,omitempty"`
+	BirthPlace       string     `gorm:"column:birth_place;size:100" json:"birth_place,omitempty"`
+	PassportPhotoURL string     `gorm:"column:passport_photo_url;size:500" json:"passport_photo_url,omitempty"`
+	IsDefault        bool       `gorm:"column:is_default;not null;default:false" json:"is_default"`
+	Status           string     `gorm:"column:status;size:20;not null;default:active" json:"status"`
+	CreatedAt        time.Time  `gorm:"column:created_at;not null;default:now()" json:"created_at"`
+	UpdatedAt        time.Time  `gorm:"column:updated_at;not null;default:now()" json:"updated_at"`
 }
 
 // TableName overrides the table name.

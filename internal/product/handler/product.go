@@ -37,7 +37,9 @@ func (h *ProductHandler) ListProducts(c *gin.Context) {
 		return
 	}
 
-	result, err := h.productSvc.ListProducts(req)
+	ctx := c.Request.Context()
+	tenantID := middleware.GetTenantID(c)
+	result, err := h.productSvc.ListProducts(ctx, tenantID, req)
 	if err != nil {
 		h.logger.Error("failed to list products", zap.Error(err))
 		response.ServerError(c, "failed to list products")
@@ -55,7 +57,9 @@ func (h *ProductHandler) GetProduct(c *gin.Context) {
 		return
 	}
 
-	product, err := h.productSvc.GetProductDetail(id)
+	ctx := c.Request.Context()
+	tenantID := middleware.GetTenantID(c)
+	product, err := h.productSvc.GetProductDetail(ctx, tenantID, id)
 	if err != nil {
 		h.logger.Error("failed to get product", zap.Int64("id", id), zap.Error(err))
 		response.NotFound(c, "product not found")
@@ -81,7 +85,9 @@ func (h *ProductHandler) GetDepartures(c *gin.Context) {
 
 	months, _ := strconv.Atoi(c.DefaultQuery("months", "3"))
 
-	departures, err := h.productSvc.GetDepartureCalendar(id, month, months)
+	ctx := c.Request.Context()
+	tenantID := middleware.GetTenantID(c)
+	departures, err := h.productSvc.GetDepartureCalendar(ctx, tenantID, id, month, months)
 	if err != nil {
 		h.logger.Error("failed to get departures", zap.Int64("id", id), zap.Error(err))
 		response.BadRequest(c, "invalid parameters")
@@ -99,7 +105,9 @@ func (h *ProductHandler) GetItinerary(c *gin.Context) {
 		return
 	}
 
-	itinerary, err := h.productSvc.GetItinerary(id)
+	ctx := c.Request.Context()
+	tenantID := middleware.GetTenantID(c)
+	itinerary, err := h.productSvc.GetItinerary(ctx, tenantID, id)
 	if err != nil {
 		h.logger.Error("failed to get itinerary", zap.Int64("id", id), zap.Error(err))
 		response.NotFound(c, "product not found")
@@ -148,7 +156,9 @@ func (h *ProductHandler) SearchSuggest(c *gin.Context) {
 
 	limit, _ := strconv.Atoi(c.DefaultQuery("limit", "10"))
 
-	suggestions, err := h.productSvc.SearchAutocomplete(q, limit)
+	ctx := c.Request.Context()
+	tenantID := middleware.GetTenantID(c)
+	suggestions, err := h.productSvc.SearchAutocomplete(ctx, tenantID, q, limit)
 	if err != nil {
 		h.logger.Error("failed to search suggest", zap.String("q", q), zap.Error(err))
 		response.ServerError(c, "search failed")

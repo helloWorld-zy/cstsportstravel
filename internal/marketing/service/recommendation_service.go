@@ -56,15 +56,29 @@ func (s *RecommendationService) GetByID(ctx context.Context, tenantID, id int64)
 	return &rec, nil
 }
 
-// Update updates a recommendation with tenant isolation.
-func (s *RecommendationService) Update(ctx context.Context, rec *domain.Recommendation) error {
+// Update updates a recommendation with tenant isolation using a conditional UPDATE.
+func (s *RecommendationService) Update(ctx context.Context, tenantID int64, rec *domain.Recommendation) error {
 	if err := domain.ValidateRecommendationType(rec.Type); err != nil {
 		return err
 	}
 	rec.UpdatedAt = time.Now()
-	if err := s.db.WithContext(ctx).Save(rec).Error; err != nil {
-		s.logger.Error("failed to update recommendation", zap.Error(err))
-		return fmt.Errorf("failed to update recommendation: %w", err)
+	result := s.db.WithContext(ctx).Model(&domain.Recommendation{}).
+		Where("tenant_id = ? AND id = ?", tenantID, rec.ID).
+		Updates(map[string]interface{}{
+			"type":       rec.Type,
+			"name":       rec.Name,
+			"target_ids": rec.TargetIDs,
+			"max_items":  rec.MaxItems,
+			"sort_order": rec.SortOrder,
+			"status":     rec.Status,
+			"updated_at": rec.UpdatedAt,
+		})
+	if result.Error != nil {
+		s.logger.Error("failed to update recommendation", zap.Error(result.Error))
+		return fmt.Errorf("failed to update recommendation: %w", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return domain.ErrRecommendationNotFound
 	}
 	return nil
 }

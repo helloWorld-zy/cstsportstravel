@@ -13,10 +13,13 @@ func TestDistributor_CanTransitionTo(t *testing.T) {
 		want   bool
 	}{
 		// Pending transitions
-		{"pending -> active", DistributorStatusPending, DistributorStatusActive, true},
+		{"pending -> pending_activation", DistributorStatusPending, DistributorStatusPendingActivation, true},
+		{"pending -> active", DistributorStatusPending, DistributorStatusActive, false},
 		{"pending -> cancelled", DistributorStatusPending, DistributorStatusCancelled, true},
 		{"pending -> frozen", DistributorStatusPending, DistributorStatusFrozen, false},
-		// Active transitions
+		// Pending activation transitions
+		{"pending_activation -> active", DistributorStatusPendingActivation, DistributorStatusActive, true},
+		{"pending_activation -> cancelled", DistributorStatusPendingActivation, DistributorStatusCancelled, true},
 		{"active -> frozen", DistributorStatusActive, DistributorStatusFrozen, true},
 		{"active -> cancelled", DistributorStatusActive, DistributorStatusCancelled, true},
 		{"active -> deactivated", DistributorStatusActive, DistributorStatusDeactivated, true},
@@ -24,6 +27,7 @@ func TestDistributor_CanTransitionTo(t *testing.T) {
 		// Frozen transitions
 		{"frozen -> active", DistributorStatusFrozen, DistributorStatusActive, true},
 		{"frozen -> cancelled", DistributorStatusFrozen, DistributorStatusCancelled, true},
+		{"frozen -> deactivated", DistributorStatusFrozen, DistributorStatusDeactivated, true},
 		{"frozen -> pending", DistributorStatusFrozen, DistributorStatusPending, false},
 		// Deactivated transitions
 		{"deactivated -> active", DistributorStatusDeactivated, DistributorStatusActive, true},
@@ -140,7 +144,9 @@ func TestCommissionDetail_CanTransitionTo(t *testing.T) {
 		{"withdrawable -> recovered", CommissionStatusWithdrawable, CommissionStatusRecovered, true},
 		{"withdrawable -> frozen", CommissionStatusWithdrawable, CommissionStatusFrozen, false},
 		{"withdrawn -> pending", CommissionStatusWithdrawn, CommissionStatusPending, false},
+		{"withdrawn -> recovered", CommissionStatusWithdrawn, CommissionStatusRecovered, true},
 		{"recovered -> pending", CommissionStatusRecovered, CommissionStatusPending, false},
+		{"recovered -> recovered", CommissionStatusRecovered, CommissionStatusRecovered, true},
 	}
 
 	for _, tt := range tests {

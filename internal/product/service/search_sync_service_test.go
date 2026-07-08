@@ -3,7 +3,10 @@ package service
 import (
 	"testing"
 
+	"github.com/alicebob/miniredis/v2"
+	"github.com/hibiken/asynq"
 	"github.com/stretchr/testify/assert"
+	"github.com/stretchr/testify/require"
 	"go.uber.org/zap"
 )
 
@@ -147,4 +150,18 @@ func TestSearchSyncService_TaskType(t *testing.T) {
 	assert.Equal(t, "meili:sync_product", TaskTypeSyncProduct)
 	assert.Equal(t, "meili:delete_product", TaskTypeDeleteProduct)
 	assert.Equal(t, "meili:sync_suggestions", TaskTypeSyncSuggestions)
+}
+
+func TestSearchSyncService_EnqueueSyncProduct(t *testing.T) {
+	srv := miniredis.RunT(t)
+	cli := asynq.NewClient(asynq.RedisClientOpt{Addr: srv.Addr()})
+	defer cli.Close()
+
+	svc := NewSearchSyncService(nil, nil, zap.NewNop(), cli)
+	require.NoError(t, svc.EnqueueSyncProduct(7, 123))
+
+	inspector := asynq.NewInspector(asynq.RedisClientOpt{Addr: srv.Addr()})
+	info, err := inspector.GetQueueInfo("default")
+	require.NoError(t, err)
+	assert.Equal(t, 1, info.Pending)
 }

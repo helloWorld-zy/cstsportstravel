@@ -70,19 +70,19 @@ func (s *CruiseFacilityService) Create(tenantID int64, req CreateFacilityRequest
 	}
 
 	f := &model.CruiseFacility{
-		TenantID:           tenantID,
-		CruiseShipID:       req.CruiseShipID,
-		CategoryCode:       req.CategoryCode,
-		NameCN:             req.NameCN,
-		NameEN:             req.NameEN,
-		DeckLocation:       req.DeckLocation,
-		MaxCapacity:        req.MaxCapacity,
-		ChargeType:         req.ChargeType,
+		TenantID:            tenantID,
+		CruiseShipID:        req.CruiseShipID,
+		CategoryCode:        req.CategoryCode,
+		NameCN:              req.NameCN,
+		NameEN:              req.NameEN,
+		DeckLocation:        req.DeckLocation,
+		MaxCapacity:         req.MaxCapacity,
+		ChargeType:          req.ChargeType,
 		ReservationRequired: req.ReservationRequired,
-		AgeRestriction:     req.AgeRestriction,
-		IsAccessible:       req.IsAccessible,
-		DescriptionCN:      req.DescriptionCN,
-		DescriptionEN:      req.DescriptionEN,
+		AgeRestriction:      req.AgeRestriction,
+		IsAccessible:        req.IsAccessible,
+		DescriptionCN:       req.DescriptionCN,
+		DescriptionEN:       req.DescriptionEN,
 	}
 
 	if err := s.repo.Create(f); err != nil {

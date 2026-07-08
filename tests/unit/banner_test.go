@@ -53,40 +53,40 @@ func TestBanner_IsActiveAt(t *testing.T) {
 	future := now.Add(24 * time.Hour)
 
 	tests := []struct {
-		name     string
-		banner   domain.Banner
+		name    string
+		banner  domain.Banner
 		checkAt time.Time
-		want     bool
+		want    bool
 	}{
 		{
-			name:     "active with no time constraints",
-			banner:   domain.Banner{Status: domain.BannerStatusActive},
+			name:    "active with no time constraints",
+			banner:  domain.Banner{Status: domain.BannerStatusActive},
 			checkAt: now,
-			want:     true,
+			want:    true,
 		},
 		{
-			name:     "active within time range",
-			banner:   domain.Banner{Status: domain.BannerStatusActive, StartTime: &past, EndTime: &future},
+			name:    "active within time range",
+			banner:  domain.Banner{Status: domain.BannerStatusActive, StartTime: &past, EndTime: &future},
 			checkAt: now,
-			want:     true,
+			want:    true,
 		},
 		{
-			name:     "active before start time",
-			banner:   domain.Banner{Status: domain.BannerStatusActive, StartTime: &future},
+			name:    "active before start time",
+			banner:  domain.Banner{Status: domain.BannerStatusActive, StartTime: &future},
 			checkAt: now,
-			want:     false,
+			want:    false,
 		},
 		{
-			name:     "active after end time",
-			banner:   domain.Banner{Status: domain.BannerStatusActive, EndTime: &past},
+			name:    "active after end time",
+			banner:  domain.Banner{Status: domain.BannerStatusActive, EndTime: &past},
 			checkAt: now,
-			want:     false,
+			want:    false,
 		},
 		{
-			name:     "inactive banner",
-			banner:   domain.Banner{Status: domain.BannerStatusInactive, StartTime: &past, EndTime: &future},
+			name:    "inactive banner",
+			banner:  domain.Banner{Status: domain.BannerStatusInactive, StartTime: &past, EndTime: &future},
 			checkAt: now,
-			want:     false,
+			want:    false,
 		},
 	}
 	for _, tt := range tests {

@@ -166,7 +166,7 @@ func (h *RecommendationHandler) UpdateRecommendation(c *gin.Context) {
 		existing.Status = req.Status
 	}
 
-	if err := h.recService.Update(c.Request.Context(), existing); err != nil {
+	if err := h.recService.Update(c.Request.Context(), tid, existing); err != nil {
 		h.logger.Error("failed to update recommendation", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Failed to update recommendation"})
 		return

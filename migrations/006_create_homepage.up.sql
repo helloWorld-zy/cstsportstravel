@@ -3,6 +3,7 @@
 
 CREATE TABLE IF NOT EXISTS homepage_banner (
     id              BIGSERIAL       PRIMARY KEY,
+    tenant_id       BIGINT          NOT NULL DEFAULT 0,
     title           VARCHAR(200)    NOT NULL,
     image_url       VARCHAR(500)    NOT NULL,
     link_url        VARCHAR(500),
@@ -16,6 +17,7 @@ CREATE TABLE IF NOT EXISTS homepage_banner (
     updated_at      TIMESTAMP       NOT NULL DEFAULT NOW()
 );
 
+CREATE INDEX IF NOT EXISTS idx_homepage_banner_tenant ON homepage_banner(tenant_id, status, sort_order);
 CREATE INDEX IF NOT EXISTS idx_banner_position_status ON homepage_banner(position, status, sort_order);
 CREATE INDEX IF NOT EXISTS idx_banner_active ON homepage_banner(status, start_at, end_at);
 

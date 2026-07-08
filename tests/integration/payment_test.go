@@ -70,9 +70,9 @@ func TestPaymentCallbackIdempotency(t *testing.T) {
 		}
 
 		callbackReq := map[string]interface{}{
-			"payment_id":      paymentID,
+			"payment_id":       paymentID,
 			"channel_trade_no": "ALIPAY-TRADE-001",
-			"status":          "paid",
+			"status":           "paid",
 		}
 
 		w := env.doRequest("POST", "/api/v1/test/payment-callback", callbackReq, "")
@@ -108,9 +108,9 @@ func TestPaymentCallbackIdempotency(t *testing.T) {
 
 		// Send the same callback again.
 		callbackReq := map[string]interface{}{
-			"payment_id":      paymentID,
+			"payment_id":       paymentID,
 			"channel_trade_no": "ALIPAY-TRADE-001",
-			"status":          "paid",
+			"status":           "paid",
 		}
 
 		w := env.doRequest("POST", "/api/v1/test/payment-callback", callbackReq, "")
@@ -364,9 +364,9 @@ func (e *testEnv) registerIdempotentPaymentRoutes() {
 		result := e.DB.Model(&paymentmodel.PaymentTransaction{}).
 			Where("id = ? AND status = ?", req.PaymentID, paymentmodel.PaymentTxnStatusCreated).
 			Updates(map[string]interface{}{
-				"status":          paymentmodel.PaymentTxnStatusPaid,
+				"status":           paymentmodel.PaymentTxnStatusPaid,
 				"channel_trade_no": req.ChannelTradeNo,
-				"paid_at":         now,
+				"paid_at":          now,
 			})
 
 		if result.RowsAffected == 0 {
@@ -402,7 +402,7 @@ func (e *testEnv) registerIdempotentPaymentRoutes() {
 			count, count, order.DepartureID)
 
 		response.OK(c, map[string]interface{}{
-			"status":      "processed",
+			"status":       "processed",
 			"order_status": ordermodel.OrderStatusPaidFull,
 		})
 	})

@@ -7,7 +7,7 @@ import (
 
 	"go.uber.org/zap"
 
-	"github.com/travel-booking/server/internal/common/encrypt"
+	"github.com/travel-booking/server/internal/shared/encryption"
 	"github.com/travel-booking/server/internal/tenant/model"
 	"github.com/travel-booking/server/internal/tenant/repository"
 )
@@ -18,7 +18,7 @@ import (
 type TenantPaymentConfigService struct {
 	paymentRepo *repository.TenantPaymentConfigRepository
 	auditSvc    *AuditLogService
-	encryptor   *encrypt.Encryptor
+	encryptor   *encryption.Encryptor
 	logger      *zap.Logger
 }
 
@@ -26,7 +26,7 @@ type TenantPaymentConfigService struct {
 func NewTenantPaymentConfigService(
 	paymentRepo *repository.TenantPaymentConfigRepository,
 	auditSvc *AuditLogService,
-	encryptor *encrypt.Encryptor,
+	encryptor *encryption.Encryptor,
 	logger *zap.Logger,
 ) *TenantPaymentConfigService {
 	return &TenantPaymentConfigService{
@@ -199,10 +199,17 @@ func (s *TenantPaymentConfigService) toResponse(config *model.TenantPaymentConfi
 		t := config.ReviewedAt.Format(time.RFC3339)
 		resp.ReviewedAt = &t
 	}
-	// Mask API key: show first 4 and last 4 characters
+	// Mask API key: decrypt first, then mask first 4 and last 4 characters.
 	if config.APIKeyEncrypted != nil && *config.APIKeyEncrypted != "" {
-		masked := maskAPIKey(*config.APIKeyEncrypted)
-		resp.APIKeyMasked = &masked
+		plaintext, err := s.encryptor.Decrypt(*config.APIKeyEncrypted)
+		if err != nil {
+			s.logger.Error("failed to decrypt API key for masking", zap.Error(err))
+			masked := "*** decryption error ***"
+			resp.APIKeyMasked = &masked
+		} else {
+			masked := maskAPIKey(plaintext)
+			resp.APIKeyMasked = &masked
+		}
 	}
 	return resp
 }

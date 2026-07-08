@@ -21,10 +21,17 @@ const (
 
 // Punishment type constants.
 const (
-	PunishmentWarning     = "warning"
-	PunishmentDeductComm  = "commission_deduct"
-	PunishmentFreeze      = "freeze"
-	PunishmentDeactivate  = "deactivate"
+	PunishmentWarning    = "warning"
+	PunishmentDeductComm = "commission_deduct"
+	PunishmentFreeze     = "freeze"
+	PunishmentDeactivate = "deactivate"
+)
+
+// Severity type constants.
+const (
+	SeverityLow    = "low"
+	SeverityMedium = "medium"
+	SeverityHigh   = "high"
 )
 
 // AntiFraudConfig holds anti-fraud configuration.
@@ -40,6 +47,61 @@ func DefaultAntiFraudConfig() AntiFraudConfig {
 		IPClickLimitPerHour: 10,
 		DeviceAssociateDays: 30,
 		ClickWindowDuration: 1 * time.Hour,
+	}
+}
+
+// severityForViolation maps a violation type to a severity level.
+func severityForViolation(violationType string) string {
+	switch violationType {
+	case ViolationSelfPurchase, ViolationIdentityIsolate:
+		return SeverityHigh
+	case ViolationDeviceAssociate:
+		return SeverityMedium
+	case ViolationIPAbuse:
+		return SeverityLow
+	default:
+		return SeverityMedium
+	}
+}
+
+// punishmentForCountAndSeverity selects the punishment based on the violation
+// history count and the severity of the current violation.
+// Ladder: warning -> commission_deduct -> freeze -> deactivate.
+func punishmentForCountAndSeverity(count int64, severity string) string {
+	switch severity {
+	case SeverityHigh:
+		// Severe violations escalate faster.
+		switch {
+		case count == 1:
+			return PunishmentDeductComm
+		case count == 2:
+			return PunishmentFreeze
+		default:
+			return PunishmentDeactivate
+		}
+	case SeverityLow:
+		// Minor violations are given more leeway.
+		switch {
+		case count <= 2:
+			return PunishmentWarning
+		case count == 3:
+			return PunishmentDeductComm
+		case count == 4:
+			return PunishmentFreeze
+		default:
+			return PunishmentDeactivate
+		}
+	default: // medium
+		switch {
+		case count == 1:
+			return PunishmentWarning
+		case count == 2:
+			return PunishmentDeductComm
+		case count == 3:
+			return PunishmentFreeze
+		default:
+			return PunishmentDeactivate
+		}
 	}
 }
 
@@ -131,19 +193,17 @@ func (s *AntiFraudService) CheckDeviceAssociation(deviceFingerprint string, dist
 	}
 
 	since := time.Now().AddDate(0, 0, -s.config.DeviceAssociateDays)
-	count, err := s.clickRepo.CountByDeviceAndDistributor(deviceFingerprint, distributorID, since)
+	count, err := s.clickRepo.CountDistinctDistributorsByDevice(deviceFingerprint, distributorID, since)
 	if err != nil {
 		return false, fmt.Errorf("failed to check device association: %w", err)
 	}
 
-	// If device has been used with multiple accounts (count > 1 means the device
-	// has clicked links from this distributor multiple times, which could indicate
-	// multi-account abuse)
-	if count > 1 {
+	// If device has been used with another distributor account, flag as abuse.
+	if count > 0 {
 		s.logger.Warn("device association detected",
 			zap.String("device_fingerprint", deviceFingerprint),
 			zap.Int64("distributor_id", distributorID),
-			zap.Int64("click_count", count),
+			zap.Int64("distinct_account_count", count),
 		)
 		return true, nil
 	}
@@ -160,7 +220,7 @@ func (s *AntiFraudService) CheckIPFrequency(ipAddress string, promotionLinkID in
 		return false, fmt.Errorf("failed to check IP frequency: %w", err)
 	}
 
-	if count >= int64(s.config.IPClickLimitPerHour) {
+	if count > int64(s.config.IPClickLimitPerHour) {
 		s.logger.Warn("IP frequency limit exceeded",
 			zap.String("ip_address", ipAddress),
 			zap.Int64("promotion_link_id", promotionLinkID),
@@ -223,4 +283,146 @@ func (s *AntiFraudService) RunAllChecks(
 	result.ShouldBlock = result.IsSelfPurchase || result.IsIdentityViolate || result.IsDeviceAbuse || result.IsIPAbuse
 
 	return result, nil
+}
+
+// ApplyPunishment records a violation and applies escalating punishment based on
+// the distributor's violation history and the severity of the current violation.
+// Ladder: warning -> commission_deduct -> freeze -> deactivate.
+// Deduct-comm and freeze both set the distributor status to frozen with an
+// appropriate frozen_until timestamp; deactivate sets the status to deactivated.
+func (s *AntiFraudService) ApplyPunishment(tenantID, distributorID int64, violationType, evidence string) (string, error) {
+	severity := severityForViolation(violationType)
+
+	var count int64
+	if err := s.db.Model(&domain.DistributorViolationRecord{}).
+		Where("tenant_id = ? AND distributor_id = ?", tenantID, distributorID).
+		Count(&count).Error; err != nil {
+		return "", fmt.Errorf("failed to count violations: %w", err)
+	}
+
+	count++ // include the current violation being recorded
+
+	punishment := punishmentForCountAndSeverity(count, severity)
+	freezeUntil := s.freezeUntilForPunishment(punishment)
+
+	err := s.db.Transaction(func(tx *gorm.DB) error {
+		// Record the violation
+		record := &domain.DistributorViolationRecord{
+			TenantID:      tenantID,
+			DistributorID: distributorID,
+			ViolationType: violationType,
+			Punishment:    punishment,
+			Evidence:      evidence,
+			PunishedAt:    time.Now(),
+			CreatedAt:     time.Now(),
+		}
+		if err := tx.Create(record).Error; err != nil {
+			return fmt.Errorf("create violation record: %w", err)
+		}
+
+		// Apply state changes within the same transaction.
+		var distributor domain.Distributor
+		if err := tx.Where("tenant_id = ? AND id = ?", tenantID, distributorID).First(&distributor).Error; err != nil {
+			return fmt.Errorf("find distributor: %w", err)
+		}
+
+		switch punishment {
+		case PunishmentFreeze, PunishmentDeductComm:
+			if distributor.CanTransitionTo(domain.DistributorStatusFrozen) {
+				distributor.Status = domain.DistributorStatusFrozen
+				distributor.FrozenUntil = freezeUntil
+				distributor.FrozenReason = fmt.Sprintf("auto punishment: %s for %s", punishment, violationType)
+			} else {
+				s.logger.Warn("skipping freeze status transition",
+					zap.Int64("tenant_id", tenantID),
+					zap.Int64("distributor_id", distributorID),
+					zap.String("current_status", distributor.Status),
+					zap.String("punishment", punishment),
+				)
+			}
+		case PunishmentDeactivate:
+			if distributor.CanTransitionTo(domain.DistributorStatusDeactivated) {
+				distributor.Status = domain.DistributorStatusDeactivated
+				distributor.FrozenReason = fmt.Sprintf("auto punishment: %s for %s", punishment, violationType)
+			} else {
+				s.logger.Warn("skipping deactivate status transition",
+					zap.Int64("tenant_id", tenantID),
+					zap.Int64("distributor_id", distributorID),
+					zap.String("current_status", distributor.Status),
+					zap.String("punishment", punishment),
+				)
+			}
+		}
+		distributor.UpdatedAt = time.Now()
+
+		if err := tx.Save(&distributor).Error; err != nil {
+			return fmt.Errorf("update distributor: %w", err)
+		}
+
+		return nil
+	})
+	if err != nil {
+		return "", err
+	}
+
+	s.logger.Warn("punishment applied",
+		zap.Int64("tenant_id", tenantID),
+		zap.Int64("distributor_id", distributorID),
+		zap.String("violation", violationType),
+		zap.String("severity", severity),
+		zap.String("punishment", punishment),
+		zap.Int64("violation_count", count),
+	)
+	return punishment, nil
+}
+
+// freezeUntilForPunishment returns the frozen_until timestamp for punishments
+// that freeze the distributor account.
+func (s *AntiFraudService) freezeUntilForPunishment(punishment string) *time.Time {
+	now := time.Now()
+	switch punishment {
+	case PunishmentDeductComm:
+		t := now.AddDate(0, 0, 7)
+		return &t
+	case PunishmentFreeze:
+		t := now.AddDate(0, 0, 30)
+		return &t
+	}
+	return nil
+}
+
+// ApplyPunishmentForResult applies escalating punishment for each violation
+// flagged in a FraudCheckResult and returns the first error encountered.
+func (s *AntiFraudService) ApplyPunishmentForResult(tenantID, distributorID int64, result *FraudCheckResult, evidence string) error {
+	if result == nil || !result.ShouldBlock {
+		return nil
+	}
+	if s == nil {
+		return nil
+	}
+	var errs []error
+	if result.IsSelfPurchase {
+		if _, err := s.ApplyPunishment(tenantID, distributorID, ViolationSelfPurchase, evidence); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if result.IsIdentityViolate {
+		if _, err := s.ApplyPunishment(tenantID, distributorID, ViolationIdentityIsolate, evidence); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if result.IsDeviceAbuse {
+		if _, err := s.ApplyPunishment(tenantID, distributorID, ViolationDeviceAssociate, evidence); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if result.IsIPAbuse {
+		if _, err := s.ApplyPunishment(tenantID, distributorID, ViolationIPAbuse, evidence); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if len(errs) > 0 {
+		return errs[0]
+	}
+	return nil
 }

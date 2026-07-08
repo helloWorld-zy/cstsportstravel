@@ -30,24 +30,24 @@ const (
 
 // ProgressTimelineItem represents a single item in the visa progress timeline.
 type ProgressTimelineItem struct {
-	Status      string    `json:"status"`
-	StatusName  string    `json:"status_name"`
-	Timestamp   time.Time `json:"timestamp"`
-	Comment     string    `json:"comment,omitempty"`
-	OperatorType string   `json:"operator_type,omitempty"`
-	IsCurrent   bool      `json:"is_current"`
-	IsCompleted bool      `json:"is_completed"`
+	Status       string    `json:"status"`
+	StatusName   string    `json:"status_name"`
+	Timestamp    time.Time `json:"timestamp"`
+	Comment      string    `json:"comment,omitempty"`
+	OperatorType string    `json:"operator_type,omitempty"`
+	IsCurrent    bool      `json:"is_current"`
+	IsCompleted  bool      `json:"is_completed"`
 }
 
 // VisaProgressDetail represents the full progress detail for API response.
 type VisaProgressDetail struct {
-	CurrentStatus          string                 `json:"current_status"`
-	CurrentStatusName      string                 `json:"current_status_name"`
-	EstimatedCompletionDate *time.Time            `json:"estimated_completion_date,omitempty"`
-	Timeline               []ProgressTimelineItem `json:"timeline"`
-	TrackingCompany        string                 `json:"tracking_company,omitempty"`
-	TrackingNumber         string                 `json:"tracking_number,omitempty"`
-	TrackingTimeline       []TrackingEvent        `json:"tracking_timeline,omitempty"`
+	CurrentStatus           string                 `json:"current_status"`
+	CurrentStatusName       string                 `json:"current_status_name"`
+	EstimatedCompletionDate *time.Time             `json:"estimated_completion_date,omitempty"`
+	Timeline                []ProgressTimelineItem `json:"timeline"`
+	TrackingCompany         string                 `json:"tracking_company,omitempty"`
+	TrackingNumber          string                 `json:"tracking_number,omitempty"`
+	TrackingTimeline        []TrackingEvent        `json:"tracking_timeline,omitempty"`
 }
 
 // TrackingEvent represents a logistics tracking event.
@@ -60,17 +60,18 @@ type TrackingEvent struct {
 // BuildProgressDetail builds a VisaProgressDetail from a VisaOrder and its progress records.
 func BuildProgressDetail(order *VisaOrder, progressList []VisaProgress) *VisaProgressDetail {
 	detail := &VisaProgressDetail{
-		CurrentStatus:          order.Status,
-		CurrentStatusName:      VisaStatusName(order.Status),
+		CurrentStatus:           order.Status,
+		CurrentStatusName:       VisaStatusName(order.Status),
 		EstimatedCompletionDate: order.EstimatedCompletionDate,
-		TrackingCompany:        order.TrackingCompany,
-		TrackingNumber:         order.TrackingNumber,
+		TrackingCompany:         order.TrackingCompany,
+		TrackingNumber:          order.TrackingNumber,
 	}
 
 	// Define the expected order of statuses
 	statusOrder := []string{
 		VisaStatusPendingSubmit,
 		VisaStatusReviewing,
+		VisaStatusMaterialsRequired,
 		VisaStatusSubmitted,
 		VisaStatusApproved, // or rejected
 	}

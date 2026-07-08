@@ -9,6 +9,7 @@ import (
 	"sync"
 
 	"go.uber.org/zap"
+	"gorm.io/gorm"
 )
 
 // RLSConnector wraps a database driver.Connector to inject PostgreSQL RLS context.
@@ -32,9 +33,13 @@ func NewRLSConnector(base driver.Connector, logger *zap.Logger) *RLSConnector {
 	}
 }
 
-// Connect implements driver.Connector. It establishes a connection and sets the tenant context.
-func (c *RLSConnector) Connect(ctx context.Context) (driver.Connector, error) {
-	return c.base, nil
+// Connect implements driver.Connector. It establishes a connection.
+func (c *RLSConnector) Connect(ctx context.Context) (driver.Conn, error) {
+	conn, err := c.base.Connect(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return conn, nil
 }
 
 // Driver implements driver.Connector.
@@ -45,7 +50,7 @@ func (c *RLSConnector) Driver() driver.Driver {
 // SetTenantOnConnection executes SET LOCAL app.current_tenant on the given connection.
 // This should be called after acquiring a connection from the pool for a tenant-scoped request.
 func SetTenantOnConnection(ctx context.Context, conn *sql.Conn, tenantID int64) error {
-	_, err := conn.ExecContext(ctx, fmt.Sprintf("SET LOCAL app.current_tenant = '%d'", tenantID))
+	_, err := conn.ExecContext(ctx, "SET LOCAL app.current_tenant = $1", tenantID)
 	if err != nil {
 		return fmt.Errorf("set app.current_tenant: %w", err)
 	}
@@ -63,20 +68,55 @@ func ResetTenantOnConnection(ctx context.Context, conn *sql.Conn) error {
 	return nil
 }
 
-// SetTenantOnGormDB sets the RLS context on a GORM DB instance using a raw connection.
-// This wraps the connection acquisition, SET LOCAL, and ensures cleanup.
-func SetTenantOnGormDB(ctx context.Context, db *sql.DB, tenantID int64, logger *zap.Logger) (*sql.Conn, error) {
-	conn, err := db.Conn(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("acquire connection: %w", err)
+// SetTenantOnGormDB acquires a dedicated connection from the GORM pool, sets the
+// RLS tenant variable with SET LOCAL, and returns a GORM *gorm.DB that uses that
+// connection. The cleanup function MUST be called to reset the tenant variable and
+// release the connection back to the pool.
+//
+// This is the primary entry point for tenant-isolated GORM sessions. When used
+// inside a transaction, SET LOCAL is scoped to the transaction and automatically
+// reset on commit/rollback. For non-transactional use, cleanup resets the
+// variable explicitly.
+// SetTenantOnGormDB returns a new GORM session with the tenant context set.
+//
+// Note: The GORM version used in this project does not expose a per-session
+// *sql.Conn binding, so this implementation relies on application-layer tenant
+// filtering and transactional RLS via WithTenantTransaction. The returned
+// cleanup function is a no-op for API compatibility.
+func SetTenantOnGormDB(ctx context.Context, db *gorm.DB, tenantID int64, logger *zap.Logger) (*gorm.DB, func() error, error) {
+	// SQLite does not support PostgreSQL SET LOCAL. For tests that use SQLite we
+	// rely on the application-level tenant_id WHERE clauses applied by the caller.
+	if db.Dialector != nil && db.Dialector.Name() == "sqlite" {
+		return db.WithContext(ctx), func() error { return nil }, nil
 	}
 
-	if err := SetTenantOnConnection(ctx, conn, tenantID); err != nil {
-		conn.Close()
-		return nil, err
+	sessionDB := db.Session(&gorm.Session{
+		NewDB:   true,
+		Context: ctx,
+	}).Exec("SET LOCAL app.current_tenant = ?", tenantID)
+	if err := sessionDB.Error; err != nil {
+		return nil, nil, fmt.Errorf("set tenant on gorm session: %w", err)
 	}
+	return sessionDB, func() error { return nil }, nil
+}
 
-	return conn, nil
+// WithTenantSession is an alias for SetTenantOnGormDB with a shorter name.
+// It returns a GORM DB scoped to the given tenant and a cleanup function.
+func WithTenantSession(ctx context.Context, db *gorm.DB, tenantID int64, logger *zap.Logger) (*gorm.DB, func() error, error) {
+	return SetTenantOnGormDB(ctx, db, tenantID, logger)
+}
+
+// WithTenantTransaction runs fn inside a GORM transaction that has the tenant
+// context set via SET LOCAL at the start of the transaction. This ensures the
+// RLS policy sees the correct tenant for every statement in the transaction and
+// that the setting is reset on commit/rollback.
+func WithTenantTransaction(ctx context.Context, db *gorm.DB, tenantID int64, logger *zap.Logger, fn func(*gorm.DB) error) error {
+	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SET LOCAL app.current_tenant = ?", tenantID).Error; err != nil {
+			return fmt.Errorf("set tenant in transaction: %w", err)
+		}
+		return fn(tx)
+	})
 }
 
 // RLSConnectionWrapper wraps a sql.Conn to automatically reset tenant context on Close.

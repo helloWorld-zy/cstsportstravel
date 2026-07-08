@@ -7,11 +7,12 @@ import (
 
 // Distributor status constants.
 const (
-	DistributorStatusPending     = "pending"
-	DistributorStatusActive      = "active"
-	DistributorStatusFrozen      = "frozen"
-	DistributorStatusCancelled   = "cancelled"
-	DistributorStatusDeactivated = "deactivated"
+	DistributorStatusPending         = "pending"
+	DistributorStatusPendingActivation = "pending_activation"
+	DistributorStatusActive        = "active"
+	DistributorStatusFrozen        = "frozen"
+	DistributorStatusCancelled     = "cancelled"
+	DistributorStatusDeactivated   = "deactivated"
 )
 
 // Distributor type constants.
@@ -42,6 +43,7 @@ type Distributor struct {
 	Level              int        `gorm:"column:level;not null;default:1" json:"level"`
 	Grade              string     `gorm:"column:grade;size:20;not null;default:normal" json:"grade"`
 	Status             string     `gorm:"column:status;size:20;not null;default:pending;index:idx_distributor_status" json:"status"`
+	AuditDeadline      *time.Time `gorm:"column:audit_deadline" json:"audit_deadline,omitempty"`
 	RealName           string     `gorm:"column:real_name;size:50" json:"real_name,omitempty"`
 	IDCardNumber       string     `gorm:"column:id_card_number;size:255" json:"-"` // AES-256-GCM encrypted
 	IDCardFrontURL     string     `gorm:"column:id_card_front_url;size:500" json:"id_card_front_url,omitempty"`
@@ -58,6 +60,7 @@ type Distributor struct {
 	InviteCode         string     `gorm:"column:invite_code;size:10;uniqueIndex" json:"invite_code,omitempty"`
 	AgreementSignedAt  *time.Time `gorm:"column:agreement_signed_at" json:"agreement_signed_at,omitempty"`
 	AgreementSignedIP  string     `gorm:"column:agreement_signed_ip;size:45" json:"agreement_signed_ip,omitempty"`
+	AgreementDeadline  *time.Time `gorm:"column:agreement_deadline" json:"agreement_deadline,omitempty"`
 	GradeValidUntil    *time.Time `gorm:"column:grade_valid_until" json:"grade_valid_until,omitempty"`
 	FrozenReason       string     `gorm:"column:frozen_reason;type:text" json:"frozen_reason,omitempty"`
 	FrozenUntil        *time.Time `gorm:"column:frozen_until" json:"frozen_until,omitempty"`
@@ -90,13 +93,18 @@ func (d *Distributor) IsSenior() bool {
 
 // CanTransitionTo checks if the distributor can transition to the given status.
 func (d *Distributor) CanTransitionTo(target string) bool {
+	if d.Status == target {
+		return true
+	}
 	switch d.Status {
 	case DistributorStatusPending:
+		return target == DistributorStatusPendingActivation || target == DistributorStatusCancelled
+	case DistributorStatusPendingActivation:
 		return target == DistributorStatusActive || target == DistributorStatusCancelled
 	case DistributorStatusActive:
 		return target == DistributorStatusFrozen || target == DistributorStatusCancelled || target == DistributorStatusDeactivated
 	case DistributorStatusFrozen:
-		return target == DistributorStatusActive || target == DistributorStatusCancelled
+		return target == DistributorStatusActive || target == DistributorStatusDeactivated || target == DistributorStatusCancelled
 	case DistributorStatusDeactivated:
 		return target == DistributorStatusActive
 	default:

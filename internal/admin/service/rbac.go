@@ -3,22 +3,28 @@ package service
 
 import (
 	"crypto/rand"
+	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"time"
 
 	"go.uber.org/zap"
 	"golang.org/x/crypto/argon2"
 
 	"github.com/travel-booking/server/internal/admin/model"
 	"github.com/travel-booking/server/internal/admin/repository"
+	"github.com/travel-booking/server/internal/common/auth"
+	"github.com/travel-booking/server/internal/shared/encryption"
 )
 
 // RBACService provides user management, role management, and permission resolution.
 type RBACService struct {
-	userRepo *repository.AdminUserRepository
-	roleRepo *repository.RoleRepository
-	permRepo *repository.PermissionRepository
-	logger   *zap.Logger
+	userRepo    *repository.AdminUserRepository
+	roleRepo    *repository.RoleRepository
+	permRepo    *repository.PermissionRepository
+	encryptor   *encryption.Encryptor
+	totpService *auth.TOTPService
+	logger      *zap.Logger
 }
 
 // NewRBACService creates a new RBACService.
@@ -26,13 +32,17 @@ func NewRBACService(
 	userRepo *repository.AdminUserRepository,
 	roleRepo *repository.RoleRepository,
 	permRepo *repository.PermissionRepository,
+	encryptor *encryption.Encryptor,
+	totpService *auth.TOTPService,
 	logger *zap.Logger,
 ) *RBACService {
 	return &RBACService{
-		userRepo: userRepo,
-		roleRepo: roleRepo,
-		permRepo: permRepo,
-		logger:   logger,
+		userRepo:    userRepo,
+		roleRepo:    roleRepo,
+		permRepo:    permRepo,
+		encryptor:   encryptor,
+		totpService: totpService,
+		logger:      logger,
 	}
 }
 
@@ -100,16 +110,26 @@ func (s *RBACService) CreateUser(input CreateUserInput) (*CreateUserOutput, erro
 	}
 
 	// Hash password with Argon2id
-	hash := hashPassword(initPwd)
+	hash := HashPassword(initPwd)
+
+	var encryptedPhone, phoneHash string
+	if input.Phone != "" {
+		encryptedPhone, err = s.encryptor.Encrypt(input.Phone)
+		if err != nil {
+			return nil, fmt.Errorf("encrypt phone: %w", err)
+		}
+		phoneHash = s.encryptor.HashDeterministic(input.Phone)
+	}
 
 	user := &model.AdminUser{
-		Username:          input.Username,
-		PasswordHash:      hash,
-		RealName:          input.RealName,
-		Phone:             input.Phone,
-		Email:             input.Email,
-		SupplierID:        input.SupplierID,
-		Status:            model.AdminStatusActive,
+		Username:           input.Username,
+		PasswordHash:       hash,
+		RealName:           input.RealName,
+		Phone:              encryptedPhone,
+		PhoneHash:          phoneHash,
+		Email:              input.Email,
+		SupplierID:         input.SupplierID,
+		Status:             model.AdminStatusActive,
 		MustChangePassword: true,
 	}
 
@@ -337,15 +357,110 @@ func (s *RBACService) UpdateUserRoles(userID int64, roleIDs []int64) error {
 	return s.userRepo.AssignRoles(userID, roleIDs)
 }
 
-// hashPassword hashes a password using Argon2id.
-func hashPassword(password string) string {
+// SetupMFA generates a TOTP secret for the user, encrypts it, and stores it in
+// the database. The returned secret and QR code URL should be shown to the user
+// once; MFA is not enabled until the user verifies a code via VerifyMFA.
+func (s *RBACService) SetupMFA(userID int64) (secret string, qrCodeURL string, err error) {
+	if s.encryptor == nil {
+		return "", "", fmt.Errorf("encryption not configured")
+	}
+	if s.totpService == nil {
+		return "", "", fmt.Errorf("TOTP service not configured")
+	}
+
+	user, err := s.userRepo.FindByID(userID)
+	if err != nil {
+		return "", "", fmt.Errorf("find user: %w", err)
+	}
+
+	secret, err = s.totpService.GenerateSecret()
+	if err != nil {
+		return "", "", fmt.Errorf("generate TOTP secret: %w", err)
+	}
+
+	encryptedSecret, err := s.encryptor.Encrypt(secret)
+	if err != nil {
+		return "", "", fmt.Errorf("encrypt TOTP secret: %w", err)
+	}
+
+	if err := s.userRepo.UpdateTOTPSecret(userID, encryptedSecret); err != nil {
+		return "", "", fmt.Errorf("store TOTP secret: %w", err)
+	}
+
+	qrCodeURL = s.totpService.GenerateQRCodeURL(secret, user.Username)
+	s.logger.Info("MFA setup initiated",
+		zap.Int64("user_id", userID),
+		zap.String("username", user.Username),
+	)
+	return secret, qrCodeURL, nil
+}
+
+// VerifyMFA validates a TOTP code against the user's stored secret. On success,
+// it marks MFA as enabled for the user.
+func (s *RBACService) VerifyMFA(userID int64, code string) (bool, error) {
+	if s.encryptor == nil {
+		return false, fmt.Errorf("encryption not configured")
+	}
+	if s.totpService == nil {
+		return false, fmt.Errorf("TOTP service not configured")
+	}
+
+	user, err := s.userRepo.FindByID(userID)
+	if err != nil {
+		return false, fmt.Errorf("find user: %w", err)
+	}
+
+	if user.TOTPSecret == "" {
+		return false, fmt.Errorf("MFA not set up")
+	}
+
+	secret, err := s.encryptor.Decrypt(user.TOTPSecret)
+	if err != nil {
+		return false, fmt.Errorf("decrypt TOTP secret: %w", err)
+	}
+	if secret == "" {
+		return false, fmt.Errorf("MFA secret unavailable")
+	}
+
+	if !s.totpService.VerifyCode(secret, code) {
+		return false, nil
+	}
+
+	now := time.Now()
+	if err := s.userRepo.UpdateMFAStatus(userID, true, &now); err != nil {
+		return false, fmt.Errorf("enable MFA: %w", err)
+	}
+
+	s.logger.Info("MFA verification successful", zap.Int64("user_id", userID))
+	return true, nil
+}
+
+// DecryptPhone decrypts an AES-256-GCM encrypted phone number for display.
+// Returns an empty string if decryption fails (e.g. legacy plaintext value).
+func (s *RBACService) DecryptPhone(encrypted string) string {
+	if encrypted == "" || s.encryptor == nil {
+		return ""
+	}
+	phone, err := s.encryptor.Decrypt(encrypted)
+	if err != nil {
+		return ""
+	}
+	return phone
+}
+
+// HashPassword hashes a password using Argon2id.
+// R003: must use base64.RawStdEncoding to match splitArgon2Hash's decoder
+// (internal/admin/handler/auth.go) — this previously used hex encoding here,
+// which base64-decodes without error but into completely wrong bytes,
+// making every password permanently fail verification.
+func HashPassword(password string) string {
 	salt := make([]byte, 16)
 	if _, err := rand.Read(salt); err != nil {
 		panic(fmt.Sprintf("generate salt: %v", err))
 	}
 	hash := argon2.IDKey([]byte(password), salt, 3, 64*1024, 4, 32)
 	return fmt.Sprintf("$argon2id$v=19$m=65536,t=3,p=4$%s$%s",
-		hex.EncodeToString(salt), hex.EncodeToString(hash))
+		base64.RawStdEncoding.EncodeToString(salt), base64.RawStdEncoding.EncodeToString(hash))
 }
 
 // generateRandomPassword generates a cryptographically random password.

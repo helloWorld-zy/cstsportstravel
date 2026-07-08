@@ -111,7 +111,7 @@ func (l *SlidingWindowLimiter) Allow(key string) (bool, int, time.Duration, erro
 		// Calculate retry after
 		members, _ := l.client.ZRange(ctx, fullKey, 0, 0).Result()
 		if len(members) > 0 {
-			oldest, _ := l.client.ZScore(ctx, fullKey, members[0])
+			oldest, _ := l.client.ZScore(ctx, fullKey, members[0]).Result()
 			retryAt := time.UnixMicro(int64(oldest)).Add(l.windowSize)
 			retryAfter := time.Until(retryAt)
 			if retryAfter < 0 {

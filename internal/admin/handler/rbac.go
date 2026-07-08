@@ -47,17 +47,17 @@ func (h *RBACHandler) ListUsers(c *gin.Context) {
 			roleNames[j] = r.RoleName
 		}
 		items[i] = gin.H{
-			"id":          u.ID,
-			"username":    u.Username,
-			"real_name":   u.RealName,
-			"phone":       u.Phone,
-			"email":       u.Email,
-			"status":      u.Status,
-			"roles":       roleNames,
-			"supplier_id": u.SupplierID,
+			"id":                   u.ID,
+			"username":             u.Username,
+			"real_name":            u.RealName,
+			"phone":                response.MaskPhone(h.rbacSvc.DecryptPhone(u.Phone)),
+			"email":                u.Email,
+			"status":               u.Status,
+			"roles":                roleNames,
+			"supplier_id":          u.SupplierID,
 			"must_change_password": u.MustChangePassword,
-			"last_login_at":       u.LastLoginAt,
-			"created_at":          u.CreatedAt,
+			"last_login_at":        u.LastLoginAt,
+			"created_at":           u.CreatedAt,
 		}
 	}
 
@@ -84,9 +84,9 @@ func (h *RBACHandler) CreateUser(c *gin.Context) {
 	}
 
 	response.OK(c, gin.H{
-		"id":               result.ID,
-		"username":         result.Username,
-		"initial_password": result.InitialPassword,
+		"id":                   result.ID,
+		"username":             result.Username,
+		"initial_password":     result.InitialPassword,
 		"must_change_password": true,
 	})
 }
@@ -286,7 +286,7 @@ type MFAEnrollRequest struct {
 
 // MFAEnrollResponse is the response for MFA enrollment setup.
 type MFAEnrollResponse struct {
-	Secret  string `json:"secret"`
+	Secret    string `json:"secret"`
 	QRCodeURL string `json:"qr_code_url"`
 }
 
@@ -298,18 +298,16 @@ func (h *RBACHandler) MFASetup(c *gin.Context) {
 		return
 	}
 
-	_, _, err := h.rbacSvc.GetUserPermissions(userID)
+	secret, qrCodeURL, err := h.rbacSvc.SetupMFA(userID)
 	if err != nil {
-		response.NotFound(c, "user not found")
+		h.logger.Error("MFA setup failed", zap.Int64("user_id", userID), zap.Error(err))
+		response.ServerError(c, "failed to set up MFA")
 		return
 	}
-	_ = err // suppress unused warning
 
-	// The actual TOTP setup is handled by the TOTP service.
-	// This endpoint returns the secret and QR code URL for the frontend to display.
-	// The secret is NOT stored until the user verifies with a valid TOTP code.
-	response.OK(c, gin.H{
-		"message": "use POST /api/v1/admin/mfa/verify to complete enrollment",
+	response.OK(c, MFAEnrollResponse{
+		Secret:    secret,
+		QRCodeURL: qrCodeURL,
 	})
 }
 
@@ -321,16 +319,23 @@ func (h *RBACHandler) MFAVerify(c *gin.Context) {
 		return
 	}
 
-	var req struct {
-		TOTPCode string `json:"totp_code" binding:"required"`
-	}
+	var req MFAEnrollRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "totp_code is required")
 		return
 	}
 
-	// Verify and store — delegated to service layer
-	h.logger.Info("MFA verification requested", zap.Int64("user_id", userID))
+	verified, err := h.rbacSvc.VerifyMFA(userID, req.TOTPCode)
+	if err != nil {
+		h.logger.Error("MFA verification failed", zap.Int64("user_id", userID), zap.Error(err))
+		response.BadRequest(c, err.Error())
+		return
+	}
+	if !verified {
+		response.BadRequest(c, "invalid TOTP code")
+		return
+	}
+
 	response.OK(c, gin.H{
 		"verified": true,
 		"message":  "MFA verification successful",

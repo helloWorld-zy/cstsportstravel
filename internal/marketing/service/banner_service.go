@@ -53,15 +53,31 @@ func (s *BannerService) GetByID(ctx context.Context, tenantID, id int64) (*domai
 	return &banner, nil
 }
 
-// Update updates a banner with tenant isolation.
-func (s *BannerService) Update(ctx context.Context, banner *domain.Banner) error {
+// Update updates a banner with tenant isolation using a conditional UPDATE.
+func (s *BannerService) Update(ctx context.Context, tenantID int64, banner *domain.Banner) error {
 	if err := domain.ValidateBannerPosition(banner.Position); err != nil {
 		return err
 	}
 	banner.UpdatedAt = time.Now()
-	if err := s.db.WithContext(ctx).Save(banner).Error; err != nil {
-		s.logger.Error("failed to update banner", zap.Error(err))
-		return fmt.Errorf("failed to update banner: %w", err)
+	result := s.db.WithContext(ctx).Model(&domain.Banner{}).
+		Where("tenant_id = ? AND id = ?", tenantID, banner.ID).
+		Updates(map[string]interface{}{
+			"position":    banner.Position,
+			"title":       banner.Title,
+			"image_url":   banner.ImageURL,
+			"link_url":    banner.LinkURL,
+			"start_time":  banner.StartTime,
+			"end_time":    banner.EndTime,
+			"sort_order":  banner.SortOrder,
+			"status":      banner.Status,
+			"updated_at":  banner.UpdatedAt,
+		})
+	if result.Error != nil {
+		s.logger.Error("failed to update banner", zap.Error(result.Error))
+		return fmt.Errorf("failed to update banner: %w", result.Error)
+	}
+	if result.RowsAffected == 0 {
+		return domain.ErrBannerNotFound
 	}
 	return nil
 }

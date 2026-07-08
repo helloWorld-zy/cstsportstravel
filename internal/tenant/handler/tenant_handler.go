@@ -167,3 +167,24 @@ func (h *TenantHandler) Renew(c *gin.Context) {
 
 	response.OKMessage(c, "tenant renewed")
 }
+
+// RetryInit handles POST /api/v1/platform/tenants/:id/retry-init.
+func (h *TenantHandler) RetryInit(c *gin.Context) {
+	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
+	if err != nil {
+		response.BadRequest(c, "invalid tenant id")
+		return
+	}
+
+	tenant, err := h.svc.RetryInit(id)
+	if err != nil {
+		h.logger.Error("failed to retry tenant initialization", zap.Error(err))
+		response.ServerError(c, "failed to retry tenant initialization")
+		return
+	}
+
+	response.OK(c, gin.H{
+		"id":     tenant.ID,
+		"status": tenant.Status,
+	})
+}

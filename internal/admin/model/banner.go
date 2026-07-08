@@ -8,6 +8,7 @@ import (
 // HomepageBanner represents a homepage carousel banner.
 type HomepageBanner struct {
 	ID        int64      `gorm:"primaryKey;autoIncrement" json:"id"`
+	TenantID  int64      `gorm:"column:tenant_id;not null;default:0" json:"tenant_id"`
 	Title     string     `gorm:"column:title;size:200;not null" json:"title"`
 	ImageURL  string     `gorm:"column:image_url;size:500;not null" json:"image_url"`
 	LinkURL   string     `gorm:"column:link_url;size:500" json:"link_url,omitempty"`

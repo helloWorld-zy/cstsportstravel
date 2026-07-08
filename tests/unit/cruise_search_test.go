@@ -273,16 +273,21 @@ func TestValidatePassport_LessThanSixMonths(t *testing.T) {
 
 func TestValidateEmergencyContact_NotInGuestList(t *testing.T) {
 	guests := []service.GuestBookingInfo{
-		{NameCN: "张三", PassportNumber: "E12345678"},
-		{NameCN: "李四", PassportNumber: "E87654321"},
+		{NameCN: "张三", Phone: "13800138000", PassportNumber: "E12345678"},
+		{NameCN: "李四", Phone: "13800138001", PassportNumber: "E87654321"},
 	}
 
-	err := service.ValidateEmergencyContact("张三", guests)
+	err := service.ValidateEmergencyContact("张三", "13900139000", guests)
 	if err == nil {
-		t.Error("emergency contact being a guest should fail")
+		t.Error("emergency contact being a guest by name should fail")
 	}
 
-	err = service.ValidateEmergencyContact("王五", guests)
+	err = service.ValidateEmergencyContact("王五", "13800138000", guests)
+	if err == nil {
+		t.Error("emergency contact being a guest by phone should fail")
+	}
+
+	err = service.ValidateEmergencyContact("王五", "13900139000", guests)
 	if err != nil {
 		t.Errorf("non-guest emergency contact should pass, got: %v", err)
 	}

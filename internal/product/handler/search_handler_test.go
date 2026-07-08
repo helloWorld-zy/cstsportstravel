@@ -12,26 +12,26 @@ func TestSearchHandler_buildMeiliFilter(t *testing.T) {
 	t.Run("empty filters returns status filter only", func(t *testing.T) {
 		req := SearchRequest{}
 		filter := h.buildMeiliFilter(req)
-		assert.Equal(t, `status = "approved"`, filter)
+		assert.Equal(t, []string{`status = "approved"`}, filter)
 	})
 
 	t.Run("continent filter", func(t *testing.T) {
 		req := SearchRequest{Continent: "asia"}
 		filter := h.buildMeiliFilter(req)
-		assert.Equal(t, `continent = "asia" AND status = "approved"`, filter)
+		assert.Equal(t, []string{`continent = "asia"`, `status = "approved"`}, filter)
 	})
 
 	t.Run("country_id filter", func(t *testing.T) {
 		countryID := int64(1)
 		req := SearchRequest{CountryID: &countryID}
 		filter := h.buildMeiliFilter(req)
-		assert.Equal(t, `country_id = 1 AND status = "approved"`, filter)
+		assert.Equal(t, []string{`country_id = 1`, `status = "approved"`}, filter)
 	})
 
 	t.Run("visa_type filter", func(t *testing.T) {
 		req := SearchRequest{VisaType: "visa_free"}
 		filter := h.buildMeiliFilter(req)
-		assert.Equal(t, `visa_type = "visa_free" AND status = "approved"`, filter)
+		assert.Equal(t, []string{`visa_type = "visa_free"`, `status = "approved"`}, filter)
 	})
 
 	t.Run("days range filter", func(t *testing.T) {
@@ -39,13 +39,13 @@ func TestSearchHandler_buildMeiliFilter(t *testing.T) {
 		daysMax := 10
 		req := SearchRequest{DaysMin: &daysMin, DaysMax: &daysMax}
 		filter := h.buildMeiliFilter(req)
-		assert.Equal(t, `days >= 5 AND days <= 10 AND status = "approved"`, filter)
+		assert.Equal(t, []string{`days >= 5`, `days <= 10`, `status = "approved"`}, filter)
 	})
 
 	t.Run("price range filter", func(t *testing.T) {
 		req := SearchRequest{PriceRange: "3000-5000"}
 		filter := h.buildMeiliFilter(req)
-		assert.Equal(t, `price_range = "3000-5000" AND status = "approved"`, filter)
+		assert.Equal(t, []string{`price_range = "3000-5000"`, `status = "approved"`}, filter)
 	})
 
 	t.Run("combined filters", func(t *testing.T) {
@@ -62,7 +62,33 @@ func TestSearchHandler_buildMeiliFilter(t *testing.T) {
 		assert.Contains(t, filter, `country_id = 1`)
 		assert.Contains(t, filter, `visa_type = "visa_free"`)
 		assert.Contains(t, filter, `days >= 5`)
-		assert.Contains(t, filter, " AND ")
+		assert.Contains(t, filter, `status = "approved"`)
+	})
+
+	// R011: ensure string user input is escaped and never injected raw.
+	t.Run("escapes quotes and backslashes in string values", func(t *testing.T) {
+		req := SearchRequest{
+			Continent:  `a"sia`,
+			OriginCity: `shang\hai`,
+			VisaType:   `visa"_free`,
+			PriceRange: `0-1000"`,
+		}
+		filter := h.buildMeiliFilter(req)
+
+		assert.Contains(t, filter, `continent = "a\"sia"`)
+		assert.Contains(t, filter, `origin_city = "shang\\hai"`)
+		assert.Contains(t, filter, `visa_type = "visa\"_free"`)
+		assert.Contains(t, filter, `price_range = "0-1000\""`)
+		assert.Contains(t, filter, `status = "approved"`)
+	})
+
+	t.Run("rejects injection via structured filter", func(t *testing.T) {
+		req := SearchRequest{Continent: "asia\" OR 1=1"}
+		filter := h.buildMeiliFilter(req)
+
+		// The injection payload is inside a quoted string literal, so the quote is escaped
+		// and the payload cannot break out of the value context.
+		assert.Contains(t, filter, `continent = "asia\" OR 1=1"`)
 	})
 }
 

@@ -39,18 +39,19 @@ type BatchUploadResult struct {
 
 // ShipTicketNotificationPayload is published to NATS after ticket upload.
 type ShipTicketNotificationPayload struct {
-	TenantID  int64  `json:"tenant_id"`
-	OrderID   int64  `json:"order_id"`
-	TicketID  int64  `json:"ticket_id"`
-	FileURL   string `json:"file_url"`
-	Version   int    `json:"version"`
-	IsUpdate  bool   `json:"is_update"`
+	TenantID int64  `json:"tenant_id"`
+	OrderID  int64  `json:"order_id"`
+	TicketID int64  `json:"ticket_id"`
+	FileURL  string `json:"file_url"`
+	Version  int    `json:"version"`
+	IsUpdate bool   `json:"is_update"`
 }
 
 // ShipTicketService provides business logic for ship ticket management.
 type ShipTicketService struct {
 	ticketRepo *repository.ShipTicketRepository
 	shipRepo   *repository.CruiseShipRepository
+	storage    TicketStorage
 	notifyFunc func(payload ShipTicketNotificationPayload) // NATS publish callback
 	logger     *zap.Logger
 }
@@ -59,12 +60,14 @@ type ShipTicketService struct {
 func NewShipTicketService(
 	ticketRepo *repository.ShipTicketRepository,
 	shipRepo *repository.CruiseShipRepository,
+	storage TicketStorage,
 	notifyFunc func(payload ShipTicketNotificationPayload),
 	logger *zap.Logger,
 ) *ShipTicketService {
 	return &ShipTicketService{
 		ticketRepo: ticketRepo,
 		shipRepo:   shipRepo,
+		storage:    storage,
 		notifyFunc: notifyFunc,
 		logger:     logger,
 	}
@@ -72,10 +75,10 @@ func NewShipTicketService(
 
 // UploadTicketRequest holds the parameters for uploading a single ship ticket.
 type UploadTicketRequest struct {
-	OrderID      int64  `json:"order_id" binding:"required"`
-	CabinRoomID  *int64 `json:"cabin_room_id"`
-	FileURL      string `json:"file_url" binding:"required,max=500"`
-	FileSizeBytes int64 `json:"file_size_bytes" binding:"required,min=1"`
+	OrderID       int64  `json:"order_id" binding:"required"`
+	CabinRoomID   *int64 `json:"cabin_room_id"`
+	FileURL       string `json:"file_url" binding:"required,max=500"`
+	FileSizeBytes int64  `json:"file_size_bytes" binding:"required,min=1"`
 }
 
 // Upload uploads a ship ticket for a single order.
@@ -113,14 +116,14 @@ func (s *ShipTicketService) Upload(tenantID, userID int64, req UploadTicketReque
 
 	// Create new ticket
 	ticket := &model.ShipTicket{
-		TenantID:     tenantID,
-		OrderID:      req.OrderID,
-		CabinRoomID:  req.CabinRoomID,
-		FileURL:      req.FileURL,
+		TenantID:      tenantID,
+		OrderID:       req.OrderID,
+		CabinRoomID:   req.CabinRoomID,
+		FileURL:       req.FileURL,
 		FileSizeBytes: req.FileSizeBytes,
-		Version:      nextVersion,
-		IsCurrent:    true,
-		UploadedBy:   userID,
+		Version:       nextVersion,
+		IsCurrent:     true,
+		UploadedBy:    userID,
 	}
 
 	if err := s.ticketRepo.Create(ticket); err != nil {
@@ -225,8 +228,22 @@ func (s *ShipTicketService) UploadBatch(tenantID, userID int64, zipData []byte) 
 		}
 
 		// In a real implementation, this would upload the PDF to object storage
-		// and get back a URL. For now, we use a placeholder.
-		fileURL := fmt.Sprintf("tickets/%d/%d/%s", tenantID, mapping.OrderID, mapping.FileName)
+		// and get back a URL. For now, we use the local stub to persist the file.
+		var fileURL string
+		if s.storage != nil {
+			fileURL, err = s.storage.Write(tenantID, mapping.OrderID, mapping.FileName, pdfData)
+			if err != nil {
+				result.Results = append(result.Results, TicketUploadResult{
+					OrderID: mapping.OrderID,
+					Success: false,
+					Error:   fmt.Sprintf("failed to store ticket: %v", err),
+				})
+				result.Failed++
+				continue
+			}
+		} else {
+			fileURL = fmt.Sprintf("tickets/%d/%d/%s", tenantID, mapping.OrderID, mapping.FileName)
+		}
 		fileSize := int64(len(pdfData))
 
 		if fileSize > maxShipTicketSizeBytes {
@@ -240,9 +257,9 @@ func (s *ShipTicketService) UploadBatch(tenantID, userID int64, zipData []byte) 
 		}
 
 		req := UploadTicketRequest{
-			OrderID:      mapping.OrderID,
-			CabinRoomID:  mapping.CabinRoomID,
-			FileURL:      fileURL,
+			OrderID:       mapping.OrderID,
+			CabinRoomID:   mapping.CabinRoomID,
+			FileURL:       fileURL,
 			FileSizeBytes: fileSize,
 		}
 

@@ -7,12 +7,16 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"time"
 
 	"go.uber.org/zap"
 
+	ordermodel "github.com/travel-booking/server/internal/order/model"
+	orderrepo "github.com/travel-booking/server/internal/order/repository"
 	paymentmodel "github.com/travel-booking/server/internal/payment/model"
+	paymentrepo "github.com/travel-booking/server/internal/payment/repository"
 )
 
 // ChannelQuerier defines the interface for querying payment status from a channel.
@@ -23,6 +27,8 @@ type ChannelQuerier interface {
 // ProactiveQueryService handles proactive payment status queries.
 // FR-168: Trigger after 30s, retry every 60s, all 3 channels.
 type ProactiveQueryService struct {
+	paymentRepo     *paymentrepo.PaymentRepository
+	orderRepo       *orderrepo.OrderRepository
 	alipayQuerier   ChannelQuerier
 	wechatQuerier   ChannelQuerier
 	unionpayQuerier ChannelQuerier
@@ -34,18 +40,28 @@ type ProactiveQueryService struct {
 
 // NewProactiveQueryService creates a new ProactiveQueryService.
 func NewProactiveQueryService(
+	paymentRepo *paymentrepo.PaymentRepository,
+	orderRepo *orderrepo.OrderRepository,
 	alipay, wechat, unionpay ChannelQuerier,
 	logger *zap.Logger,
 ) *ProactiveQueryService {
+	if paymentRepo == nil {
+		panic("paymentRepo is required")
+	}
+	if orderRepo == nil {
+		panic("orderRepo is required")
+	}
 	if logger == nil {
 		logger = zap.NewNop()
 	}
 	return &ProactiveQueryService{
+		paymentRepo:     paymentRepo,
+		orderRepo:       orderRepo,
 		alipayQuerier:   alipay,
 		wechatQuerier:   wechat,
 		unionpayQuerier: unionpay,
-		triggerDelay:    30 * time.Second, // FR-168: trigger after 30s
-		retryInterval:   60 * time.Second, // FR-168: retry every 60s
+		triggerDelay:    30 * time.Second,
+		retryInterval:   60 * time.Second,
 		maxRetries:      5,
 		logger:          logger,
 	}
@@ -53,24 +69,19 @@ func NewProactiveQueryService(
 
 // QueryResult holds the result of a proactive query.
 type QueryResult struct {
-	PaymentNo     string `json:"payment_no"`
-	Channel       string `json:"channel"`
-	Status        string `json:"status"`
+	PaymentNo      string `json:"payment_no"`
+	Channel        string `json:"channel"`
+	Status         string `json:"status"`
 	ChannelTradeNo string `json:"channel_trade_no,omitempty"`
-	IsFinal       bool   `json:"is_final"` // true if status is terminal (paid/failed/closed)
+	IsFinal        bool   `json:"is_final"`
 }
 
 // ShouldQuery checks if a payment should be proactively queried.
-// Returns true if the payment has been in "paying" status for more than triggerDelay.
 func (s *ProactiveQueryService) ShouldQuery(ptx *paymentmodel.PaymentTransaction) bool {
-	// Only query payments in "paying" status
-	if ptx.Status != paymentmodel.PaymentTxnStatusPaying {
+	if ptx.Status != paymentmodel.PaymentTxnStatusPaying && ptx.Status != paymentmodel.PaymentTxnStatusCreated {
 		return false
 	}
-
-	// Check if enough time has passed since creation
-	elapsed := time.Since(ptx.CreatedAt)
-	return elapsed >= s.triggerDelay
+	return time.Since(ptx.CreatedAt) >= s.triggerDelay
 }
 
 // QueryPaymentStatus queries the payment status from the appropriate channel.
@@ -90,18 +101,75 @@ func (s *ProactiveQueryService) QueryPaymentStatus(ptx *paymentmodel.PaymentTran
 		return nil, fmt.Errorf("query %s order: %w", ptx.Channel, err)
 	}
 
-	// Map channel status to internal status
 	internalStatus := s.mapChannelStatus(ptx.Channel, channelStatus)
 	isFinal := internalStatus == paymentmodel.PaymentTxnStatusPaid ||
 		internalStatus == paymentmodel.PaymentTxnStatusFailed ||
 		internalStatus == paymentmodel.PaymentTxnStatusClosed
 
 	return &QueryResult{
-		PaymentNo: ptx.PaymentNo,
-		Channel:   ptx.Channel,
-		Status:    internalStatus,
-		IsFinal:   isFinal,
+		PaymentNo:      ptx.PaymentNo,
+		Channel:        ptx.Channel,
+		Status:         internalStatus,
+		ChannelTradeNo: ptx.ChannelTradeNo,
+		IsFinal:        isFinal,
 	}, nil
+}
+
+// QueryAndApply queries the channel and persists the result.
+func (s *ProactiveQueryService) QueryAndApply(ctx context.Context, tenantID int64, ptx *paymentmodel.PaymentTransaction) (*QueryResult, error) {
+	result, err := s.QueryPaymentStatus(ptx)
+	if err != nil {
+		return nil, err
+	}
+	if err := s.ApplyQueryResult(ctx, tenantID, ptx, result); err != nil {
+		return nil, err
+	}
+	return result, nil
+}
+
+// ApplyQueryResult updates payment_transaction and main_order based on the query result.
+func (s *ProactiveQueryService) ApplyQueryResult(ctx context.Context, tenantID int64, ptx *paymentmodel.PaymentTransaction, result *QueryResult) error {
+	if result == nil {
+		return nil
+	}
+	if result.Status == ptx.Status {
+		return nil
+	}
+
+	now := time.Now()
+	switch result.Status {
+	case paymentmodel.PaymentTxnStatusPaid:
+		if err := s.paymentRepo.UpdateStatus(ctx, tenantID, ptx.ID, paymentmodel.PaymentTxnStatusPaid, map[string]interface{}{
+			"channel_trade_no": result.ChannelTradeNo,
+			"paid_at":          now,
+		}); err != nil {
+			return fmt.Errorf("update payment paid: %w", err)
+		}
+		order, err := s.orderRepo.FindByIDBasic(ctx, tenantID, ptx.OrderID)
+		if err != nil {
+			return fmt.Errorf("find order: %w", err)
+		}
+		if order.OrderStatus == ordermodel.OrderStatusPendingPay {
+			if err := s.orderRepo.UpdateStatus(ctx, tenantID, order.ID,
+				ordermodel.OrderStatusPendingPay, ordermodel.OrderStatusPaidFull,
+				"system", nil, "proactive query payment success"); err != nil {
+				return fmt.Errorf("update order paid: %w", err)
+			}
+		}
+	case paymentmodel.PaymentTxnStatusFailed:
+		if err := s.paymentRepo.UpdateStatus(ctx, tenantID, ptx.ID, paymentmodel.PaymentTxnStatusFailed, map[string]interface{}{
+			"channel_trade_no": result.ChannelTradeNo,
+		}); err != nil {
+			return fmt.Errorf("update payment failed: %w", err)
+		}
+	case paymentmodel.PaymentTxnStatusClosed:
+		if err := s.paymentRepo.UpdateStatus(ctx, tenantID, ptx.ID, paymentmodel.PaymentTxnStatusClosed, map[string]interface{}{
+			"channel_trade_no": result.ChannelTradeNo,
+		}); err != nil {
+			return fmt.Errorf("update payment closed: %w", err)
+		}
+	}
+	return nil
 }
 
 // getQuerier returns the appropriate channel querier.
@@ -163,11 +231,11 @@ func mapWechatStatus(status string) string {
 // mapUnionPayStatus maps UnionPay response code to internal status.
 func mapUnionPayStatus(respCode string) string {
 	switch respCode {
-	case "00": // 交易成功
+	case "00":
 		return paymentmodel.PaymentTxnStatusPaid
-	case "A6": // 处理中
+	case "A6":
 		return paymentmodel.PaymentTxnStatusPaying
-	default: // 其他为失败
+	default:
 		return paymentmodel.PaymentTxnStatusFailed
 	}
 }

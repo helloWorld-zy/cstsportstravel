@@ -54,7 +54,7 @@ func TestValidatePassportExpiry(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := ValidatePassportExpiry(tt.passportExpiry, tt.returnDate)
+			got := ValidatePassportExpiry(tt.passportExpiry, tt.returnDate, 6)
 			if got != tt.want {
 				t.Errorf("ValidatePassportExpiry(%v, %v) = %v, want %v",
 					tt.passportExpiry, tt.returnDate, got, tt.want)

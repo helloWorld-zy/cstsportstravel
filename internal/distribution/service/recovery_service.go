@@ -1,7 +1,9 @@
 package service
 
 import (
+	"context"
 	"fmt"
+	"math"
 	"time"
 
 	"go.uber.org/zap"
@@ -9,12 +11,15 @@ import (
 
 	"github.com/travel-booking/server/internal/distribution/domain"
 	"github.com/travel-booking/server/internal/distribution/repository"
+	paymentmodel "github.com/travel-booking/server/internal/payment/model"
+	paymentrepo "github.com/travel-booking/server/internal/payment/repository"
 )
 
 // RecoveryService handles commission recovery on refunds.
 type RecoveryService struct {
 	commissionRepo  *repository.CommissionRepository
 	distributorRepo *repository.DistributorRepository
+	payRepo         *paymentrepo.PaymentRepository
 	db              *gorm.DB
 	logger          *zap.Logger
 }
@@ -23,12 +28,14 @@ type RecoveryService struct {
 func NewRecoveryService(
 	commissionRepo *repository.CommissionRepository,
 	distributorRepo *repository.DistributorRepository,
+	payRepo *paymentrepo.PaymentRepository,
 	db *gorm.DB,
 	logger *zap.Logger,
 ) *RecoveryService {
 	return &RecoveryService{
 		commissionRepo:  commissionRepo,
 		distributorRepo: distributorRepo,
+		payRepo:         payRepo,
 		db:              db,
 		logger:          logger,
 	}
@@ -36,8 +43,9 @@ func NewRecoveryService(
 
 // RecoveryInput represents the input for commission recovery.
 type RecoveryInput struct {
-	OrderID        int64   `json:"order_id"`
-	RefundAmount   float64 `json:"refund_amount"`   // 退款金额
+	TenantID        int64   `json:"tenant_id"`
+	OrderID         int64   `json:"order_id"`
+	RefundAmount    float64 `json:"refund_amount"`     // 本次退款金额
 	OrderPaidAmount float64 `json:"order_paid_amount"` // 订单实付金额
 }
 
@@ -50,8 +58,9 @@ type RecoveryResult struct {
 // ProcessRefundRecovery processes commission recovery when an order is refunded.
 // PRD §8.7.3:
 // - 全额退款: 全额追回佣金
-// - 部分退款: 按退款比例追回 (应追回佣金 = 原佣金 × 退款金额 ÷ 实付金额)
-// - 冻结期内退款: 直接调整
+// - 部分退款: 按累计退款比例逐步追回 (应追回佣金 = 原佣金 × 累计退款金额 ÷ 实付金额)
+// - 多次部分退款时，以累计退款金额计算总应追回佣金，减去已追回部分，得到本次应追回金额
+// - 冻结期内退款: 直接调整佣金记录
 // - 冻结期外退款: 从可提现余额扣除
 func (s *RecoveryService) ProcessRefundRecovery(input RecoveryInput) (*RecoveryResult, error) {
 	if input.RefundAmount <= 0 {
@@ -64,8 +73,8 @@ func (s *RecoveryService) ProcessRefundRecovery(input RecoveryInput) (*RecoveryR
 		return nil, fmt.Errorf("refund amount (%.2f) cannot exceed order paid amount (%.2f)", input.RefundAmount, input.OrderPaidAmount)
 	}
 
-	// Get all commission details for this order
-	commissions, err := s.commissionRepo.FindByOrderID(input.OrderID)
+	// Get all commission details for this order scoped to tenant.
+	commissions, err := s.commissionRepo.FindByOrderIDAndTenant(input.OrderID, input.TenantID)
 	if err != nil {
 		return nil, fmt.Errorf("failed to find commissions for order: %w", err)
 	}
@@ -74,98 +83,118 @@ func (s *RecoveryService) ProcessRefundRecovery(input RecoveryInput) (*RecoveryR
 		return &RecoveryResult{}, nil
 	}
 
-	// Calculate recovery ratio
-	refundRatio := input.RefundAmount / input.OrderPaidAmount
-	isFullRefund := input.RefundAmount >= input.OrderPaidAmount
+	paidFen := toFen(input.OrderPaidAmount)
+	refundFen := toFen(input.RefundAmount)
+
+	// Calculate cumulative refund amount (already-successful refunds + current refund).
+	var cumulativeFen int64
+	if s.payRepo != nil {
+		refundedCents, err := s.payRepo.SumRefundAmountByOrderID(context.Background(), input.TenantID, input.OrderID, []string{paymentmodel.RefundStatusSuccess})
+		if err != nil {
+			return nil, fmt.Errorf("failed to sum refunded amount: %w", err)
+		}
+		cumulativeFen = refundedCents
+	}
+	cumulativeFen += refundFen
+	if cumulativeFen > paidFen {
+		cumulativeFen = paidFen
+	}
+
+	refundRatio := 1.0
+	if paidFen > 0 {
+		refundRatio = float64(cumulativeFen) / float64(paidFen)
+	}
+	isFullRefund := cumulativeFen >= paidFen
 
 	result := &RecoveryResult{
 		RecoveredCommissions: make([]*domain.CommissionDetail, 0),
 	}
+	var totalRecoveredFen int64
 
 	err = s.db.Transaction(func(tx *gorm.DB) error {
-		for _, commission := range commissions {
-			// Skip already recovered commissions
-			if commission.Status == domain.CommissionStatusRecovered {
+		for i := range commissions {
+			commission := &commissions[i]
+			commissionFen := toFen(commission.CommissionAmount)
+			if commissionFen <= 0 {
 				continue
 			}
 
-			var recoverAmount float64
+			alreadyFen := int64(0)
+			if commission.RecoveredAmount != nil {
+				alreadyFen = toFen(*commission.RecoveredAmount)
+			}
+
+			// If already fully recovered, skip.
+			if alreadyFen >= commissionFen {
+				continue
+			}
+
+			var totalRecoverFen int64
 			if isFullRefund {
 				// 全额退款: 全额追回
-				recoverAmount = commission.CommissionAmount
+				totalRecoverFen = commissionFen
 			} else {
-				// 部分退款: 按比例追回
-				recoverAmount = commission.CommissionAmount * refundRatio
+				// 部分退款: 按累计退款比例追回
+				totalRecoverFen = int64(math.Round(float64(commissionFen) * refundRatio))
+			}
+			// Cap at commission amount
+			if totalRecoverFen > commissionFen {
+				totalRecoverFen = commissionFen
 			}
 
-			// Round to 2 decimal places
-			recoverAmount = float64(int(recoverAmount*100)) / 100
-
-			if recoverAmount <= 0 {
+			incrementalFen := totalRecoverFen - alreadyFen
+			if incrementalFen <= 0 {
 				continue
 			}
 
-			// Determine how to recover based on commission status
+			newRecoveredFen := alreadyFen + incrementalFen
+			newRecoveredYuan := fenToYuan(newRecoveredFen)
+			commission.RecoveredAmount = &newRecoveredYuan
+			commission.UpdatedAt = time.Now()
+
+			fullyRecovered := newRecoveredFen >= commissionFen
+
 			switch commission.Status {
 			case domain.CommissionStatusPending, domain.CommissionStatusFrozen:
-				// 冻结期内退款: 直接调整（状态变为已追回）
-				commission.Status = domain.CommissionStatusRecovered
-				commission.RecoveredAmount = &recoverAmount
-				commission.UpdatedAt = time.Now()
-
+				if fullyRecovered {
+					commission.Status = domain.CommissionStatusRecovered
+				}
 				if err := tx.Save(commission).Error; err != nil {
 					return fmt.Errorf("failed to update commission %d: %w", commission.ID, err)
 				}
 
-			case domain.CommissionStatusWithdrawable:
-				// 冻结期外退款: 从可提现余额扣除
-				commission.Status = domain.CommissionStatusRecovered
-				commission.RecoveredAmount = &recoverAmount
-				commission.UpdatedAt = time.Now()
-
-				if err := tx.Save(commission).Error; err != nil {
-					return fmt.Errorf("failed to update commission %d: %w", commission.ID, err)
-				}
-
-				// Deduct from distributor's withdrawable balance
-				if err := s.deductFromBalance(tx, commission.DistributorID, recoverAmount); err != nil {
+			case domain.CommissionStatusWithdrawable, domain.CommissionStatusWithdrawn:
+				// Deduct incremental amount from distributor's withdrawable balance.
+				if err := s.deductFromBalance(tx, commission.DistributorID, incrementalFen); err != nil {
 					return err
 				}
-
-			case domain.CommissionStatusWithdrawn:
-				// 已提现的佣金: 从可提现余额扣除（可能产生负值）
-				commission.Status = domain.CommissionStatusRecovered
-				commission.RecoveredAmount = &recoverAmount
-				commission.UpdatedAt = time.Now()
-
+				if fullyRecovered {
+					commission.Status = domain.CommissionStatusRecovered
+				}
 				if err := tx.Save(commission).Error; err != nil {
 					return fmt.Errorf("failed to update commission %d: %w", commission.ID, err)
-				}
-
-				// Deduct from distributor's balance (may go negative)
-				if err := s.deductFromBalance(tx, commission.DistributorID, recoverAmount); err != nil {
-					return err
 				}
 			}
 
-			result.RecoveredCommissions = append(result.RecoveredCommissions, &commission)
-			result.TotalRecovered += recoverAmount
+			result.RecoveredCommissions = append(result.RecoveredCommissions, commission)
+			totalRecoveredFen += incrementalFen
 
 			s.logger.Info("commission recovered",
 				zap.Int64("commission_id", commission.ID),
 				zap.Int64("distributor_id", commission.DistributorID),
-				zap.Float64("recover_amount", recoverAmount),
-				zap.String("original_status", commission.Status),
+				zap.Float64("incremental", fenToYuan(incrementalFen)),
+				zap.Float64("total_recovered", newRecoveredYuan),
+				zap.String("status", commission.Status),
 			)
 		}
 
-		// Update distributor totals
+		// Update distributor totals within the same transaction.
 		distIDs := make(map[int64]bool)
 		for _, c := range result.RecoveredCommissions {
 			distIDs[c.DistributorID] = true
 		}
 		for distID := range distIDs {
-			if err := s.distributorRepo.UpdateCommissionTotals(distID); err != nil {
+			if err := s.distributorRepo.UpdateCommissionTotalsWithTx(tx, distID); err != nil {
 				return fmt.Errorf("failed to update distributor %d totals: %w", distID, err)
 			}
 		}
@@ -177,15 +206,16 @@ func (s *RecoveryService) ProcessRefundRecovery(input RecoveryInput) (*RecoveryR
 		return nil, err
 	}
 
+	result.TotalRecovered = fenToYuan(totalRecoveredFen)
 	return result, nil
 }
 
-// deductFromBalance deducts an amount from the distributor's withdrawable balance.
-func (s *RecoveryService) deductFromBalance(tx *gorm.DB, distributorID int64, amount float64) error {
+// deductFromBalance deducts an amount (in fen) from the distributor's withdrawable balance.
+func (s *RecoveryService) deductFromBalance(tx *gorm.DB, distributorID int64, amountFen int64) error {
 	return tx.Model(&domain.Distributor{}).
 		Where("id = ?", distributorID).
 		Updates(map[string]interface{}{
-			"withdrawable_amount": gorm.Expr("withdrawable_amount - ?", amount),
+			"withdrawable_amount": gorm.Expr("withdrawable_amount - ?", fenToYuan(amountFen)),
 			"updated_at":          time.Now(),
 		}).Error
 }

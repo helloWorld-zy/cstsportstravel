@@ -1,6 +1,8 @@
+// Package service provides post-payment callback processing.
 package service
 
 import (
+	"context"
 	"fmt"
 
 	"go.uber.org/zap"
@@ -28,8 +30,8 @@ func NewPaymentCallbackService(orderRepo *orderrepo.OrderRepository, logger *zap
 // 1. Verify order is in pending_pay status
 // 2. Update order to paid_full
 // 3. (Future) Send confirmation notification (SMS + in-app)
-func (s *PaymentCallbackService) OnPaymentSuccess(orderID int64, paymentID int64) error {
-	order, err := s.orderRepo.FindByIDBasic(orderID)
+func (s *PaymentCallbackService) OnPaymentSuccess(ctx context.Context, tenantID, orderID, paymentID int64) error {
+	order, err := s.orderRepo.FindByIDBasic(ctx, tenantID, orderID)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return fmt.Errorf("order not found: %d", orderID)
@@ -46,7 +48,7 @@ func (s *PaymentCallbackService) OnPaymentSuccess(orderID int64, paymentID int64
 	}
 
 	// Update order status to paid_full
-	if err := s.orderRepo.UpdateStatus(orderID,
+	if err := s.orderRepo.UpdateStatus(ctx, tenantID, orderID,
 		ordermodel.OrderStatusPendingPay,
 		ordermodel.OrderStatusPaidFull,
 		"system", nil, "payment success",
@@ -58,10 +60,6 @@ func (s *PaymentCallbackService) OnPaymentSuccess(orderID int64, paymentID int64
 		zap.Int64("order_id", orderID),
 		zap.Int64("payment_id", paymentID),
 	)
-
-	// TODO: Send confirmation notification (SMS + in-app)
-	// This would be implemented as an async task:
-	// notificationSvc.SendOrderConfirmation(order.UserID, order.OrderNo)
 
 	return nil
 }

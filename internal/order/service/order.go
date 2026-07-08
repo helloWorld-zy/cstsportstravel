@@ -10,31 +10,37 @@ import (
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
-	"github.com/travel-booking/server/internal/common/encrypt"
+	distributionrepo "github.com/travel-booking/server/internal/distribution/repository"
+	distributionservice "github.com/travel-booking/server/internal/distribution/service"
 	ordermodel "github.com/travel-booking/server/internal/order/model"
 	orderrepo "github.com/travel-booking/server/internal/order/repository"
 	productmodel "github.com/travel-booking/server/internal/product/model"
 	productrepo "github.com/travel-booking/server/internal/product/repository"
 	productsvc "github.com/travel-booking/server/internal/product/service"
+	"github.com/travel-booking/server/internal/shared/encryption"
 	userrepo "github.com/travel-booking/server/internal/user/repository"
 )
 
 // Order errors.
 var (
-	ErrOrderNotFound      = errors.New("order not found")
+	ErrOrderNotFound       = errors.New("order not found")
 	ErrOrderNotCancellable = errors.New("order cannot be cancelled")
 	ErrNotRealNameVerified = errors.New("user must complete real-name verification before booking")
 	ErrInvalidIDCard       = errors.New("invalid ID card format")
+	ErrPassportRequired    = errors.New("passport information required for outbound booking")
+	ErrOrderBlocked        = errors.New("order blocked by anti-fraud policy")
 )
 
 // OrderService provides business logic for order creation, cancellation, and queries.
 type OrderService struct {
-	orderRepo    *orderrepo.OrderRepository
-	productRepo  *productrepo.ProductRepository
-	userRepo     *userrepo.UserRepository
-	inventorySvc *productsvc.InventoryService
-	encryptor    *encrypt.Encryptor
-	logger       *zap.Logger
+	orderRepo        *orderrepo.OrderRepository
+	productRepo      *productrepo.ProductRepository
+	userRepo         *userrepo.UserRepository
+	inventorySvc     *productsvc.InventoryService
+	antiFraudSvc     *distributionservice.AntiFraudService
+	promotionLinkRepo *distributionrepo.PromotionLinkRepository
+	encryptor        *encryption.Encryptor
+	logger           *zap.Logger
 }
 
 // NewOrderService creates a new OrderService.
@@ -43,31 +49,38 @@ func NewOrderService(
 	productRepo *productrepo.ProductRepository,
 	userRepo *userrepo.UserRepository,
 	inventorySvc *productsvc.InventoryService,
-	encryptor *encrypt.Encryptor,
+	antiFraudSvc *distributionservice.AntiFraudService,
+	promotionLinkRepo *distributionrepo.PromotionLinkRepository,
+	encryptor *encryption.Encryptor,
 	logger *zap.Logger,
 ) *OrderService {
 	return &OrderService{
-		orderRepo:    orderRepo,
-		productRepo:  productRepo,
-		userRepo:     userRepo,
-		inventorySvc: inventorySvc,
-		encryptor:    encryptor,
-		logger:       logger,
+		orderRepo:        orderRepo,
+		productRepo:      productRepo,
+		userRepo:         userRepo,
+		inventorySvc:     inventorySvc,
+		antiFraudSvc:     antiFraudSvc,
+		promotionLinkRepo: promotionLinkRepo,
+		encryptor:        encryptor,
+		logger:           logger,
 	}
 }
 
 // CreateOrderRequest is the request body for creating an order.
 type CreateOrderRequest struct {
-	ProductID   int64            `json:"product_id" binding:"required"`
-	DepartureID int64            `json:"departure_id" binding:"required"`
-	AdultCount  int              `json:"adult_count" binding:"required,min=1"`
-	ChildCount  int              `json:"child_count"`
-	InfantCount int              `json:"infant_count"`
-	Travellers  []TravellerInput `json:"travellers" binding:"required,min=1"`
-	Addons      []AddonInput     `json:"addons"`
-	ContactName string           `json:"contact_name" binding:"required"`
-	ContactPhone string          `json:"contact_phone" binding:"required"`
-	Remark      string           `json:"remark"`
+	ProductID         int64            `json:"product_id" binding:"required"`
+	DepartureID       int64            `json:"departure_id" binding:"required"`
+	AdultCount        int              `json:"adult_count" binding:"required,min=1"`
+	ChildCount        int              `json:"child_count"`
+	InfantCount       int              `json:"infant_count"`
+	Travellers        []TravellerInput `json:"travellers" binding:"required,min=1"`
+	Addons            []AddonInput     `json:"addons"`
+	ContactName       string           `json:"contact_name" binding:"required"`
+	ContactPhone      string           `json:"contact_phone" binding:"required"`
+	Remark            string           `json:"remark"`
+	PromotionCode     string           `json:"promotion_code"`
+	IPAddress         string           `json:"ip_address"`
+	DeviceFingerprint string           `json:"device_fingerprint"`
 }
 
 // AddonInput represents an optional addon service.
@@ -89,7 +102,7 @@ type CreateOrderResponse struct {
 
 // CreateOrder creates a new booking order.
 // Flow: validate user → validate product/departure → lock stock → calculate price → create order.
-func (s *OrderService) CreateOrder(userID int64, req CreateOrderRequest, channel string) (*CreateOrderResponse, error) {
+func (s *OrderService) CreateOrder(ctx context.Context, userID, tenantID int64, req CreateOrderRequest, channel string) (*CreateOrderResponse, error) {
 	// 1. Verify user real-name status
 	user, err := s.userRepo.FindByID(userID)
 	if err != nil {
@@ -100,7 +113,7 @@ func (s *OrderService) CreateOrder(userID int64, req CreateOrderRequest, channel
 	}
 
 	// 2. Fetch departure with product info
-	dep, err := s.getDepartureWithProduct(req.ProductID, req.DepartureID)
+	dep, product, err := s.getDepartureWithProduct(ctx, tenantID, req.ProductID, req.DepartureID)
 	if err != nil {
 		return nil, err
 	}
@@ -120,9 +133,21 @@ func (s *OrderService) CreateOrder(userID int64, req CreateOrderRequest, channel
 		return nil, fmt.Errorf("traveller validation failed: %s", validationErrs[0].Error())
 	}
 
+	// 4b. Outbound (visa-required) products must have valid passport info for every traveller
+	// before stock is locked (FR-121; constitution Security-by-Design).
+	if product.ProductType == productmodel.ProductTypeOutbound {
+		if err := s.validateOutboundPassports(req.Travellers, product, dep.ReturnDate); err != nil {
+			return nil, err
+		}
+	}
+
+	// 4c. Anti-fraud checks for distribution orders (R093).
+	if err := s.runAntiFraudChecks(tenantID, userID, req); err != nil {
+		return nil, err
+	}
+
 	// 5. Lock inventory
 	totalSeats := req.AdultCount + req.ChildCount + req.InfantCount
-	ctx := context.Background()
 	if err := s.inventorySvc.LockStock(ctx, req.DepartureID, totalSeats); err != nil {
 		return nil, err
 	}
@@ -141,10 +166,11 @@ func (s *OrderService) CreateOrder(userID int64, req CreateOrderRequest, channel
 	)
 
 	// 7. Generate order number
-	orderNo := generateOrderNo()
+	orderNo := GenerateOrderNo()
 
 	// 8. Build order model
 	order := &ordermodel.MainOrder{
+		TenantID:               tenantID,
 		OrderNo:                orderNo,
 		UserID:                 userID,
 		ProductID:              req.ProductID,
@@ -165,6 +191,12 @@ func (s *OrderService) CreateOrder(userID int64, req CreateOrderRequest, channel
 		Remark:                 req.Remark,
 	}
 
+	// 8a. Resolve distributor attribution from promotion code.
+	if err := s.resolvePromotionLink(order, req.PromotionCode); err != nil {
+		s.inventorySvc.ReleaseStock(ctx, req.DepartureID, totalSeats)
+		return nil, err
+	}
+
 	// 9. Build travellers (encrypt sensitive fields)
 	travellers := make([]ordermodel.OrderTraveller, len(req.Travellers))
 	for i, t := range req.Travellers {
@@ -178,6 +210,7 @@ func (s *OrderService) CreateOrder(userID int64, req CreateOrderRequest, channel
 		}
 
 		travellers[i] = ordermodel.OrderTraveller{
+			TenantID: tenantID,
 			RealName: encryptedName,
 			IDCardNo: encryptedIDCard,
 			Phone:    t.Phone,
@@ -203,6 +236,7 @@ func (s *OrderService) CreateOrder(userID int64, req CreateOrderRequest, channel
 
 	// 10. Create initial status log
 	statusLog := &ordermodel.OrderStatusLog{
+		TenantID:     tenantID,
 		FromStatus:   "",
 		ToStatus:     ordermodel.OrderStatusPendingPay,
 		OperatorType: "user",
@@ -269,7 +303,7 @@ func (s *OrderService) resolveLinkedAdults(orderID int64, travellers []ordermode
 }
 
 // GetOrderList returns a paginated order list for a user.
-func (s *OrderService) GetOrderList(userID int64, status string, page, pageSize int) ([]OrderListItem, int64, error) {
+func (s *OrderService) GetOrderList(ctx context.Context, tenantID, userID int64, status string, page, pageSize int) ([]OrderListItem, int64, error) {
 	filter := orderrepo.OrderFilter{
 		UserID:  userID,
 		Status:  status,
@@ -277,7 +311,7 @@ func (s *OrderService) GetOrderList(userID int64, status string, page, pageSize 
 		PerPage: pageSize,
 	}
 
-	orders, total, err := s.orderRepo.FindByUserID(filter)
+	orders, total, err := s.orderRepo.FindByUserID(ctx, tenantID, filter)
 	if err != nil {
 		return nil, 0, err
 	}
@@ -291,8 +325,8 @@ func (s *OrderService) GetOrderList(userID int64, status string, page, pageSize 
 }
 
 // GetOrderDetail returns the full order detail for a user.
-func (s *OrderService) GetOrderDetail(userID, orderID int64) (*OrderDetailResponse, error) {
-	order, err := s.orderRepo.FindByID(orderID)
+func (s *OrderService) GetOrderDetail(ctx context.Context, tenantID, userID, orderID int64) (*OrderDetailResponse, error) {
+	order, err := s.orderRepo.FindByID(ctx, tenantID, orderID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrOrderNotFound
@@ -308,9 +342,67 @@ func (s *OrderService) GetOrderDetail(userID, orderID int64) (*OrderDetailRespon
 	return s.toOrderDetailResponse(order), nil
 }
 
+// resolvePromotionLink resolves a promotion code to a promotion link and sets the
+// distributor tracking fields on the order. Returns nil if no promotion code is provided.
+func (s *OrderService) resolvePromotionLink(order *ordermodel.MainOrder, promotionCode string) error {
+	if promotionCode == "" {
+		return nil
+	}
+
+	link, err := s.promotionLinkRepo.FindByShortLink(promotionCode)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil // invalid code ignored; order is not attributed
+		}
+		return fmt.Errorf("resolve promotion link: %w", err)
+	}
+
+	order.DistributorIDL1 = &link.DistributorID
+	order.PromotionCode = promotionCode
+	return nil
+}
+
+// runAntiFraudChecks performs distribution anti-fraud checks before an order is created.
+func (s *OrderService) runAntiFraudChecks(tenantID, buyerUserID int64, req CreateOrderRequest) error {
+	if s.antiFraudSvc == nil || req.PromotionCode == "" {
+		return nil
+	}
+
+	link, err := s.promotionLinkRepo.FindByShortLink(req.PromotionCode)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil
+		}
+		return fmt.Errorf("resolve promotion link for fraud check: %w", err)
+	}
+
+	result, err := s.antiFraudSvc.RunAllChecks(
+		link.DistributorID,
+		buyerUserID,
+		req.IPAddress,
+		link.ID,
+		req.DeviceFingerprint,
+	)
+	if err != nil {
+		return fmt.Errorf("anti-fraud check failed: %w", err)
+	}
+	if result.ShouldBlock {
+		evidence := fmt.Sprintf("order blocked for buyer %d via promotion %s", buyerUserID, req.PromotionCode)
+		if err := s.antiFraudSvc.ApplyPunishmentForResult(tenantID, link.DistributorID, result, evidence); err != nil {
+			s.logger.Error("failed to apply anti-fraud punishment",
+				zap.Int64("tenant_id", tenantID),
+				zap.Int64("distributor_id", link.DistributorID),
+				zap.Error(err),
+			)
+		}
+		return ErrOrderBlocked
+	}
+	return nil
+}
+
 // CancelOrder cancels a pending_pay order and releases inventory.
-func (s *OrderService) CancelOrder(userID, orderID int64, reason string) error {
-	order, err := s.orderRepo.FindByIDBasic(orderID)
+func (s *OrderService) CancelOrder(ctx context.Context, tenantID, userID, orderID int64, reason string) error {
+	order, err := s.orderRepo.FindByIDBasic(ctx, tenantID, orderID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrOrderNotFound
@@ -329,7 +421,7 @@ func (s *OrderService) CancelOrder(userID, orderID int64, reason string) error {
 	}
 
 	// Update status
-	if err := s.orderRepo.UpdateStatus(orderID,
+	if err := s.orderRepo.UpdateStatus(ctx, tenantID, orderID,
 		ordermodel.OrderStatusPendingPay,
 		ordermodel.OrderStatusCancelled,
 		"user", &userID, reason,
@@ -339,7 +431,6 @@ func (s *OrderService) CancelOrder(userID, orderID int64, reason string) error {
 
 	// Release inventory
 	totalSeats := order.AdultCount + order.ChildCount + order.InfantCount
-	ctx := context.Background()
 	if err := s.inventorySvc.ReleaseStock(ctx, order.DepartureID, totalSeats); err != nil {
 		s.logger.Error("failed to release stock on cancel",
 			zap.Int64("order_id", orderID),
@@ -358,28 +449,66 @@ func (s *OrderService) CancelOrder(userID, orderID int64, reason string) error {
 // --- Helper functions ---
 
 // getDepartureWithProduct fetches a departure and verifies it belongs to the product.
-func (s *OrderService) getDepartureWithProduct(productID, departureID int64) (*productmodel.DepartureDate, error) {
-	product, err := s.productRepo.FindByID(productID)
+// It returns both the departure and its parent product so callers can access
+// product-level attributes (e.g., ProductType, DestinationCountry).
+func (s *OrderService) getDepartureWithProduct(ctx context.Context, tenantID, productID, departureID int64) (*productmodel.DepartureDate, *productmodel.Product, error) {
+	product, err := s.productRepo.FindByID(ctx, tenantID, productID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
-			return nil, fmt.Errorf("product not found")
+			return nil, nil, fmt.Errorf("product not found")
 		}
-		return nil, err
+		return nil, nil, err
 	}
 
 	for _, dep := range product.DepartureDates {
 		if dep.ID == departureID {
-			return &dep, nil
+			return &dep, product, nil
 		}
 	}
 
-	return nil, fmt.Errorf("departure not found for product")
+	return nil, nil, fmt.Errorf("departure not found for product")
 }
 
-// generateOrderNo generates an order number: ORD-YYYYMMDD-HHMMSS-XXXX.
-func generateOrderNo() string {
+// validateOutboundPassports enforces FR-121: every traveller on an outbound booking must
+// present passport information valid for at least the destination country's configured
+// PassportValidityMonths (falls back to 6 months if the country/config is unavailable).
+func (s *OrderService) validateOutboundPassports(travellers []TravellerInput, product *productmodel.Product, returnDate time.Time) error {
+	requiredMonths := 6
+	if product.DestinationCountry != nil && product.DestinationCountry.PassportValidityMonths > 0 {
+		requiredMonths = product.DestinationCountry.PassportValidityMonths
+	}
+
+	for i, t := range travellers {
+		if t.PassportNo == "" || t.PassportExpiry == "" {
+			return fmt.Errorf("%w: traveller %d is missing passport_no/passport_expiry", ErrPassportRequired, i+1)
+		}
+		expiry, err := time.Parse("2006-01-02", t.PassportExpiry)
+		if err != nil {
+			return fmt.Errorf("%w: traveller %d has invalid passport_expiry format, expected YYYY-MM-DD", ErrPassportRequired, i+1)
+		}
+		passport := &ordermodel.PassportInfo{PassportExpiry: expiry}
+		if err := passport.ValidateExpiry(returnDate, requiredMonths); err != nil {
+			return fmt.Errorf("traveller %d: %w", i+1, err)
+		}
+	}
+	return nil
+}
+
+// GenerateOrderNo generates an order number: ORD-YYYYMMDD-HHMMSS-XXXX.
+func GenerateOrderNo() string {
 	now := time.Now()
 	return fmt.Sprintf("ORD-%s-%s-%04d",
+		now.Format("20060102"),
+		now.Format("150405"),
+		now.UnixNano()%10000,
+	)
+}
+
+// GenerateVisaOrderNo generates a visa order number: VISA-YYYYMMDD-HHMMSS-XXXX.
+// Exported so outbound booking handlers can create a linked VisaOrder.
+func GenerateVisaOrderNo() string {
+	now := time.Now()
+	return fmt.Sprintf("VISA-%s-%s-%04d",
 		now.Format("20060102"),
 		now.Format("150405"),
 		now.UnixNano()%10000,
@@ -571,7 +700,7 @@ type OrderStatsResponse struct {
 }
 
 // GetOrderStats returns order counts grouped by status for a user.
-func (s *OrderService) GetOrderStats(userID int64) (*OrderStatsResponse, error) {
+func (s *OrderService) GetOrderStats(ctx context.Context, tenantID, userID int64) (*OrderStatsResponse, error) {
 	stats := &OrderStatsResponse{}
 
 	// Count by each status group
@@ -588,7 +717,7 @@ func (s *OrderService) GetOrderStats(userID int64) (*OrderStatsResponse, error) 
 	}
 
 	for _, st := range statuses {
-		count, err := s.orderRepo.CountByUserAndStatus(userID, st.status)
+		count, err := s.orderRepo.CountByUserAndStatus(ctx, tenantID, userID, st.status)
 		if err != nil {
 			return nil, fmt.Errorf("count orders by status %s: %w", st.status, err)
 		}
@@ -614,8 +743,8 @@ func ValidateConfirmTransition(currentStatus string) error {
 
 // ConfirmOrder confirms travel completion for an order.
 // Transitions from in_travel to completed.
-func (s *OrderService) ConfirmOrder(userID, orderID int64) error {
-	order, err := s.orderRepo.FindByID(orderID)
+func (s *OrderService) ConfirmOrder(ctx context.Context, tenantID, userID, orderID int64) error {
+	order, err := s.orderRepo.FindByID(ctx, tenantID, orderID)
 	if err != nil {
 		return ErrOrderNotFound
 	}
@@ -637,7 +766,7 @@ func (s *OrderService) ConfirmOrder(userID, orderID int64) error {
 
 	// Transition to completed using repository's transactional UpdateStatus
 	if err := s.orderRepo.UpdateStatus(
-		orderID,
+		ctx, tenantID, orderID,
 		ordermodel.OrderStatusInTravel,
 		ordermodel.OrderStatusCompleted,
 		"user",

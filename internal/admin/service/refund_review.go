@@ -2,6 +2,7 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"gorm.io/gorm"
 
 	ordermodel "github.com/travel-booking/server/internal/order/model"
+	orderrepo "github.com/travel-booking/server/internal/order/repository"
 	orderservice "github.com/travel-booking/server/internal/order/service"
 	paymentmodel "github.com/travel-booking/server/internal/payment/model"
 	productmodel "github.com/travel-booking/server/internal/product/model"
@@ -20,27 +22,38 @@ var (
 	ErrRefundNotFound       = errors.New("refund not found")
 	ErrRefundNotPending     = errors.New("refund is not in pending status")
 	ErrInsufficientApproval = errors.New("insufficient approval authority for this amount")
+	ErrRefundAccessDenied   = errors.New("refund access denied")
 )
+
+// FieldPermissionChecker checks whether a set of roles can access a sensitive field.
+type FieldPermissionChecker func(roleCodes []string, resource, field string) bool
 
 // AdminRefundReviewService provides business logic for admin refund review.
 type AdminRefundReviewService struct {
-	db     *gorm.DB
-	logger *zap.Logger
+	db                  *gorm.DB
+	orderRepo           *orderrepo.OrderRepository
+	logger              *zap.Logger
+	fieldPermissionCheck FieldPermissionChecker
 }
 
 // NewAdminRefundReviewService creates a new AdminRefundReviewService.
-func NewAdminRefundReviewService(db *gorm.DB, logger *zap.Logger) *AdminRefundReviewService {
-	return &AdminRefundReviewService{db: db, logger: logger}
+func NewAdminRefundReviewService(db *gorm.DB, orderRepo *orderrepo.OrderRepository, logger *zap.Logger, checker ...FieldPermissionChecker) *AdminRefundReviewService {
+	svc := &AdminRefundReviewService{db: db, orderRepo: orderRepo, logger: logger}
+	if len(checker) > 0 {
+		svc.fieldPermissionCheck = checker[0]
+	}
+	return svc
 }
 
 // --- Request/Response DTOs ---
 
 // RefundListRequest holds query parameters for refund listing.
 type RefundListRequest struct {
-	Status   string `form:"status" binding:"omitempty,oneof=pending approved processing success failed"`
-	OrderNo  string `form:"order_no"`
-	Page     int    `form:"page" binding:"min=1"`
-	PageSize int    `form:"page_size" binding:"min=1,max=100"`
+	Status     string `form:"status" binding:"omitempty,oneof=pending approved processing success failed"`
+	OrderNo    string `form:"order_no"`
+	SupplierID *int64 `form:"supplier_id"` // injected by middleware for supplier isolation
+	Page       int    `form:"page" binding:"min=1"`
+	PageSize   int    `form:"page_size" binding:"min=1,max=100"`
 }
 
 // RefundListItem is a single refund in the list.
@@ -94,7 +107,7 @@ type RejectRefundRequest struct {
 // --- Service Methods ---
 
 // ListRefundRequests returns a paginated refund request list.
-func (s *AdminRefundReviewService) ListRefundRequests(req RefundListRequest) (*PaginatedRefundListResponse, error) {
+func (s *AdminRefundReviewService) ListRefundRequests(req RefundListRequest, roles []string) (*PaginatedRefundListResponse, error) {
 	if req.Page < 1 {
 		req.Page = 1
 	}
@@ -110,6 +123,10 @@ func (s *AdminRefundReviewService) ListRefundRequests(req RefundListRequest) (*P
 	}
 	if req.OrderNo != "" {
 		query = query.Where("order_id IN (SELECT id FROM main_order WHERE order_no = ?)", req.OrderNo)
+	}
+	// R006: supplier data isolation — suppliers only see refunds for their products.
+	if req.SupplierID != nil && *req.SupplierID > 0 {
+		query = query.Where("order_id IN (SELECT id FROM main_order WHERE product_id IN (SELECT id FROM product WHERE supplier_id = ?))", *req.SupplierID)
 	}
 
 	// Count total
@@ -165,6 +182,8 @@ func (s *AdminRefundReviewService) ListRefundRequests(req RefundListRequest) (*P
 		}
 	}
 
+	canViewPhone := s.hasFieldPermission(roles, "user", "phone")
+
 	// Build response
 	items := make([]RefundListItem, len(records))
 	for i, r := range records {
@@ -173,7 +192,7 @@ func (s *AdminRefundReviewService) ListRefundRequests(req RefundListRequest) (*P
 		userPhone := ""
 		if o, ok := ordersMap[r.OrderID]; ok {
 			orderNo = o.OrderNo
-			userPhone = maskPhone(o.ContactPhone)
+			userPhone = s.maskPhone(o.ContactPhone, canViewPhone)
 			if p, ok := productsMap[o.ProductID]; ok {
 				prodName = p.ProductName
 			}
@@ -205,13 +224,18 @@ func (s *AdminRefundReviewService) ListRefundRequests(req RefundListRequest) (*P
 }
 
 // GetRefundDetail returns the full refund detail.
-func (s *AdminRefundReviewService) GetRefundDetail(refundID int64) (*RefundDetailResponse, error) {
+func (s *AdminRefundReviewService) GetRefundDetail(refundID int64, supplierID int64, roles []string) (*RefundDetailResponse, error) {
 	var record paymentmodel.RefundRecord
 	if err := s.db.First(&record, refundID).Error; err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrRefundNotFound
 		}
 		return nil, fmt.Errorf("find refund: %w", err)
+	}
+
+	// R006: supplier data isolation check.
+	if err := s.checkRefundSupplier(record.OrderID, supplierID); err != nil {
+		return nil, err
 	}
 
 	// Load order
@@ -250,13 +274,14 @@ func (s *AdminRefundReviewService) GetRefundDetail(refundID int64) (*RefundDetai
 	}
 
 	orderNo := order.OrderNo
+	canViewPhone := s.hasFieldPermission(roles, "user", "phone")
 
 	return &RefundDetailResponse{
 		RefundListItem: RefundListItem{
 			ID:              record.ID,
 			OrderID:         record.OrderID,
 			OrderNo:         orderNo,
-			UserPhone:       maskPhone(order.ContactPhone),
+			UserPhone:       s.maskPhone(order.ContactPhone, canViewPhone),
 			ProductName:     product.ProductName,
 			RefundNo:        record.RefundNo,
 			RefundAmount:    record.RefundAmount,
@@ -278,9 +303,14 @@ func (s *AdminRefundReviewService) GetRefundDetail(refundID int64) (*RefundDetai
 }
 
 // ApproveRefund approves a pending refund with tiered authority check.
-func (s *AdminRefundReviewService) ApproveRefund(refundID int64, operatorID int64, operatorRoles []string, note string) error {
+func (s *AdminRefundReviewService) ApproveRefund(refundID int64, operatorID int64, operatorRoles []string, supplierID int64, note string) error {
 	record, err := s.findRefundByID(refundID)
 	if err != nil {
+		return err
+	}
+
+	// R006: supplier data isolation check.
+	if err := s.checkRefundSupplier(record.OrderID, supplierID); err != nil {
 		return err
 	}
 
@@ -316,9 +346,14 @@ func (s *AdminRefundReviewService) ApproveRefund(refundID int64, operatorID int6
 }
 
 // RejectRefund rejects a pending refund.
-func (s *AdminRefundReviewService) RejectRefund(refundID int64, operatorID int64, reason string) error {
+func (s *AdminRefundReviewService) RejectRefund(refundID int64, operatorID int64, supplierID int64, reason string) error {
 	record, err := s.findRefundByID(refundID)
 	if err != nil {
+		return err
+	}
+
+	// R006: supplier data isolation check.
+	if err := s.checkRefundSupplier(record.OrderID, supplierID); err != nil {
 		return err
 	}
 
@@ -338,29 +373,23 @@ func (s *AdminRefundReviewService) RejectRefund(refundID int64, operatorID int64
 		return fmt.Errorf("update refund: %w", err)
 	}
 
-	// Revert order status from refunding back to paid_full
-	if err := s.db.Model(&ordermodel.MainOrder{}).
-		Where("id = ? AND order_status = ?", record.OrderID, ordermodel.OrderStatusRefunding).
-		Updates(map[string]interface{}{
-			"order_status":   ordermodel.OrderStatusPaidFull,
-			"payment_status": ordermodel.PaymentStatusPaid,
-			"updated_at":     now,
-		}).Error; err != nil {
+	// Revert order status back to the real pre-refund state.
+	previousStatus := record.PreviousOrderStatus
+	if previousStatus == "" {
+		previousStatus = ordermodel.OrderStatusPaidFull
+	}
+
+    if err := s.orderRepo.UpdateStatus(context.Background(), 0, record.OrderID,
+        ordermodel.OrderStatusRefunding,
+        previousStatus,
+        "admin", &operatorID,
+        fmt.Sprintf("refund rejected: %s", reason),
+    ); err != nil {
 		s.logger.Error("failed to revert order status after refund rejection",
 			zap.Int64("order_id", record.OrderID),
 			zap.Error(err),
 		)
 	}
-
-	// Create status log
-	s.db.Create(&ordermodel.OrderStatusLog{
-		OrderID:      record.OrderID,
-		FromStatus:   ordermodel.OrderStatusRefunding,
-		ToStatus:     ordermodel.OrderStatusPaidFull,
-		OperatorType: "admin",
-		OperatorID:   &operatorID,
-		Reason:       fmt.Sprintf("refund rejected: %s", reason),
-	})
 
 	s.logger.Info("refund rejected by admin",
 		zap.Int64("refund_id", refundID),
@@ -428,4 +457,40 @@ func approvalLevelCN(level string) string {
 	default:
 		return level
 	}
+}
+
+// checkRefundSupplier verifies that a refund belongs to the supplier's products.
+// supplierID == 0 means platform admin and bypasses the check.
+func (s *AdminRefundReviewService) checkRefundSupplier(orderID, supplierID int64) error {
+	if supplierID == 0 {
+		return nil
+	}
+	var order ordermodel.MainOrder
+	if err := s.db.First(&order, orderID).Error; err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return ErrRefundAccessDenied
+		}
+		return fmt.Errorf("load order for supplier check: %w", err)
+	}
+	var productID int64
+	if err := s.db.Model(&productmodel.Product{}).Select("id").Where("id = ? AND supplier_id = ?", order.ProductID, supplierID).Scan(&productID).Error; err != nil || productID == 0 {
+		return ErrRefundAccessDenied
+	}
+	return nil
+}
+
+// hasFieldPermission checks if the given roles have permission to view a sensitive field.
+func (s *AdminRefundReviewService) hasFieldPermission(roles []string, resource, field string) bool {
+	if s.fieldPermissionCheck == nil || len(roles) == 0 {
+		return false
+	}
+	return s.fieldPermissionCheck(roles, resource, field)
+}
+
+// maskPhone masks or reveals a phone number based on the field permission.
+func (s *AdminRefundReviewService) maskPhone(phone string, canView bool) string {
+	if canView {
+		return phone
+	}
+	return maskPhone(phone)
 }

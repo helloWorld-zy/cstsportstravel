@@ -55,8 +55,8 @@ type GuestPriceRequest struct {
 
 // AgeRangeGroupRequest holds age range prices for a specific guest ordinal.
 type AgeRangeGroupRequest struct {
-	GuestOrdinal int16               `json:"guest_ordinal" binding:"required,min=2,max=4"`
-	Ranges       []AgeRangeRequest   `json:"ranges" binding:"required,min=1"`
+	GuestOrdinal int16             `json:"guest_ordinal" binding:"required,min=2,max=4"`
+	Ranges       []AgeRangeRequest `json:"ranges" binding:"required,min=1"`
 }
 
 // AgeRangeRequest holds a single age range price override.
@@ -71,7 +71,7 @@ type AgeRangeRequest struct {
 
 // CalculatePriceRequest holds the request for real-time price calculation.
 type CalculatePriceRequest struct {
-	CabinCategoryID int64            `json:"cabin_category_id" binding:"required"`
+	CabinCategoryID int64              `json:"cabin_category_id" binding:"required"`
 	Guests          []GuestInfoRequest `json:"guests" binding:"required,min=1,max=4"`
 }
 
@@ -83,10 +83,10 @@ type GuestInfoRequest struct {
 
 // PriceCalculationResult holds the result of a price calculation.
 type PriceCalculationResult struct {
-	CabinCategoryID int64                    `json:"cabin_category_id"`
-	Guests          []GuestPriceResult        `json:"guests"`
-	TotalCents      int64                     `json:"total_cents"`
-	TotalDisplay    string                    `json:"total_display"`
+	CabinCategoryID int64              `json:"cabin_category_id"`
+	Guests          []GuestPriceResult `json:"guests"`
+	TotalCents      int64              `json:"total_cents"`
+	TotalDisplay    string             `json:"total_display"`
 }
 
 // GuestPriceResult holds the calculated price for a single guest.

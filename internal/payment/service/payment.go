@@ -26,10 +26,10 @@ import (
 
 // Payment errors.
 var (
-	ErrOrderNotPayable    = errors.New("order is not in pending_pay status")
+	ErrOrderNotPayable     = errors.New("order is not in pending_pay status")
 	ErrActivePaymentExists = errors.New("active payment already exists for this order")
-	ErrPaymentNotFound    = errors.New("payment not found")
-	ErrDuplicateCallback  = errors.New("duplicate callback")
+	ErrPaymentNotFound     = errors.New("payment not found")
+	ErrDuplicateCallback   = errors.New("duplicate callback")
 )
 
 // PaymentService provides business logic for payment operations.
@@ -86,9 +86,9 @@ type CreatePaymentResponse struct {
 }
 
 // CreatePayment creates a payment order for a pending order.
-func (s *PaymentService) CreatePayment(userID int64, req CreatePaymentRequest) (*CreatePaymentResponse, error) {
+func (s *PaymentService) CreatePayment(ctx context.Context, tenantID, userID int64, req CreatePaymentRequest) (*CreatePaymentResponse, error) {
 	// 1. Verify order exists and is in pending_pay status
-	order, err := s.orderRepo.FindByIDBasic(req.OrderID)
+	order, err := s.orderRepo.FindByIDBasic(ctx, tenantID, req.OrderID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrPaymentNotFound
@@ -103,7 +103,7 @@ func (s *PaymentService) CreatePayment(userID int64, req CreatePaymentRequest) (
 	}
 
 	// 2. Check for existing active payment
-	hasActive, err := s.paymentRepo.HasActivePayment(req.OrderID)
+	hasActive, err := s.paymentRepo.HasActivePayment(ctx, tenantID, req.OrderID)
 	if err != nil {
 		return nil, err
 	}
@@ -126,6 +126,7 @@ func (s *PaymentService) CreatePayment(userID int64, req CreatePaymentRequest) (
 	notifyURL := s.callbackURL + "/api/v1/payments/notify/" + req.Channel
 
 	ptx := &paymentmodel.PaymentTransaction{
+		TenantID:  order.TenantID,
 		OrderID:   req.OrderID,
 		PaymentNo: paymentNo,
 		Channel:   req.Channel,
@@ -167,7 +168,7 @@ func (s *PaymentService) CreatePayment(userID int64, req CreatePaymentRequest) (
 		extra, _ := json.Marshal(map[string]interface{}{
 			"pay_params": json.RawMessage(payParams),
 		})
-		s.paymentRepo.UpdateStatus(ptx.ID, paymentmodel.PaymentTxnStatusCreated, map[string]interface{}{
+		s.paymentRepo.UpdateStatus(ctx, tenantID, ptx.ID, paymentmodel.PaymentTxnStatusCreated, map[string]interface{}{
 			"extra_params": extra,
 		})
 	}
@@ -192,8 +193,56 @@ func (s *PaymentService) CreatePayment(userID int64, req CreatePaymentRequest) (
 
 // HandleCallback processes a payment callback idempotently.
 // Per research.md: DB unique constraint + Redis dedup with 24h TTL.
-func (s *PaymentService) HandleCallback(paymentID int64, channelTradeNo string, success bool) error {
-	ctx := context.Background()
+func (s *PaymentService) HandleCallback(ctx context.Context, tenantID, paymentID int64, channelTradeNo string, success bool) error {
+	ptx, err := s.paymentRepo.FindByID(ctx, tenantID, paymentID)
+	if err != nil {
+		return fmt.Errorf("find payment: %w", err)
+	}
+	return s.handleVerifiedCallback(ctx, tenantID, ptx, channelTradeNo, success)
+}
+
+// ErrAmountMismatch indicates a payment channel notification reported an amount
+// that does not match the amount recorded when the payment was created (R023).
+var ErrAmountMismatch = errors.New("notified payment amount does not match the expected amount")
+
+// HandleCallbackByPaymentNo resolves a payment by its merchant-facing payment_no
+// (the value sent to Alipay/WeChat/UnionPay as out_trade_no/orderId) and applies
+// the callback. If notifiedAmountCents > 0, it MUST match the payment's recorded
+// amount (in cents) or the callback is rejected without updating any status —
+// this closes the "small legitimate payment replayed against a large order" gap
+// described in R023. On success, returns the affected order so callers can
+// trigger downstream side effects (e.g. distribution commission, R041).
+func (s *PaymentService) HandleCallbackByPaymentNo(ctx context.Context, tenantID int64, paymentNo string, channelTradeNo string, success bool, notifiedAmountCents int64) (*ordermodel.MainOrder, error) {
+	ptx, err := s.paymentRepo.FindByPaymentNo(ctx, tenantID, paymentNo)
+	if err != nil {
+		return nil, fmt.Errorf("find payment by payment_no: %w", err)
+	}
+
+	if success && notifiedAmountCents > 0 && notifiedAmountCents != ptx.Amount {
+		s.logger.Error("payment callback amount mismatch — rejecting without status update",
+			zap.String("payment_no", paymentNo),
+			zap.Int64("expected_amount", ptx.Amount),
+			zap.Int64("notified_amount", notifiedAmountCents),
+		)
+		return nil, ErrAmountMismatch
+	}
+
+	if err := s.handleVerifiedCallback(ctx, tenantID, ptx, channelTradeNo, success); err != nil {
+		return nil, err
+	}
+
+	order, err := s.orderRepo.FindByIDBasic(ctx, tenantID, ptx.OrderID)
+	if err != nil {
+		return nil, fmt.Errorf("find order: %w", err)
+	}
+	return order, nil
+}
+
+// handleVerifiedCallback contains the shared idempotent status-transition logic
+// used by every payment channel (Alipay/WeChat/UnionPay) once its signature has
+// been verified and (for HandleCallbackByPaymentNo) the amount has been checked.
+func (s *PaymentService) handleVerifiedCallback(ctx context.Context, tenantID int64, ptx *paymentmodel.PaymentTransaction, channelTradeNo string, success bool) error {
+	paymentID := ptx.ID
 
 	// 1. Redis dedup check (fast path)
 	dedupKey := fmt.Sprintf("payment:dedup:%d", paymentID)
@@ -203,13 +252,7 @@ func (s *PaymentService) HandleCallback(paymentID int64, channelTradeNo string, 
 		return nil // already processed
 	}
 
-	// 2. Fetch payment
-	ptx, err := s.paymentRepo.FindByID(paymentID)
-	if err != nil {
-		return fmt.Errorf("find payment: %w", err)
-	}
-
-	// 3. Check if already paid
+	// 2. Check if already paid
 	if ptx.Status == paymentmodel.PaymentTxnStatusPaid {
 		// Set Redis dedup key for future fast-path
 		s.rdb.Set(ctx, dedupKey, 1, 24*time.Hour)
@@ -217,14 +260,14 @@ func (s *PaymentService) HandleCallback(paymentID int64, channelTradeNo string, 
 	}
 
 	// CHK025: If order is already cancelled, reject the payment and trigger refund
-	cancelledOrder, orderErr := s.orderRepo.FindByIDBasic(ptx.OrderID)
+	cancelledOrder, orderErr := s.orderRepo.FindByIDBasic(ctx, tenantID, ptx.OrderID)
 	if orderErr == nil && cancelledOrder.OrderStatus == ordermodel.OrderStatusCancelled {
 		s.logger.Warn("payment received for cancelled order — rejecting",
 			zap.Int64("payment_id", paymentID),
 			zap.Int64("order_id", ptx.OrderID),
 		)
 		// Mark payment as failed (rejected due to cancelled order)
-		s.paymentRepo.UpdateStatus(paymentID, paymentmodel.PaymentTxnStatusFailed, map[string]interface{}{
+		s.paymentRepo.UpdateStatus(ctx, tenantID, paymentID, paymentmodel.PaymentTxnStatusFailed, map[string]interface{}{
 			"channel_trade_no": channelTradeNo,
 		})
 		// Set dedup key to prevent reprocessing
@@ -232,10 +275,10 @@ func (s *PaymentService) HandleCallback(paymentID int64, channelTradeNo string, 
 		return nil
 	}
 
-	// 4. Update payment status
+	// 3. Update payment status
 	now := time.Now()
 	if success {
-		err = s.paymentRepo.UpdateStatus(paymentID, paymentmodel.PaymentTxnStatusPaid, map[string]interface{}{
+		err = s.paymentRepo.UpdateStatus(ctx, tenantID, paymentID, paymentmodel.PaymentTxnStatusPaid, map[string]interface{}{
 			"channel_trade_no": channelTradeNo,
 			"paid_at":          now,
 		})
@@ -243,8 +286,8 @@ func (s *PaymentService) HandleCallback(paymentID int64, channelTradeNo string, 
 			return fmt.Errorf("update payment: %w", err)
 		}
 
-		// 5. Update order status to paid_full
-		err = s.orderRepo.UpdateStatus(ptx.OrderID,
+		// 4. Update order status to paid_full
+		err = s.orderRepo.UpdateStatus(ctx, tenantID, ptx.OrderID,
 			ordermodel.OrderStatusPendingPay,
 			ordermodel.OrderStatusPaidFull,
 			"system", nil, "payment success",
@@ -257,8 +300,8 @@ func (s *PaymentService) HandleCallback(paymentID int64, channelTradeNo string, 
 			return fmt.Errorf("update order status: %w", err)
 		}
 
-		// 6. Confirm inventory (move locked_count to sold_count)
-		order, err := s.orderRepo.FindByIDBasic(ptx.OrderID)
+		// 5. Confirm inventory (move locked_count to sold_count)
+		order, err := s.orderRepo.FindByIDBasic(ctx, tenantID, ptx.OrderID)
 		if err == nil {
 			totalSeats := order.AdultCount + order.ChildCount + order.InfantCount
 			if err := s.inventorySvc.ConfirmStock(ctx, order.DepartureID, totalSeats); err != nil {
@@ -275,7 +318,7 @@ func (s *PaymentService) HandleCallback(paymentID int64, channelTradeNo string, 
 			zap.String("channel_trade_no", channelTradeNo),
 		)
 	} else {
-		err = s.paymentRepo.UpdateStatus(paymentID, paymentmodel.PaymentTxnStatusFailed, map[string]interface{}{
+		err = s.paymentRepo.UpdateStatus(ctx, tenantID, paymentID, paymentmodel.PaymentTxnStatusFailed, map[string]interface{}{
 			"channel_trade_no": channelTradeNo,
 		})
 		if err != nil {
@@ -283,15 +326,15 @@ func (s *PaymentService) HandleCallback(paymentID int64, channelTradeNo string, 
 		}
 	}
 
-	// 7. Set Redis dedup key
+	// 6. Set Redis dedup key
 	s.rdb.Set(ctx, dedupKey, 1, 24*time.Hour)
 
 	return nil
 }
 
 // GetPaymentStatus returns the current payment status.
-func (s *PaymentService) GetPaymentStatus(userID, paymentID int64) (*PaymentStatusResponse, error) {
-	ptx, err := s.paymentRepo.FindByID(paymentID)
+func (s *PaymentService) GetPaymentStatus(ctx context.Context, tenantID, userID, paymentID int64) (*PaymentStatusResponse, error) {
+	ptx, err := s.paymentRepo.FindByID(ctx, tenantID, paymentID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrPaymentNotFound
@@ -300,7 +343,7 @@ func (s *PaymentService) GetPaymentStatus(userID, paymentID int64) (*PaymentStat
 	}
 
 	// Verify ownership through order
-	order, err := s.orderRepo.FindByIDBasic(ptx.OrderID)
+	order, err := s.orderRepo.FindByIDBasic(ctx, tenantID, ptx.OrderID)
 	if err != nil {
 		return nil, err
 	}

@@ -49,32 +49,32 @@ type LoginRequest struct {
 
 // LoginResponse is the response for a successful admin login.
 type LoginResponse struct {
-	User                 *AdminUserResponse `json:"user"`
-	AccessToken          string             `json:"access_token"`
-	Permissions          []string           `json:"permissions"`
-	Menus                []MenuResponse     `json:"menus"`
-	PasswordChangeRequired bool             `json:"password_change_required"`
-	PasswordDaysLeft     int                `json:"password_days_left,omitempty"`
-	PasswordWarning      bool               `json:"password_warning,omitempty"`
+	User                   *AdminUserResponse `json:"user"`
+	AccessToken            string             `json:"access_token"`
+	Permissions            []string           `json:"permissions"`
+	Menus                  []MenuResponse     `json:"menus"`
+	PasswordChangeRequired bool               `json:"password_change_required"`
+	PasswordDaysLeft       int                `json:"password_days_left,omitempty"`
+	PasswordWarning        bool               `json:"password_warning,omitempty"`
 }
 
 // AdminUserResponse is the public representation of an admin user.
 type AdminUserResponse struct {
-	ID                int64  `json:"id"`
-	Username          string `json:"username"`
-	RealName          string `json:"real_name"`
+	ID                 int64  `json:"id"`
+	Username           string `json:"username"`
+	RealName           string `json:"real_name"`
 	MustChangePassword bool   `json:"must_change_password"`
 }
 
 // MenuResponse is a simplified menu entry for the response.
 type MenuResponse struct {
-	ID            int64         `json:"id"`
-	MenuName      string        `json:"menu_name"`
-	MenuPath      string        `json:"menu_path,omitempty"`
-	ComponentName string        `json:"component_name,omitempty"`
-	Icon          string        `json:"icon,omitempty"`
-	ParentID      *int64        `json:"parent_id,omitempty"`
-	SortOrder     int           `json:"sort_order"`
+	ID            int64          `json:"id"`
+	MenuName      string         `json:"menu_name"`
+	MenuPath      string         `json:"menu_path,omitempty"`
+	ComponentName string         `json:"component_name,omitempty"`
+	Icon          string         `json:"icon,omitempty"`
+	ParentID      *int64         `json:"parent_id,omitempty"`
+	SortOrder     int            `json:"sort_order"`
 	Children      []MenuResponse `json:"children,omitempty"`
 }
 
@@ -199,9 +199,9 @@ func (h *AdminAuthHandler) Login(c *gin.Context) {
 
 	resp := LoginResponse{
 		User: &AdminUserResponse{
-			ID:                user.ID,
-			Username:          user.Username,
-			RealName:          user.RealName,
+			ID:                 user.ID,
+			Username:           user.Username,
+			RealName:           user.RealName,
 			MustChangePassword: user.MustChangePassword,
 		},
 		AccessToken:            accessToken,
@@ -225,8 +225,12 @@ func verifyPassword(password, hash string) bool {
 	// Parse the argon2id hash string
 	parts := splitArgon2Hash(hash)
 	if parts == nil {
-		// Fallback for legacy non-argon2 hashes
-		return hash != ""
+		// R004: fail CLOSED on any non-standard/unparseable hash format.
+		// Previously this returned true (fail open) whenever the hash was
+		// non-empty, which is an authentication bypass — any account whose
+		// password_hash column doesn't match the exact 6-part $argon2id$...
+		// format would authenticate with ANY password.
+		return false
 	}
 
 	computed := argon2.IDKey(
@@ -296,9 +300,9 @@ func (h *AdminAuthHandler) GetAdminMe(c *gin.Context) {
 
 	response.OK(c, gin.H{
 		"user": &AdminUserResponse{
-			ID:                user.ID,
-			Username:          user.Username,
-			RealName:          user.RealName,
+			ID:                 user.ID,
+			Username:           user.Username,
+			RealName:           user.RealName,
 			MustChangePassword: user.MustChangePassword,
 		},
 		"roles":       roles,

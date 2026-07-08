@@ -19,6 +19,7 @@ type VisaOrder struct {
 	OccupationType          string     `gorm:"column:occupation_type;size:20" json:"occupation_type,omitempty"`
 	SubmittedAt             *time.Time `gorm:"column:submitted_at" json:"submitted_at,omitempty"`
 	ReviewedAt              *time.Time `gorm:"column:reviewed_at" json:"reviewed_at,omitempty"`
+	MaterialsRequiredAt     *time.Time `gorm:"column:materials_required_at" json:"materials_required_at,omitempty"`
 	ApprovedAt              *time.Time `gorm:"column:approved_at" json:"approved_at,omitempty"`
 	RejectedAt              *time.Time `gorm:"column:rejected_at" json:"rejected_at,omitempty"`
 	RejectReason            string     `gorm:"column:reject_reason;type:text" json:"reject_reason,omitempty"`
@@ -41,22 +42,24 @@ func (VisaOrder) TableName() string {
 	return "visa_order"
 }
 
-// Visa order status constants - 5-node state machine.
+// Visa order status constants - 6-node state machine with materials-required loop.
 const (
-	VisaStatusPendingSubmit = "pending_submit" // 用户尚未提交完整材料
-	VisaStatusReviewing     = "reviewing"      // 材料已提交，系统预审+人工审核中
-	VisaStatusSubmitted     = "submitted"      // 材料已递交至使领馆
-	VisaStatusApproved      = "approved"       // 签证已获批
-	VisaStatusRejected      = "rejected"       // 签证申请被拒绝
+	VisaStatusPendingSubmit     = "pending_submit"     // 用户尚未提交完整材料
+	VisaStatusReviewing         = "reviewing"          // 材料已提交，系统预审+人工审核中
+	VisaStatusMaterialsRequired = "materials_required" // 需要补件
+	VisaStatusSubmitted         = "submitted"          // 材料已递交至使领馆
+	VisaStatusApproved          = "approved"           // 签证已获批
+	VisaStatusRejected          = "rejected"           // 签证申请被拒绝
 )
 
 // VisaValidTransitions defines the allowed visa status transitions.
 var VisaValidTransitions = map[string][]string{
-	VisaStatusPendingSubmit: {VisaStatusReviewing},
-	VisaStatusReviewing:     {VisaStatusSubmitted, VisaStatusRejected},
-	VisaStatusSubmitted:     {VisaStatusApproved, VisaStatusRejected},
-	VisaStatusApproved:      {}, // terminal state
-	VisaStatusRejected:      {}, // terminal state
+	VisaStatusPendingSubmit:     {VisaStatusReviewing},
+	VisaStatusReviewing:         {VisaStatusSubmitted, VisaStatusRejected, VisaStatusMaterialsRequired},
+	VisaStatusMaterialsRequired: {VisaStatusReviewing, VisaStatusRejected},
+	VisaStatusSubmitted:         {VisaStatusApproved, VisaStatusRejected},
+	VisaStatusApproved:          {}, // terminal state
+	VisaStatusRejected:          {}, // terminal state
 }
 
 // CanTransitionTo checks if the visa order can transition from current to target status.
@@ -90,6 +93,8 @@ func (v *VisaOrder) TransitionTo(target string, operatorID int64, comment string
 		v.SubmittedAt = &now
 	case VisaStatusSubmitted:
 		v.ReviewedAt = &now
+	case VisaStatusMaterialsRequired:
+		v.MaterialsRequiredAt = &now
 	case VisaStatusApproved:
 		v.ApprovedAt = &now
 	case VisaStatusRejected:
@@ -114,11 +119,12 @@ func (v *VisaOrder) TransitionTo(target string, operatorID int64, comment string
 // VisaStatusName returns the Chinese name for a visa status.
 func VisaStatusName(status string) string {
 	names := map[string]string{
-		VisaStatusPendingSubmit: "待提交",
-		VisaStatusReviewing:     "审核中",
-		VisaStatusSubmitted:     "已送签",
-		VisaStatusApproved:      "已出签",
-		VisaStatusRejected:      "已拒签",
+		VisaStatusPendingSubmit:     "待提交",
+		VisaStatusReviewing:         "审核中",
+		VisaStatusMaterialsRequired: "需补件",
+		VisaStatusSubmitted:         "已送签",
+		VisaStatusApproved:          "已出签",
+		VisaStatusRejected:          "已拒签",
 	}
 	if name, ok := names[status]; ok {
 		return name

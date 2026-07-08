@@ -86,11 +86,11 @@ func (h *AuditHandler) AuditApplication(c *gin.Context) {
 			distributor.DistributorNo = distNo
 		}
 
-		// Set status to active (after approval, distributor needs to sign agreement)
-		// Actually, per PRD §8.2.2, after approval status should be "pending" until agreement signed
-		// But the data model doesn't have a "pending_activation" state
-		// We'll use "pending" status and the agreement signing will transition to "active"
-		distributor.Status = domain.DistributorStatusPending
+		// After approval, the distributor must sign the agreement before becoming active.
+		// PRD §8.2.2: status transitions to "pending_activation" after audit approval.
+		agreementDeadline := time.Now().Add(7 * 24 * time.Hour)
+		distributor.Status = domain.DistributorStatusPendingActivation
+		distributor.AgreementDeadline = &agreementDeadline
 		distributor.UpdatedAt = time.Now()
 
 		if err := h.distributorRepo.Update(distributor); err != nil {
