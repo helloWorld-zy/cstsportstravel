@@ -22,6 +22,7 @@ type Config struct {
 	MFA        MFAConfig        `mapstructure:"mfa"`
 	Signing    SigningConfig    `mapstructure:"signing"`
 	Upload     UploadConfig     `mapstructure:"upload"`
+	NATS       NATSConfig       `mapstructure:"nats"`
 }
 
 // ServerConfig holds HTTP server settings.
@@ -106,9 +107,11 @@ type AlipayConfig struct {
 type WechatConfig struct {
 	AppID     string `mapstructure:"app_id"`
 	MchID     string `mapstructure:"mch_id"`
-	APIKey    string `mapstructure:"api_key"`
+	APIKey    string `mapstructure:"api_key"`    // APIv3 key, used for AES-GCM decrypt + RSA notify verification
+	SerialNo  string `mapstructure:"serial_no"`  // merchant API certificate serial number
 	NotifyURL string `mapstructure:"notify_url"`
 	CertPath  string `mapstructure:"cert_path"`
+	OAuthSecret string `mapstructure:"oauth_secret"` // R069: WeChat OAuth app secret
 }
 
 // UnionPayConfig holds UnionPay SDK settings.
@@ -122,6 +125,7 @@ type UnionPayConfig struct {
 	BackNotifyURL   string `mapstructure:"back_notify_url"`   // 后台通知地址（确认依据）
 	GatewayURL      string `mapstructure:"gateway_url"`       // 银联网关地址
 	IsProduction    bool   `mapstructure:"is_production"`     // 是否生产环境
+	StatementURL    string `mapstructure:"statement_url"`   // 银联对账单下载地址
 }
 
 // DepositConfig holds deposit + balance payment mode settings.
@@ -162,7 +166,8 @@ type EncryptionConfig struct {
 
 // MFAConfig holds TOTP MFA settings.
 type MFAConfig struct {
-	Issuer string `mapstructure:"issuer"` // TOTP issuer name
+	Issuer     string `mapstructure:"issuer"`      // TOTP issuer name
+	DefaultDeny bool  `mapstructure:"default_deny"` // reject sensitive ops when MFA not enrolled
 }
 
 // SigningConfig holds HMAC-SHA256 request signing settings.
@@ -181,6 +186,11 @@ type UploadConfig struct {
 	Endpoint        string `mapstructure:"endpoint"`
 	CDNDomain       string `mapstructure:"cdn_domain"`
 	BasePath        string `mapstructure:"base_path"`
+}
+
+// NATSConfig holds NATS connection settings.
+type NATSConfig struct {
+	URLs []string `mapstructure:"urls"`
 }
 
 // Load reads configuration from file and environment variables.
@@ -218,9 +228,11 @@ func Load(configPath string) (*Config, error) {
 	v.SetDefault("consul.key_prefix", "travel-booking/")
 	v.SetDefault("encryption.key", "")
 	v.SetDefault("mfa.issuer", "TravelBooking")
+	v.SetDefault("mfa.default_deny", true)
 	v.SetDefault("signing.secret", "")
 	v.SetDefault("signing.tolerance", 5)
 	v.SetDefault("signing.nonce_ttl", 5)
+	v.SetDefault("nats.urls", []string{"nats://localhost:4222"})
 
 	// Read config file
 	if configPath != "" {

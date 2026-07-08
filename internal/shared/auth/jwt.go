@@ -54,7 +54,19 @@ var (
 	ErrRefreshExpired   = errors.New("refresh token has expired")
 	ErrRefreshInvalid   = errors.New("refresh token is invalid")
 	ErrKeyGeneration    = errors.New("RSA key generation failed")
+	ErrTenantKeys       = errors.New("tenant JWT keys not available")
 )
+
+// ────────────────────────────────────────────────────────────────────────────
+// Tenant Key Provider
+// ────────────────────────────────────────────────────────────────────────────
+
+// TenantKeyProvider loads tenant-specific RSA key pairs by tenant ID.
+// Implementations typically read from the tenant table or a secure key store.
+type TenantKeyProvider interface {
+	// GetKeys returns PEM-encoded private and public keys for a tenant.
+	GetKeys(tenantID int64) (privateKeyPEM, publicKeyPEM string, err error)
+}
 
 // ────────────────────────────────────────────────────────────────────────────
 // Claims
@@ -93,6 +105,7 @@ type JWTManager struct {
 	redis         *redis.Client
 	issuer        string
 	blacklistTTL  time.Duration
+	keyProvider   TenantKeyProvider
 }
 
 // JWTManagerConfig holds configuration for JWTManager.
@@ -110,6 +123,9 @@ type JWTManagerConfig struct {
 
 	// Issuer is the JWT issuer claim (e.g., "travel-booking-api")
 	Issuer string
+
+	// TenantKeyProvider loads per-tenant keys. If nil, the default key pair is used for all tenants.
+	TenantKeyProvider TenantKeyProvider
 }
 
 // NewJWTManager creates a new JWT manager with RS256 signing.
@@ -150,13 +166,51 @@ func NewJWTManager(cfg JWTManagerConfig) (*JWTManager, error) {
 	}
 
 	return &JWTManager{
-		privateKey:   privateKey,
-		publicKey:    publicKey,
-		keyID:        keyID,
-		redis:        cfg.Redis,
-		issuer:       issuer,
-		blacklistTTL: RefreshTokenTTL, // Keep blacklist entries until refresh expires
+		privateKey:    privateKey,
+		publicKey:     publicKey,
+		keyID:         keyID,
+		redis:         cfg.Redis,
+		issuer:        issuer,
+		blacklistTTL:  RefreshTokenTTL, // Keep blacklist entries until refresh expires
+		keyProvider:   cfg.TenantKeyProvider,
 	}, nil
+}
+
+// SetTenantKeyProvider sets the tenant key provider after construction.
+func (m *JWTManager) SetTenantKeyProvider(provider TenantKeyProvider) {
+	m.keyProvider = provider
+}
+
+// tenantPrivateKey returns the private key to use for signing tokens for a tenant.
+// Falls back to the manager default key when no provider is configured or tenant keys are missing.
+func (m *JWTManager) tenantPrivateKey(tenantID int64) (*rsa.PrivateKey, error) {
+	if m.keyProvider == nil || tenantID == 0 {
+		return m.privateKey, nil
+	}
+	privatePEM, _, err := m.keyProvider.GetKeys(tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrTenantKeys, err)
+	}
+	if privatePEM == "" {
+		return m.privateKey, nil
+	}
+	return parseRSAPrivateKey(privatePEM)
+}
+
+// tenantPublicKey returns the public key to use for validating a tenant's tokens.
+// Falls back to the manager default key when no provider is configured or tenant keys are missing.
+func (m *JWTManager) tenantPublicKey(tenantID int64) (*rsa.PublicKey, error) {
+	if m.keyProvider == nil || tenantID == 0 {
+		return m.publicKey, nil
+	}
+	_, publicPEM, err := m.keyProvider.GetKeys(tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrTenantKeys, err)
+	}
+	if publicPEM == "" {
+		return m.publicKey, nil
+	}
+	return parseRSAPublicKey(publicPEM)
 }
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -172,8 +226,14 @@ type TokenPair struct {
 }
 
 // CreateTokenPair generates an Access Token + Refresh Token pair.
+// Signs with the tenant-specific private key when a key provider is configured.
 func (m *JWTManager) CreateTokenPair(userID int64, userType string, tenantID int64, roles []string, scope string) (*TokenPair, error) {
 	now := time.Now()
+
+	privateKey, err := m.tenantPrivateKey(tenantID)
+	if err != nil {
+		return nil, err
+	}
 
 	// Access Token — 15 minute lifetime
 	accessClaims := &AccessClaims{
@@ -195,7 +255,7 @@ func (m *JWTManager) CreateTokenPair(userID int64, userType string, tenantID int
 	accessToken := jwt.NewWithClaims(jwt.SigningMethodRS256, accessClaims)
 	accessToken.Header["kid"] = m.keyID
 
-	accessStr, err := accessToken.SignedString(m.privateKey)
+	accessStr, err := accessToken.SignedString(privateKey)
 	if err != nil {
 		return nil, fmt.Errorf("sign access token: %w", err)
 	}
@@ -217,7 +277,7 @@ func (m *JWTManager) CreateTokenPair(userID int64, userType string, tenantID int
 	refreshToken := jwt.NewWithClaims(jwt.SigningMethodRS256, refreshClaims)
 	refreshToken.Header["kid"] = m.keyID
 
-	refreshStr, err := refreshToken.SignedString(m.privateKey)
+	refreshStr, err := refreshToken.SignedString(privateKey)
 	if err != nil {
 		return nil, fmt.Errorf("sign refresh token: %w", err)
 	}
@@ -242,12 +302,28 @@ func (m *JWTManager) CreateTokenPair(userID int64, userType string, tenantID int
 // ────────────────────────────────────────────────────────────────────────────
 
 // ValidateAccessToken validates an access token and returns claims.
+// Selects the verification public key based on the tenant_id claim in the token.
 func (m *JWTManager) ValidateAccessToken(tokenStr string) (*AccessClaims, error) {
+	// Parse without verification to extract tenant_id for key selection.
+	unverified, _, err := new(jwt.Parser).ParseUnverified(tokenStr, &AccessClaims{})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrTokenInvalid, err)
+	}
+	var tenantID int64
+	if unverifiedClaims, ok := unverified.Claims.(*AccessClaims); ok && unverifiedClaims.TenantID != 0 {
+		tenantID = unverifiedClaims.TenantID
+	}
+
+	publicKey, err := m.tenantPublicKey(tenantID)
+	if err != nil {
+		return nil, err
+	}
+
 	token, err := jwt.ParseWithClaims(tokenStr, &AccessClaims{}, func(token *jwt.Token) (interface{}, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodRSA); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
 		}
-		return m.publicKey, nil
+		return publicKey, nil
 	})
 	if err != nil {
 		if errors.Is(err, jwt.ErrTokenExpired) {
@@ -280,12 +356,27 @@ func (m *JWTManager) ValidateAccessToken(tokenStr string) (*AccessClaims, error)
 }
 
 // ValidateRefreshToken validates a refresh token and returns claims.
+// Selects the verification public key based on the tenant_id claim in the token.
 func (m *JWTManager) ValidateRefreshToken(tokenStr string) (*RefreshClaims, error) {
+	unverified, _, err := new(jwt.Parser).ParseUnverified(tokenStr, &RefreshClaims{})
+	if err != nil {
+		return nil, fmt.Errorf("%w: %v", ErrRefreshInvalid, err)
+	}
+	var tenantID int64
+	if unverifiedClaims, ok := unverified.Claims.(*RefreshClaims); ok && unverifiedClaims.TenantID != 0 {
+		tenantID = unverifiedClaims.TenantID
+	}
+
+	publicKey, err := m.tenantPublicKey(tenantID)
+	if err != nil {
+		return nil, err
+	}
+
 	token, err := jwt.ParseWithClaims(tokenStr, &RefreshClaims{}, func(token *jwt.Token) (interface{}, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodRSA); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
 		}
-		return m.publicKey, nil
+		return publicKey, nil
 	})
 	if err != nil {
 		if errors.Is(err, jwt.ErrTokenExpired) {
@@ -366,7 +457,7 @@ func (m *JWTManager) RevokeAllUserTokens(userID int64) error {
 
 	ctx := context.Background()
 	key := fmt.Sprintf("%s%d", PasswordChangeKeyPrefix, userID)
-	return m.redis.Set(ctx, time.Now().Unix(), RefreshTokenTTL).Err()
+	return m.redis.Set(ctx, key, time.Now().Unix(), RefreshTokenTTL).Err()
 }
 
 // isBlacklisted checks if a token is in the Redis blacklist.

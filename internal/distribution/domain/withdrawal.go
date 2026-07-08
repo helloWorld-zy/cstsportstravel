@@ -23,6 +23,7 @@ type WithdrawalRecord struct {
 	BankAccountName   string     `gorm:"column:bank_account_name;size:100;not null" json:"bank_account_name"`
 	BankAccountNumber string     `gorm:"column:bank_account_number;size:255;not null" json:"-"` // AES-256-GCM encrypted
 	Status            string     `gorm:"column:status;size:20;not null;default:pending;index:idx_withdrawal_status" json:"status"`
+	ReviewDeadline    *time.Time `gorm:"column:review_deadline" json:"review_deadline,omitempty"`
 	ReviewedBy        *int64     `gorm:"column:reviewed_by" json:"reviewed_by,omitempty"`
 	ReviewedAt        *time.Time `gorm:"column:reviewed_at" json:"reviewed_at,omitempty"`
 	RejectReason      string     `gorm:"column:reject_reason;type:text" json:"reject_reason,omitempty"`

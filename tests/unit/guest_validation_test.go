@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
+
+	"github.com/travel-booking/server/internal/cruise/service"
 )
 
 // TestPrimaryGuestAgeValidation tests that the primary guest must be >= 21 years old.
@@ -13,10 +15,10 @@ func TestPrimaryGuestAgeValidation(t *testing.T) {
 	now := time.Date(2026, 7, 4, 0, 0, 0, 0, time.UTC)
 
 	tests := []struct {
-		name       string
-		birthDate  time.Time
-		wantValid  bool
-		wantAge    int
+		name      string
+		birthDate time.Time
+		wantValid bool
+		wantAge   int
 	}{
 		{
 			name:      "exactly 21 - boundary pass",
@@ -67,9 +69,9 @@ func TestPassportValidityValidation(t *testing.T) {
 	sailingEndDate := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 
 	tests := []struct {
-		name             string
-		passportExpiry   time.Time
-		wantValid        bool
+		name           string
+		passportExpiry time.Time
+		wantValid      bool
 	}{
 		{
 			name:           "exactly 6 months after - boundary pass",
@@ -101,6 +103,38 @@ func TestPassportValidityValidation(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			isValid := isPassportValid(tt.passportExpiry, sailingEndDate)
+			assert.Equal(t, tt.wantValid, isValid)
+		})
+	}
+}
+
+// TestEmergencyContactCrossValidation tests that emergency contact is not one of the guests by name or phone.
+func TestEmergencyContactCrossValidation(t *testing.T) {
+	guests := []service.GuestBookingInfo{
+		{NameCN: "张三", Phone: "13800138000"},
+		{NameCN: "李四", Phone: "13800138001"},
+	}
+
+	tests := []struct {
+		name      string
+		contact   string
+		phone     string
+		wantValid bool
+	}{
+		{"different name and phone", "王五", "13900139000", true},
+		{"same name only", "张三", "13900139000", false},
+		{"same phone only", "王五", "13800138000", false},
+		{"same name and phone", "张三", "13800138000", false},
+		{"empty contact", "", "", false},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			isValid := len(tt.contact) > 0 && len(trimSpace(tt.contact)) > 0
+			if isValid {
+				err := service.ValidateEmergencyContact(tt.contact, tt.phone, guests)
+				isValid = err == nil
+			}
 			assert.Equal(t, tt.wantValid, isValid)
 		})
 	}

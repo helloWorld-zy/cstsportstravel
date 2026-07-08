@@ -17,6 +17,9 @@ func TestVisaStateMachine_AllTransitions(t *testing.T) {
 		{"pending_submit → reviewing", model.VisaStatusPendingSubmit, model.VisaStatusReviewing, true},
 		{"reviewing → submitted", model.VisaStatusReviewing, model.VisaStatusSubmitted, true},
 		{"reviewing → rejected", model.VisaStatusReviewing, model.VisaStatusRejected, true},
+		{"reviewing → materials_required", model.VisaStatusReviewing, model.VisaStatusMaterialsRequired, true},
+		{"materials_required → reviewing", model.VisaStatusMaterialsRequired, model.VisaStatusReviewing, true},
+		{"materials_required → rejected", model.VisaStatusMaterialsRequired, model.VisaStatusRejected, true},
 		{"submitted → approved", model.VisaStatusSubmitted, model.VisaStatusApproved, true},
 		{"submitted → rejected", model.VisaStatusSubmitted, model.VisaStatusRejected, true},
 
@@ -26,6 +29,7 @@ func TestVisaStateMachine_AllTransitions(t *testing.T) {
 		{"pending_submit → rejected", model.VisaStatusPendingSubmit, model.VisaStatusRejected, false},
 		{"reviewing → approved", model.VisaStatusReviewing, model.VisaStatusApproved, false},
 		{"submitted → reviewing", model.VisaStatusSubmitted, model.VisaStatusReviewing, false},
+		{"materials_required → submitted", model.VisaStatusMaterialsRequired, model.VisaStatusSubmitted, false},
 		{"approved → anything", model.VisaStatusApproved, model.VisaStatusPendingSubmit, false},
 		{"rejected → anything", model.VisaStatusRejected, model.VisaStatusReviewing, false},
 	}
@@ -119,6 +123,54 @@ func TestVisaStateMachine_FullFlow_Rejected(t *testing.T) {
 	}
 }
 
+func TestVisaStateMachine_FullFlow_MaterialsRequired(t *testing.T) {
+	order := &model.VisaOrder{
+		ID:       3,
+		TenantID: 1,
+		Status:   model.VisaStatusPendingSubmit,
+	}
+
+	// pending_submit → reviewing
+	if _, err := order.TransitionTo(model.VisaStatusReviewing, 100, "用户提交材料"); err != nil {
+		t.Fatalf("step 1 failed: %v", err)
+	}
+
+	// reviewing → materials_required
+	if _, err := order.TransitionTo(model.VisaStatusMaterialsRequired, 200, "缺少材料，请补件"); err != nil {
+		t.Fatalf("step 2 failed: %v", err)
+	}
+	if order.Status != model.VisaStatusMaterialsRequired {
+		t.Errorf("expected status '%s', got '%s'", model.VisaStatusMaterialsRequired, order.Status)
+	}
+	if order.MaterialsRequiredAt == nil {
+		t.Error("expected materials_required_at to be set")
+	}
+
+	// materials_required → reviewing
+	if _, err := order.TransitionTo(model.VisaStatusReviewing, 100, "补件已提交"); err != nil {
+		t.Fatalf("step 3 failed: %v", err)
+	}
+	if order.Status != model.VisaStatusReviewing {
+		t.Errorf("expected status '%s', got '%s'", model.VisaStatusReviewing, order.Status)
+	}
+
+	// reviewing → submitted
+	if _, err := order.TransitionTo(model.VisaStatusSubmitted, 200, "材料审核通过，已送签"); err != nil {
+		t.Fatalf("step 4 failed: %v", err)
+	}
+	if order.Status != model.VisaStatusSubmitted {
+		t.Errorf("expected status '%s', got '%s'", model.VisaStatusSubmitted, order.Status)
+	}
+
+	// submitted → approved
+	if _, err := order.TransitionTo(model.VisaStatusApproved, 200, "签证已获批"); err != nil {
+		t.Fatalf("step 5 failed: %v", err)
+	}
+	if order.Status != model.VisaStatusApproved {
+		t.Errorf("expected status '%s', got '%s'", model.VisaStatusApproved, order.Status)
+	}
+}
+
 func TestVisaStatusNames(t *testing.T) {
 	tests := []struct {
 		status string
@@ -126,6 +178,7 @@ func TestVisaStatusNames(t *testing.T) {
 	}{
 		{model.VisaStatusPendingSubmit, "待提交"},
 		{model.VisaStatusReviewing, "审核中"},
+		{model.VisaStatusMaterialsRequired, "需补件"},
 		{model.VisaStatusSubmitted, "已送签"},
 		{model.VisaStatusApproved, "已出签"},
 		{model.VisaStatusRejected, "已拒签"},

@@ -52,7 +52,9 @@ type Supplier struct {
 	Status                 string     `gorm:"column:status;size:20;not null;default:pending;index:idx_supplier_status" json:"status"`
 	ApplicationNo          string     `gorm:"column:application_no;size:32;not null" json:"application_no"`
 	AppliedAt              time.Time  `gorm:"column:applied_at;not null;default:now()" json:"applied_at"`
+	AuditDeadline          *time.Time `gorm:"column:audit_deadline" json:"audit_deadline,omitempty"`
 	ApprovedAt             *time.Time `gorm:"column:approved_at" json:"approved_at,omitempty"`
+	ContractDeadline       *time.Time `gorm:"column:contract_deadline" json:"contract_deadline,omitempty"`
 	ContractSignedAt       *time.Time `gorm:"column:contract_signed_at" json:"contract_signed_at,omitempty"`
 	CreatedAt              time.Time  `gorm:"column:created_at;not null;default:now()" json:"created_at"`
 	UpdatedAt              time.Time  `gorm:"column:updated_at;not null;default:now()" json:"updated_at"`

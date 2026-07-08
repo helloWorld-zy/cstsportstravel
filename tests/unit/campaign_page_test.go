@@ -79,10 +79,10 @@ func TestCampaignPage_ComponentsJSON(t *testing.T) {
 			Type:  domain.ComponentTypeProductList,
 			Order: 3,
 			Props: map[string]interface{}{
-				"source":     "manual",
+				"source":      "manual",
 				"product_ids": []interface{}{float64(10), float64(20), float64(30)},
-				"columns":    float64(2),
-				"show_price": true,
+				"columns":     float64(2),
+				"show_price":  true,
 			},
 		},
 		{

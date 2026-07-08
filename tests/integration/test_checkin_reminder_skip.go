@@ -74,10 +74,10 @@ func TestCheckinReminder_ThreeNodes(t *testing.T) {
 // TestCheckinReminder_StatusTransitions tests reminder status transitions.
 func TestCheckinReminder_StatusTransitions(t *testing.T) {
 	tests := []struct {
-		name        string
-		fromStatus  model.CheckInReminderStatus
-		toStatus    model.CheckInReminderStatus
-		valid       bool
+		name       string
+		fromStatus model.CheckInReminderStatus
+		toStatus   model.CheckInReminderStatus
+		valid      bool
 	}{
 		{"pending to sent", model.ReminderStatusPending, model.ReminderStatusSent, true},
 		{"pending to skipped", model.ReminderStatusPending, model.ReminderStatusSkipped, true},

@@ -133,51 +133,52 @@ func NewCouponClaimRepository(db *gorm.DB) *CouponClaimRepository {
 }
 
 // Create inserts a new coupon claim record.
+// Tenant isolation is enforced by the tenant_id field on the claim itself.
 func (r *CouponClaimRepository) Create(claim *domain.CouponClaim) error {
 	return r.db.Create(claim).Error
 }
 
-// FindByID returns a coupon claim by ID.
-func (r *CouponClaimRepository) FindByID(id int64) (*domain.CouponClaim, error) {
+// FindByID returns a coupon claim by ID with tenant isolation.
+func (r *CouponClaimRepository) FindByID(tenantID, id int64) (*domain.CouponClaim, error) {
 	var claim domain.CouponClaim
-	err := r.db.Where("id = ?", id).First(&claim).Error
+	err := r.db.Where("tenant_id = ? AND id = ?", tenantID, id).First(&claim).Error
 	if err != nil {
 		return nil, err
 	}
 	return &claim, nil
 }
 
-// FindByUserAndCoupon returns a claim by user and coupon (for duplicate check).
-func (r *CouponClaimRepository) FindByUserAndCoupon(userID, couponID int64) (*domain.CouponClaim, error) {
+// FindByUserAndCoupon returns a claim by user and coupon (for duplicate check) with tenant isolation.
+func (r *CouponClaimRepository) FindByUserAndCoupon(tenantID, userID, couponID int64) (*domain.CouponClaim, error) {
 	var claim domain.CouponClaim
-	err := r.db.Where("user_id = ? AND coupon_id = ?", userID, couponID).First(&claim).Error
+	err := r.db.Where("tenant_id = ? AND user_id = ? AND coupon_id = ?", tenantID, userID, couponID).First(&claim).Error
 	if err != nil {
 		return nil, err
 	}
 	return &claim, nil
 }
 
-// CountByUserAndCoupon counts how many times a user has claimed a specific coupon.
-func (r *CouponClaimRepository) CountByUserAndCoupon(userID, couponID int64) (int64, error) {
+// CountByUserAndCoupon counts how many times a user has claimed a specific coupon with tenant isolation.
+func (r *CouponClaimRepository) CountByUserAndCoupon(tenantID, userID, couponID int64) (int64, error) {
 	var count int64
 	err := r.db.Model(&domain.CouponClaim{}).
-		Where("user_id = ? AND coupon_id = ?", userID, couponID).
+		Where("tenant_id = ? AND user_id = ? AND coupon_id = ?", tenantID, userID, couponID).
 		Count(&count).Error
 	return count, err
 }
 
-// CountByDeviceAndCoupon counts how many times a device has claimed a specific coupon.
-func (r *CouponClaimRepository) CountByDeviceAndCoupon(deviceID string, couponID int64) (int64, error) {
+// CountByDeviceAndCoupon counts how many times a device has claimed a specific coupon with tenant isolation.
+func (r *CouponClaimRepository) CountByDeviceAndCoupon(tenantID int64, deviceID string, couponID int64) (int64, error) {
 	var count int64
 	err := r.db.Model(&domain.CouponClaim{}).
-		Where("device_id = ? AND coupon_id = ?", deviceID, couponID).
+		Where("tenant_id = ? AND device_id = ? AND coupon_id = ?", tenantID, deviceID, couponID).
 		Count(&count).Error
 	return count, err
 }
 
-// UpdateStatus updates the claim status.
-func (r *CouponClaimRepository) UpdateStatus(id int64, targetStatus string) error {
-	claim, err := r.FindByID(id)
+// UpdateStatus updates the claim status with tenant isolation.
+func (r *CouponClaimRepository) UpdateStatus(tenantID, id int64, targetStatus string) error {
+	claim, err := r.FindByID(tenantID, id)
 	if err != nil {
 		return err
 	}
@@ -188,9 +189,9 @@ func (r *CouponClaimRepository) UpdateStatus(id int64, targetStatus string) erro
 	return r.db.Save(claim).Error
 }
 
-// OccupyClaim marks a claim as occupied (when order is placed).
-func (r *CouponClaimRepository) OccupyClaim(id int64, orderID int64) error {
-	claim, err := r.FindByID(id)
+// OccupyClaim marks a claim as occupied (when order is placed) with tenant isolation.
+func (r *CouponClaimRepository) OccupyClaim(tenantID, id int64, orderID int64) error {
+	claim, err := r.FindByID(tenantID, id)
 	if err != nil {
 		return err
 	}
@@ -199,49 +200,70 @@ func (r *CouponClaimRepository) OccupyClaim(id int64, orderID int64) error {
 	}
 	now := time.Now()
 	return r.db.Model(&domain.CouponClaim{}).
-		Where("id = ?", id).
+		Where("tenant_id = ? AND id = ?", tenantID, id).
 		Updates(map[string]interface{}{
-			"status":     domain.ClaimStatusOccupied,
-			"order_id":   orderID,
-			"used_at":    now, // Will be overwritten when actually used
+			"status":   domain.ClaimStatusOccupied,
+			"order_id": orderID,
+			"used_at":  now, // Will be overwritten when actually used
 		}).Error
 }
 
-// UseClaim marks a claim as used (after payment).
-func (r *CouponClaimRepository) UseClaim(id int64) error {
+// UseClaim marks a claim as used (after payment) with tenant isolation.
+func (r *CouponClaimRepository) UseClaim(tenantID, id int64) error {
 	now := time.Now()
-	return r.db.Model(&domain.CouponClaim{}).
-		Where("id = ? AND status = ?", id, domain.ClaimStatusOccupied).
+	result := r.db.Model(&domain.CouponClaim{}).
+		Where("tenant_id = ? AND id = ? AND status = ?", tenantID, id, domain.ClaimStatusOccupied).
 		Updates(map[string]interface{}{
-			"status": domain.ClaimStatusUsed,
+			"status":  domain.ClaimStatusUsed,
 			"used_at": now,
-		}).Error
+		})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }
 
-// ReturnClaim marks a claim as returned (on refund).
-func (r *CouponClaimRepository) ReturnClaim(id int64) error {
+// ReturnClaim marks a claim as returned (on refund) with tenant isolation.
+func (r *CouponClaimRepository) ReturnClaim(tenantID, id int64) error {
 	now := time.Now()
-	return r.db.Model(&domain.CouponClaim{}).
-		Where("id = ? AND status IN ?", id, []string{domain.ClaimStatusOccupied, domain.ClaimStatusUsed}).
+	result := r.db.Model(&domain.CouponClaim{}).
+		Where("tenant_id = ? AND id = ? AND status IN ?", tenantID, id, []string{domain.ClaimStatusOccupied, domain.ClaimStatusUsed}).
 		Updates(map[string]interface{}{
 			"status":      domain.ClaimStatusReturned,
 			"returned_at": now,
-		}).Error
+		})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }
 
-// VoidClaim marks a claim as voided.
-func (r *CouponClaimRepository) VoidClaim(id int64) error {
-	return r.db.Model(&domain.CouponClaim{}).
-		Where("id = ? AND status = ?", id, domain.ClaimStatusAvailable).
-		Update("status", domain.ClaimStatusVoided).Error
+// VoidClaim marks a claim as voided with tenant isolation.
+func (r *CouponClaimRepository) VoidClaim(tenantID, id int64) error {
+	result := r.db.Model(&domain.CouponClaim{}).
+		Where("tenant_id = ? AND id = ? AND status = ?", tenantID, id, domain.ClaimStatusAvailable).
+		Update("status", domain.ClaimStatusVoided)
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return gorm.ErrRecordNotFound
+	}
+	return nil
 }
 
-// ListByUser returns coupon claims for a user, optionally filtered by status.
-func (r *CouponClaimRepository) ListByUser(userID int64, status string, page, pageSize int) ([]domain.CouponClaim, int64, error) {
+// ListByUser returns coupon claims for a user, optionally filtered by status, with tenant isolation.
+func (r *CouponClaimRepository) ListByUser(tenantID, userID int64, status string, page, pageSize int) ([]domain.CouponClaim, int64, error) {
 	var claims []domain.CouponClaim
 	var total int64
 
-	query := r.db.Model(&domain.CouponClaim{}).Where("user_id = ?", userID)
+	query := r.db.Model(&domain.CouponClaim{}).Where("tenant_id = ? AND user_id = ?", tenantID, userID)
 	if status != "" && status != "all" {
 		query = query.Where("status = ?", status)
 	}
@@ -255,10 +277,10 @@ func (r *CouponClaimRepository) ListByUser(userID int64, status string, page, pa
 	return claims, total, err
 }
 
-// ExpireStaleClaims expires claims that have passed their expiry time.
-func (r *CouponClaimRepository) ExpireStaleClaims() (int64, error) {
+// ExpireStaleClaims expires claims that have passed their expiry time for a tenant.
+func (r *CouponClaimRepository) ExpireStaleClaims(tenantID int64) (int64, error) {
 	result := r.db.Model(&domain.CouponClaim{}).
-		Where("status = ? AND expired_at IS NOT NULL AND expired_at < ?", domain.ClaimStatusAvailable, time.Now()).
+		Where("tenant_id = ? AND status = ? AND expired_at IS NOT NULL AND expired_at < ?", tenantID, domain.ClaimStatusAvailable, time.Now()).
 		Update("status", domain.ClaimStatusExpired)
 	return result.RowsAffected, result.Error
 }

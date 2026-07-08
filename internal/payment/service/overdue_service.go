@@ -8,6 +8,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -15,53 +16,55 @@ import (
 
 	"github.com/travel-booking/server/internal/order/domain"
 	ordermodel "github.com/travel-booking/server/internal/order/model"
+	orderrepo "github.com/travel-booking/server/internal/order/repository"
 )
 
 // OverdueService handles balance payment overdue processing.
 type OverdueService struct {
 	gracePeriodHours int
+	orderRepo        *orderrepo.OrderRepository
 	logger           *zap.Logger
 }
 
 // NewOverdueService creates a new OverdueService.
-func NewOverdueService(gracePeriodHours int, logger *zap.Logger) *OverdueService {
+func NewOverdueService(gracePeriodHours int, orderRepo *orderrepo.OrderRepository, logger *zap.Logger) *OverdueService {
 	if gracePeriodHours <= 0 {
 		gracePeriodHours = domain.DefaultGracePeriodHours
+	}
+	if orderRepo == nil {
+		panic("orderRepo is required")
 	}
 	if logger == nil {
 		logger = zap.NewNop()
 	}
 	return &OverdueService{
 		gracePeriodHours: gracePeriodHours,
+		orderRepo:        orderRepo,
 		logger:           logger,
 	}
 }
 
 // OverdueResult holds the result of overdue processing.
 type OverdueResult struct {
-	OrderID         int64  `json:"order_id"`
-	OrderNo         string `json:"order_no"`
-	Action          string `json:"action"`           // cancel, warning, none
-	DepositRefund   int64  `json:"deposit_refund"`   // deposit refund amount (cents)
-	InventoryReleased bool `json:"inventory_released"`
+	OrderID           int64  `json:"order_id"`
+	OrderNo           string `json:"order_no"`
+	Action            string `json:"action"`         // cancel, warning, none
+	DepositRefund     int64  `json:"deposit_refund"` // deposit refund amount (cents)
+	InventoryReleased bool   `json:"inventory_released"`
 }
 
 // ProcessOverdue checks and processes overdue balance payments.
 // FR-165: After grace period (24h), auto-cancel order, release inventory, refund deposit per rules.
-func (s *OverdueService) ProcessOverdue(order *ordermodel.MainOrder) (*OverdueResult, error) {
-	// Only process orders in pending_balance status
+func (s *OverdueService) ProcessOverdue(ctx context.Context, tenantID int64, order *ordermodel.MainOrder) (*OverdueResult, error) {
 	if order.OrderStatus != ordermodel.OrderStatusPendingBalance {
 		return nil, fmt.Errorf("order %s is not in pending_balance status", order.OrderNo)
 	}
 
-	// Check if deadline exists
 	if order.BalanceDeadline == nil {
 		return nil, fmt.Errorf("order %s has no balance deadline", order.OrderNo)
 	}
 
-	// Check if within grace period
 	if !domain.IsBalanceOverdue(*order.BalanceDeadline, s.gracePeriodHours) {
-		// Still within grace period - send warning if close to deadline
 		graceDeadline := domain.GetGraceDeadline(*order.BalanceDeadline, s.gracePeriodHours)
 		timeUntilOverdue := time.Until(graceDeadline)
 
@@ -84,19 +87,21 @@ func (s *OverdueService) ProcessOverdue(order *ordermodel.MainOrder) (*OverdueRe
 		}, nil
 	}
 
-	// Past grace period - auto-cancel
 	s.logger.Info("order overdue, auto-cancelling",
 		zap.String("order_no", order.OrderNo),
 		zap.Time("deadline", *order.BalanceDeadline),
 	)
 
-	// Transition order to cancelled
+	now := time.Now()
 	order.OrderStatus = ordermodel.OrderStatusCancelled
-	order.CancelledAt = timePtr(time.Now())
+	order.CancelledAt = &now
 	order.CancelReason = "balance payment overdue after grace period"
 
-	// Calculate deposit refund per cancellation rules
 	depositRefund := s.calculateDepositRefund(order)
+
+	if err := s.orderRepo.UpdateOverdueCancel(ctx, tenantID, order.ID, order.CancelReason, now); err != nil {
+		return nil, fmt.Errorf("persist overdue cancel: %w", err)
+	}
 
 	return &OverdueResult{
 		OrderID:           order.ID,
@@ -108,11 +113,7 @@ func (s *OverdueService) ProcessOverdue(order *ordermodel.MainOrder) (*OverdueRe
 }
 
 // calculateDepositRefund calculates the deposit refund amount.
-// Based on cancellation rules: refund depends on how close to departure.
 func (s *OverdueService) calculateDepositRefund(order *ordermodel.MainOrder) int64 {
-	// For overdue balance payment, deposit refund follows the product's cancellation rules
-	// Default: full deposit refund for overdue (user didn't pay balance, not a no-show)
-	// In production, this would call the CancellationEngine with the product's refund rules
 	return order.DepositAmount
 }
 
@@ -125,9 +126,4 @@ func (s *OverdueService) IsOverdueCheck(order *ordermodel.MainOrder) bool {
 		return false
 	}
 	return domain.IsBalanceOverdue(*order.BalanceDeadline, s.gracePeriodHours)
-}
-
-// timePtr returns a pointer to the given time.
-func timePtr(t time.Time) *time.Time {
-	return &t
 }

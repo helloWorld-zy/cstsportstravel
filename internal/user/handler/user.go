@@ -45,7 +45,7 @@ func (h *UserHandler) SendSMSCode(c *gin.Context) {
 		switch {
 		case errors.Is(err, service.ErrRateLimited):
 			response.Fail(c, http.StatusTooManyRequests, response.CodeTooManyReq, err.Error())
-		case errors.Is(err, service.ErrDailyLimitExceeded):
+		case errors.Is(err, service.ErrDailySMSLimitExceeded):
 			response.Fail(c, http.StatusTooManyRequests, response.CodeTooManyReq, err.Error())
 		case errors.Is(err, service.ErrPhoneLocked):
 			response.Fail(c, http.StatusLocked, response.CodeTooManyReq, err.Error())
@@ -74,7 +74,7 @@ func (h *UserHandler) Login(c *gin.Context) {
 		return
 	}
 
-	result, err := h.userService.LoginOrRegister(req)
+	result, err := h.userService.LoginOrRegister(c.Request.Context(), req)
 	if err != nil {
 		switch {
 		case errors.Is(err, service.ErrCodeExpired):

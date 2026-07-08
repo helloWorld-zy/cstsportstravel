@@ -57,10 +57,10 @@ type ImportRoomRow struct {
 
 // ImportResult holds the result of a batch import.
 type ImportResult struct {
-	TotalRows   int    `json:"total_rows"`
-	SuccessCount int   `json:"success_count"`
-	FailCount   int    `json:"fail_count"`
-	Errors      []string `json:"errors,omitempty"`
+	TotalRows    int      `json:"total_rows"`
+	SuccessCount int      `json:"success_count"`
+	FailCount    int      `json:"fail_count"`
+	Errors       []string `json:"errors,omitempty"`
 }
 
 // Create creates a new cabin room.
@@ -177,6 +177,35 @@ func (s *CabinRoomService) List(tenantID int64, filter repository.CabinRoomFilte
 // Delete deletes a cabin room.
 func (s *CabinRoomService) Delete(tenantID, id int64) error {
 	return s.repo.Delete(tenantID, id)
+}
+
+// AssignToOrder assigns a cabin room to an order.
+func (s *CabinRoomService) AssignToOrder(tenantID, roomID, orderID int64) (*model.CabinRoom, error) {
+	room, err := s.repo.FindByID(tenantID, roomID)
+	if err != nil {
+		if errors.Is(err, gorm.ErrRecordNotFound) {
+			return nil, fmt.Errorf("cabin room %d not found", roomID)
+		}
+		return nil, err
+	}
+
+	if room.OrderID != nil && *room.OrderID != 0 {
+		return nil, fmt.Errorf("cabin room %d is already assigned to order %d", roomID, *room.OrderID)
+	}
+
+	room.OrderID = &orderID
+	if err := s.repo.Update(room); err != nil {
+		s.logger.Error("failed to assign cabin room to order", zap.Error(err))
+		return nil, err
+	}
+
+	s.logger.Info("cabin room assigned to order",
+		zap.Int64("tenant_id", tenantID),
+		zap.Int64("room_id", roomID),
+		zap.Int64("order_id", orderID),
+	)
+
+	return room, nil
 }
 
 // ExportJSON exports all rooms for a ship as JSON (for template download).

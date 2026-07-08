@@ -16,8 +16,8 @@ import (
 	"time"
 
 	"github.com/stretchr/testify/assert"
-	"github/stretchr/testify/suite"
-	"github.com/travel-booking/server/internal/distribution/domain"
+	"github.com/stretchr/testify/suite"
+	"github.com/travel-booking/server/backend/internal/distribution/domain"
 )
 
 type AntiFraudTestSuite struct {

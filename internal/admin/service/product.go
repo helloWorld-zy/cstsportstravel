@@ -12,6 +12,7 @@ import (
 
 	adminrepo "github.com/travel-booking/server/internal/admin/repository"
 	productmodel "github.com/travel-booking/server/internal/product/model"
+	productservice "github.com/travel-booking/server/internal/product/service"
 )
 
 // Sentinel errors for admin product operations.
@@ -31,14 +32,29 @@ var keyReviewFields = []string{
 // AdminProductService provides business logic for admin product management.
 type AdminProductService struct {
 	productRepo *adminrepo.AdminProductRepository
+	syncSvc     *productservice.SearchSyncService
 	logger      *zap.Logger
 }
 
 // NewAdminProductService creates a new AdminProductService.
-func NewAdminProductService(productRepo *adminrepo.AdminProductRepository, logger *zap.Logger) *AdminProductService {
+func NewAdminProductService(productRepo *adminrepo.AdminProductRepository, syncSvc *productservice.SearchSyncService, logger *zap.Logger) *AdminProductService {
 	return &AdminProductService{
 		productRepo: productRepo,
+		syncSvc:     syncSvc,
 		logger:      logger,
+	}
+}
+
+func (s *AdminProductService) enqueueSync(product *productmodel.Product) {
+	if product == nil || s.syncSvc == nil {
+		return
+	}
+	if err := s.syncSvc.EnqueueSyncProduct(product.TenantID, product.ID); err != nil {
+		s.logger.Warn("failed to enqueue product Meilisearch sync",
+			zap.Int64("product_id", product.ID),
+			zap.Int64("tenant_id", product.TenantID),
+			zap.Error(err),
+		)
 	}
 }
 
@@ -199,6 +215,8 @@ func (s *AdminProductService) CreateProduct(supplierID *int64, req CreateProduct
 		return nil, fmt.Errorf("create product: %w", err)
 	}
 
+	s.enqueueSync(product)
+
 	s.logger.Info("product created",
 		zap.Int64("id", product.ID),
 		zap.String("product_no", productNo),
@@ -312,6 +330,8 @@ func (s *AdminProductService) UpdateProduct(id int64, req UpdateProductRequest) 
 		return nil, fmt.Errorf("update product: %w", err)
 	}
 
+	s.enqueueSync(product)
+
 	return s.toAdminProductResponse(product), nil
 }
 
@@ -363,6 +383,8 @@ func (s *AdminProductService) ApproveProduct(id int64, note string) (*AdminProdu
 		return nil, fmt.Errorf("approve product: %w", err)
 	}
 
+	s.enqueueSync(product)
+
 	s.logger.Info("product approved",
 		zap.Int64("product_id", id),
 		zap.String("note", note),
@@ -395,6 +417,8 @@ func (s *AdminProductService) RejectProduct(id int64, reason string) (*AdminProd
 		return nil, fmt.Errorf("reject product: %w", err)
 	}
 
+	s.enqueueSync(product)
+
 	s.logger.Info("product rejected",
 		zap.Int64("product_id", id),
 		zap.String("reason", reason),
@@ -422,6 +446,8 @@ func (s *AdminProductService) SuspendProduct(id int64, reason string) (*AdminPro
 	if err := s.productRepo.UpdateStatus(id, productmodel.ProductStatusSuspended, reason); err != nil {
 		return nil, fmt.Errorf("suspend product: %w", err)
 	}
+
+	s.enqueueSync(product)
 
 	s.logger.Info("product suspended",
 		zap.Int64("product_id", id),

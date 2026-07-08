@@ -8,6 +8,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/travel-booking/server/internal/distribution/domain"
 	"github.com/travel-booking/server/internal/distribution/repository"
@@ -20,7 +21,7 @@ type WithdrawalHandler struct {
 	commissionRepo   *repository.CommissionRepository
 	db               *gorm.DB
 	logger           *zap.Logger
-	minWithdrawal    float64
+	minWithdrawal    int64
 }
 
 // NewWithdrawalHandler creates a new WithdrawalHandler.
@@ -37,13 +38,13 @@ func NewWithdrawalHandler(
 		commissionRepo:  commissionRepo,
 		db:              db,
 		logger:          logger,
-		minWithdrawal:   100, // 最低提现门槛100元
+		minWithdrawal:   10000, // 最低提现门槛 100 元 = 10000 分
 	}
 }
 
 // CreateWithdrawalRequest represents the request body for creating a withdrawal.
 type CreateWithdrawalRequest struct {
-	Amount float64 `json:"amount" binding:"required,min=100"`
+	Amount int64 `json:"amount" binding:"required,min=10000"` // 金额：整数分，最低 100 元 = 10000 分
 }
 
 // CreateWithdrawal handles POST /api/v2/distributor/withdrawals
@@ -79,13 +80,14 @@ func (h *WithdrawalHandler) CreateWithdrawal(c *gin.Context) {
 	if req.Amount < h.minWithdrawal {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"code":    400,
-			"message": fmt.Sprintf("Minimum withdrawal amount is %.2f", h.minWithdrawal),
+			"message": fmt.Sprintf("Minimum withdrawal amount is %d fen", h.minWithdrawal),
 		})
 		return
 	}
 
-	// Check withdrawable balance
-	if req.Amount > distributor.WithdrawableAmount {
+	// Check withdrawable balance using the same unit as the request (fen).
+	withdrawableFen := int64(distributor.WithdrawableAmount * 100)
+	if req.Amount > withdrawableFen {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"code":    400,
 			"message": "Insufficient withdrawable balance",
@@ -107,31 +109,44 @@ func (h *WithdrawalHandler) CreateWithdrawal(c *gin.Context) {
 		return
 	}
 
-	// Create withdrawal record
+	// Create withdrawal record; store amount as fen to avoid float arithmetic in core.
+	amountYuan := float64(req.Amount) / 100.0
+	reviewDeadline := time.Now().Add(24 * time.Hour)
 	withdrawal := &domain.WithdrawalRecord{
 		TenantID:          distributor.TenantID,
 		WithdrawalNo:      withdrawalNo,
 		DistributorID:     distributor.ID,
-		Amount:            req.Amount,
+		Amount:            amountYuan,
 		BankName:          distributor.BankName,
 		BankAccountName:   distributor.BankAccountName,
 		BankAccountNumber: distributor.BankAccountNumber,
 		Status:            domain.WithdrawalStatusPending,
+		ReviewDeadline:    &reviewDeadline,
 		CreatedAt:         time.Now(),
 		UpdatedAt:         time.Now(),
 	}
 
 	err = h.db.Transaction(func(tx *gorm.DB) error {
+		// Lock the distributor row to prevent TOCTOU balance race conditions.
+		var locked domain.Distributor
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
+			First(&locked, distributor.ID).Error; err != nil {
+			return fmt.Errorf("failed to lock distributor: %w", err)
+		}
+		if int64(locked.WithdrawableAmount*100) < req.Amount {
+			return fmt.Errorf("insufficient withdrawable balance")
+		}
+
 		// Create withdrawal record
 		if err := tx.Create(withdrawal).Error; err != nil {
 			return err
 		}
 
-		// Deduct from withdrawable balance
+		// Deduct from withdrawable balance atomically within the locked transaction.
 		if err := tx.Model(&domain.Distributor{}).
 			Where("id = ?", distributor.ID).
 			Updates(map[string]interface{}{
-				"withdrawable_amount": gorm.Expr("withdrawable_amount - ?", req.Amount),
+				"withdrawable_amount": gorm.Expr("withdrawable_amount - ?", amountYuan),
 				"updated_at":          time.Now(),
 			}).Error; err != nil {
 			return err
@@ -142,7 +157,7 @@ func (h *WithdrawalHandler) CreateWithdrawal(c *gin.Context) {
 
 	if err != nil {
 		h.logger.Error("failed to create withdrawal", zap.Error(err))
-		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Internal server error"})
+		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": err.Error()})
 		return
 	}
 

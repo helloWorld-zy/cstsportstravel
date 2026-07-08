@@ -27,12 +27,12 @@ func NewContractService(supplierRepo *repository.SupplierRepository, logger *zap
 
 // ContractTemplate represents an e-contract template.
 type ContractTemplate struct {
-	ID         int64  `json:"id"`
-	TemplateNo string `json:"template_no"`
-	Name       string `json:"name"`
+	ID           int64  `json:"id"`
+	TemplateNo   string `json:"template_no"`
+	Name         string `json:"name"`
 	SupplierType string `json:"supplier_type"` // travel_agent, scenic, hotel
-	Content    string `json:"content"`
-	Version    string `json:"version"`
+	Content      string `json:"content"`
+	Version      string `json:"version"`
 }
 
 // GenerateContract generates an e-contract PDF for an approved supplier.

@@ -117,8 +117,8 @@ func (s *FreezeService) ThawCommission(commissionID int64) error {
 			return fmt.Errorf("failed to update commission status: %w", err)
 		}
 
-		// Update distributor totals
-		if err := s.distributorRepo.UpdateCommissionTotals(commission.DistributorID); err != nil {
+		// Update distributor totals within the same transaction
+		if err := s.distributorRepo.UpdateCommissionTotalsWithTx(tx, commission.DistributorID); err != nil {
 			return fmt.Errorf("failed to update distributor totals: %w", err)
 		}
 

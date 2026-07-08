@@ -23,11 +23,11 @@ func TestRefundCalculation_StandardTiers(t *testing.T) {
 	originalAmount := int64(100000) // ¥1000.00
 
 	tests := []struct {
-		name             string
-		daysBefore       int
-		wantPercentage   float64
-		wantRefundCents  int64
-		wantDeductCents  int64
+		name            string
+		daysBefore      int
+		wantPercentage  float64
+		wantRefundCents int64
+		wantDeductCents int64
 	}{
 		{
 			name:            "120 days before → 100% refund",

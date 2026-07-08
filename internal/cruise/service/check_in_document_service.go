@@ -12,7 +12,7 @@ import (
 )
 
 const (
-	maxCheckInDocSizeBytes = 20 * 1024 * 1024 // 20MB
+	maxCheckInDocSizeBytes  = 20 * 1024 * 1024 // 20MB
 	checkInDocRetentionDays = 90
 )
 
@@ -38,8 +38,8 @@ func NewCheckInDocumentService(
 
 // UploadDocumentRequest holds the parameters for uploading a check-in document.
 type UploadDocumentRequest struct {
-	CruiseShipID int64  `json:"cruise_ship_id" binding:"required"`
-	FileURL      string `json:"file_url" binding:"required,max=500"`
+	CruiseShipID  int64  `json:"cruise_ship_id" binding:"required"`
+	FileURL       string `json:"file_url" binding:"required,max=500"`
 	FileSizeBytes int64  `json:"file_size_bytes" binding:"required,min=1"`
 }
 
@@ -76,13 +76,13 @@ func (s *CheckInDocumentService) Upload(tenantID, userID int64, req UploadDocume
 
 	// Create new document
 	doc := &model.CheckInDocument{
-		TenantID:     tenantID,
-		CruiseShipID: req.CruiseShipID,
-		FileURL:      req.FileURL,
+		TenantID:      tenantID,
+		CruiseShipID:  req.CruiseShipID,
+		FileURL:       req.FileURL,
 		FileSizeBytes: req.FileSizeBytes,
-		Version:      nextVersion,
-		IsCurrent:    true,
-		UploadedBy:   userID,
+		Version:       nextVersion,
+		IsCurrent:     true,
+		UploadedBy:    userID,
 	}
 
 	if err := s.docRepo.Create(doc); err != nil {

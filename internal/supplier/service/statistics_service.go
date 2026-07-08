@@ -42,10 +42,10 @@ type SupplierStats struct {
 
 // SalesTrend represents a data point in the sales trend chart.
 type SalesTrend struct {
-	Date     string  `json:"date"`
-	Orders   int     `json:"orders"`
-	Revenue  float64 `json:"revenue"`
-	Refunds  float64 `json:"refunds"`
+	Date    string  `json:"date"`
+	Orders  int     `json:"orders"`
+	Revenue float64 `json:"revenue"`
+	Refunds float64 `json:"refunds"`
 }
 
 // GetSupplierStats returns aggregated statistics for a supplier.

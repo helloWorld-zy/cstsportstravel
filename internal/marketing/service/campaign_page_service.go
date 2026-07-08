@@ -201,7 +201,7 @@ func (s *CampaignPageService) doPublish(ctx context.Context, page *domain.Campai
 	}
 
 	// Schedule offline task if offline_at is set
-	if page.OfflineAt != nil {
+	if page.OfflineAt != nil && s.asynqCli != nil {
 		taskPayload := map[string]interface{}{
 			"campaign_page_id": page.ID,
 			"tenant_id":        page.TenantID,

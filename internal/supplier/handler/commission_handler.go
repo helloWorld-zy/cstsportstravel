@@ -45,6 +45,12 @@ func (h *CommissionHandler) CreateRule(c *gin.Context) {
 		return
 	}
 
+	// R167: non-global scopes require a ScopeID.
+	if req.ScopeType != model.CommissionScopeGlobal && req.ScopeID == nil {
+		response.BadRequest(c, "scopeId is required for scope type "+req.ScopeType)
+		return
+	}
+
 	tenantID := middleware.GetTenantID(c)
 	operatorID := middleware.GetUserID(c)
 

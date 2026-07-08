@@ -1,6 +1,7 @@
 package handler
 
 import (
+	"fmt"
 	"net/http"
 	"time"
 
@@ -10,6 +11,7 @@ import (
 
 	"github.com/travel-booking/server/internal/marketing/domain"
 	"github.com/travel-booking/server/internal/marketing/repository"
+	"github.com/travel-booking/server/internal/shared/middleware"
 )
 
 // CouponUsageHandler handles coupon usage (validate, occupy, use, return).
@@ -39,15 +41,15 @@ func NewCouponUsageHandler(
 type ValidateCouponRequest struct {
 	ClaimID     int64   `json:"claimId" binding:"required"`
 	ProductID   int64   `json:"productId"`
-	OrderAmount float64 `json:"orderAmount" binding:"required"`
+	OrderAmount int64   `json:"orderAmount" binding:"required"`
 }
 
 // ValidateCouponResponse is the response for coupon validation.
 type ValidateCouponResponse struct {
-	Valid          bool    `json:"valid"`
-	DiscountAmount float64 `json:"discount_amount"`
-	PayableAmount  float64 `json:"payable_amount"`
-	Message        string  `json:"message,omitempty"`
+	Valid          bool   `json:"valid"`
+	DiscountAmount int64  `json:"discount_amount"`
+	PayableAmount  int64  `json:"payable_amount"`
+	Message        string `json:"message,omitempty"`
 }
 
 // ValidateCoupon handles POST /api/v2/coupons/validate
@@ -59,9 +61,18 @@ func (h *CouponUsageHandler) ValidateCoupon(c *gin.Context) {
 		return
 	}
 
-	claim, err := h.claimRepo.FindByID(req.ClaimID)
+	tenantID := middleware.GetTenantID(c)
+	userID := middleware.GetUserID(c)
+
+	claim, err := h.claimRepo.FindByID(tenantID, req.ClaimID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "Coupon claim not found"})
+		return
+	}
+
+	// Owner check: users can only validate their own claims.
+	if claim.UserID != userID {
+		c.JSON(http.StatusForbidden, gin.H{"code": 403, "message": "Forbidden: coupon claim does not belong to current user"})
 		return
 	}
 
@@ -85,7 +96,7 @@ func (h *CouponUsageHandler) ValidateCoupon(c *gin.Context) {
 		return
 	}
 
-	coupon, err := h.couponRepo.FindByID(0, claim.CouponID) // TODO: use tenant_id from context
+	coupon, err := h.couponRepo.FindByID(tenantID, claim.CouponID)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Internal server error"})
 		return
@@ -152,7 +163,21 @@ func (h *CouponUsageHandler) OccupyCoupon(c *gin.Context) {
 		return
 	}
 
-	err := h.claimRepo.OccupyClaim(req.ClaimID, req.OrderID)
+	tenantID := middleware.GetTenantID(c)
+	userID := middleware.GetUserID(c)
+
+	// Owner check: verify the claim belongs to the current user before occupying.
+	claim, err := h.claimRepo.FindByID(tenantID, req.ClaimID)
+	if err != nil {
+		c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "Coupon claim not found"})
+		return
+	}
+	if claim.UserID != userID {
+		c.JSON(http.StatusForbidden, gin.H{"code": 403, "message": "Forbidden: coupon claim does not belong to current user"})
+		return
+	}
+
+	err = h.claimRepo.OccupyClaim(tenantID, req.ClaimID, req.OrderID)
 	if err != nil {
 		h.logger.Error("failed to occupy coupon", zap.Error(err))
 		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": err.Error()})
@@ -179,19 +204,44 @@ func (h *CouponUsageHandler) UseCoupon(c *gin.Context) {
 		return
 	}
 
-	claim, err := h.claimRepo.FindByID(req.ClaimID)
+	tenantID := middleware.GetTenantID(c)
+	userID := middleware.GetUserID(c)
+
+	claim, err := h.claimRepo.FindByID(tenantID, req.ClaimID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "Coupon claim not found"})
 		return
 	}
 
+	// Owner check: users can only use their own claims.
+	if claim.UserID != userID {
+		c.JSON(http.StatusForbidden, gin.H{"code": 403, "message": "Forbidden: coupon claim does not belong to current user"})
+		return
+	}
+
 	err = h.db.Transaction(func(tx *gorm.DB) error {
-		// Mark claim as used
-		if err := h.claimRepo.UseClaim(req.ClaimID); err != nil {
-			return err
+		// Mark claim as used with tenant isolation.
+		now := time.Now()
+		result := tx.Model(&domain.CouponClaim{}).
+			Where("tenant_id = ? AND id = ? AND status = ?", tenantID, req.ClaimID, domain.ClaimStatusOccupied).
+			Updates(map[string]interface{}{
+				"status":  domain.ClaimStatusUsed,
+				"used_at": now,
+			})
+		if result.Error != nil {
+			return result.Error
 		}
-		// Increment used count on coupon
-		return h.couponRepo.IncrementUsedCount(claim.TenantID, claim.CouponID)
+		if result.RowsAffected == 0 {
+			return fmt.Errorf("coupon claim is not in occupied status")
+		}
+		// Increment used count on coupon within the same transaction.
+		result = tx.Model(&domain.Coupon{}).
+			Where("tenant_id = ? AND id = ?", claim.TenantID, claim.CouponID).
+			Update("used_count", gorm.Expr("used_count + 1"))
+		if result.Error != nil {
+			return result.Error
+		}
+		return nil
 	})
 
 	if err != nil {
@@ -220,20 +270,44 @@ func (h *CouponUsageHandler) ReturnCoupon(c *gin.Context) {
 		return
 	}
 
-	claim, err := h.claimRepo.FindByID(req.ClaimID)
+	tenantID := middleware.GetTenantID(c)
+	userID := middleware.GetUserID(c)
+
+	claim, err := h.claimRepo.FindByID(tenantID, req.ClaimID)
 	if err != nil {
 		c.JSON(http.StatusNotFound, gin.H{"code": 404, "message": "Coupon claim not found"})
 		return
 	}
 
+	// Owner check: users can only return their own claims.
+	if claim.UserID != userID {
+		c.JSON(http.StatusForbidden, gin.H{"code": 403, "message": "Forbidden: coupon claim does not belong to current user"})
+		return
+	}
+
 	err = h.db.Transaction(func(tx *gorm.DB) error {
-		// Mark claim as returned
-		if err := h.claimRepo.ReturnClaim(req.ClaimID); err != nil {
-			return err
+		// Mark claim as returned with tenant isolation.
+		now := time.Now()
+		result := tx.Model(&domain.CouponClaim{}).
+			Where("tenant_id = ? AND id = ? AND status IN ?", tenantID, req.ClaimID, []string{domain.ClaimStatusOccupied, domain.ClaimStatusUsed}).
+			Updates(map[string]interface{}{
+				"status":      domain.ClaimStatusReturned,
+				"returned_at": now,
+			})
+		if result.Error != nil {
+			return result.Error
 		}
-		// Decrement used count on coupon (if it was used)
+		if result.RowsAffected == 0 {
+			return fmt.Errorf("coupon claim is not in occupied or used status")
+		}
+		// Decrement used count on coupon (if it was used) within the same transaction.
 		if claim.IsUsed() {
-			return h.couponRepo.DecrementUsedCount(claim.TenantID, claim.CouponID)
+			result = tx.Model(&domain.Coupon{}).
+				Where("tenant_id = ? AND id = ? AND used_count > 0", claim.TenantID, claim.CouponID).
+				Update("used_count", gorm.Expr("used_count - 1"))
+			if result.Error != nil {
+				return result.Error
+			}
 		}
 		return nil
 	})
@@ -243,9 +317,6 @@ func (h *CouponUsageHandler) ReturnCoupon(c *gin.Context) {
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Failed to return coupon"})
 		return
 	}
-
-	now := time.Now()
-	_ = now // Used for returned_at timestamp in the claim
 
 	c.JSON(http.StatusOK, gin.H{
 		"code":    200,

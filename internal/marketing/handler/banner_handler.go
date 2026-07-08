@@ -173,7 +173,7 @@ func (h *BannerHandler) UpdateBanner(c *gin.Context) {
 		existing.Status = req.Status
 	}
 
-	if err := h.bannerService.Update(c.Request.Context(), existing); err != nil {
+	if err := h.bannerService.Update(c.Request.Context(), tid, existing); err != nil {
 		h.logger.Error("failed to update banner", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Failed to update banner"})
 		return

@@ -62,8 +62,8 @@ type GradeCheckResult struct {
 }
 
 // CheckGrade checks if a distributor should be upgraded or downgraded.
-func (s *GradeService) CheckGrade(distributorID int64) (*GradeCheckResult, error) {
-	distributor, err := s.distributorRepo.FindByID(0, distributorID)
+func (s *GradeService) CheckGrade(tenantID, distributorID int64) (*GradeCheckResult, error) {
+	distributor, err := s.distributorRepo.FindByID(tenantID, distributorID)
 	if err != nil {
 		return nil, fmt.Errorf("distributor not found: %w", err)
 	}
@@ -76,11 +76,19 @@ func (s *GradeService) CheckGrade(distributorID int64) (*GradeCheckResult, error
 	var totalAmount float64
 
 	err = s.db.Table("commission_detail").
-		Where("distributor_id = ? AND commission_level = 1 AND created_at >= ?", distributorID, since).
+		Where("tenant_id = ? AND distributor_id = ? AND commission_level = 1 AND created_at >= ?", tenantID, distributorID, since).
 		Select("COUNT(DISTINCT order_id), COALESCE(SUM(order_actual_amount), 0)").
 		Row().Scan(&orderCount, &totalAmount)
 	if err != nil {
 		return nil, fmt.Errorf("failed to query distributor stats: %w", err)
+	}
+
+	// R095: query real violation records for this distributor.
+	var violationCount int64
+	if err := s.db.Model(&domain.DistributorViolationRecord{}).
+		Where("tenant_id = ? AND distributor_id = ?", tenantID, distributorID).
+		Count(&violationCount).Error; err != nil {
+		return nil, fmt.Errorf("failed to query violation records: %w", err)
 	}
 
 	result := &GradeCheckResult{
@@ -88,6 +96,7 @@ func (s *GradeService) CheckGrade(distributorID int64) (*GradeCheckResult, error
 		CurrentGrade:  distributor.Grade,
 		OrderCount:    orderCount,
 		TotalAmount:   totalAmount,
+		HasViolations: violationCount > 0,
 	}
 
 	// Check upgrade conditions
@@ -110,8 +119,8 @@ func (s *GradeService) CheckGrade(distributorID int64) (*GradeCheckResult, error
 }
 
 // UpgradeToSenior upgrades a distributor to senior grade.
-func (s *GradeService) UpgradeToSenior(distributorID int64) error {
-	distributor, err := s.distributorRepo.FindByID(0, distributorID)
+func (s *GradeService) UpgradeToSenior(tenantID, distributorID int64) error {
+	distributor, err := s.distributorRepo.FindByID(tenantID, distributorID)
 	if err != nil {
 		return fmt.Errorf("distributor not found: %w", err)
 	}
@@ -138,8 +147,8 @@ func (s *GradeService) UpgradeToSenior(distributorID int64) error {
 }
 
 // DowngradeToNormal downgrades a distributor to normal grade.
-func (s *GradeService) DowngradeToNormal(distributorID int64) error {
-	distributor, err := s.distributorRepo.FindByID(0, distributorID)
+func (s *GradeService) DowngradeToNormal(tenantID, distributorID int64) error {
+	distributor, err := s.distributorRepo.FindByID(tenantID, distributorID)
 	if err != nil {
 		return fmt.Errorf("distributor not found: %w", err)
 	}
@@ -163,19 +172,19 @@ func (s *GradeService) DowngradeToNormal(distributorID int64) error {
 	return nil
 }
 
-// AutoReviewGrades automatically reviews and upgrades/downgrades distributors.
-// This should be called by an Asynq scheduled job daily.
-func (s *GradeService) AutoReviewGrades() (int, int, error) {
+// AutoReviewGrades automatically reviews and upgrades/downgrades distributors
+// for a specific tenant. This should be called by an Asynq scheduled job per tenant.
+func (s *GradeService) AutoReviewGrades(tenantID int64) (int, int, error) {
 	upgraded := 0
 	downgraded := 0
-	// Get all active distributors
-	distributors, _, err := s.distributorRepo.ListByStatus(0, domain.DistributorStatusActive, 1, 10000)
+	// Get all active distributors for the tenant
+	distributors, _, err := s.distributorRepo.ListByStatus(tenantID, domain.DistributorStatusActive, 1, 10000)
 	if err != nil {
 		return 0, 0, fmt.Errorf("failed to list distributors: %w", err)
 	}
 
 	for _, d := range distributors {
-		result, err := s.CheckGrade(d.ID)
+		result, err := s.CheckGrade(tenantID, d.ID)
 		if err != nil {
 			s.logger.Error("failed to check grade",
 				zap.Int64("distributor_id", d.ID),
@@ -185,7 +194,7 @@ func (s *GradeService) AutoReviewGrades() (int, int, error) {
 		}
 
 		if result.ShouldUpgrade {
-			if err := s.UpgradeToSenior(d.ID); err != nil {
+			if err := s.UpgradeToSenior(tenantID, d.ID); err != nil {
 				s.logger.Error("failed to upgrade distributor",
 					zap.Int64("distributor_id", d.ID),
 					zap.Error(err),
@@ -196,7 +205,7 @@ func (s *GradeService) AutoReviewGrades() (int, int, error) {
 		}
 
 		if result.ShouldDowngrade {
-			if err := s.DowngradeToNormal(d.ID); err != nil {
+			if err := s.DowngradeToNormal(tenantID, d.ID); err != nil {
 				s.logger.Error("failed to downgrade distributor",
 					zap.Int64("distributor_id", d.ID),
 					zap.Error(err),
@@ -208,6 +217,7 @@ func (s *GradeService) AutoReviewGrades() (int, int, error) {
 	}
 
 	s.logger.Info("auto grade review completed",
+		zap.Int64("tenant_id", tenantID),
 		zap.Int("upgraded", upgraded),
 		zap.Int("downgraded", downgraded),
 	)

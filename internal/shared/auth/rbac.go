@@ -253,10 +253,10 @@ func (m *RBACManager) CheckFieldPermission(userPerm *UserPermissionSet, resource
 		return nil
 	}
 
-	key := resource + "." + field + ":" + action
+	key := action + ":" + field
+	wildcardKey := action + ":*"
 	for _, perm := range userPerm.FieldPerms[resource] {
-		fullKey := resource + "." + perm.Field + ":" + string(perm.Action)
-		if fullKey == key || (perm.Field == "*" && string(perm.Action) == action) {
+		if perm == key || perm == wildcardKey {
 			return nil
 		}
 	}

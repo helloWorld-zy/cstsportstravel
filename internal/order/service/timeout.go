@@ -23,7 +23,7 @@ type TimeoutService struct {
 // OrderRepoInterface is an interface for order data access used by timeout service.
 // This avoids circular dependency with the actual repository package.
 type OrderRepoInterface interface {
-	FindByIDBasic(id int64) (*ordermodel.MainOrder, error)
+	FindByIDBasic(ctx context.Context, tenantID, id int64) (*ordermodel.MainOrder, error)
 	UpdateStatus(orderID int64, fromStatus, toStatus, operatorType string, operatorID *int64, reason string) error
 	FindExpiredPendingPayOrders(before time.Time) ([]ordermodel.MainOrder, error)
 }
@@ -46,7 +46,7 @@ func NewTimeoutService(orderRepo OrderRepoInterface, inventorySvc *productsvc.In
 func (s *TimeoutService) CancelOrderTimeoutTask(orderID int64) error {
 	ctx := context.Background()
 
-	order, err := s.orderRepo.FindByIDBasic(orderID)
+	order, err := s.orderRepo.FindByIDBasic(ctx, 0, orderID)
 	if err != nil {
 		return fmt.Errorf("find order: %w", err)
 	}

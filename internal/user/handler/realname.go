@@ -45,7 +45,7 @@ func (h *RealNameHandler) SubmitVerification(c *gin.Context) {
 		switch {
 		case errors.Is(err, service.ErrInvalidIDCard):
 			response.BadRequest(c, err.Error())
-		case errors.Is(err, service.ErrDailyLimitExceeded):
+		case errors.Is(err, service.ErrRealNameDailyLimitExceeded):
 			response.Fail(c, http.StatusTooManyRequests, response.CodeTooManyReq, err.Error())
 		default:
 			h.logger.Error("real-name verification failed", zap.Int64("user_id", userID), zap.Error(err))

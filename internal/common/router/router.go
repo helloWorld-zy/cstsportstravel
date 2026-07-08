@@ -9,9 +9,11 @@ package router
 import (
 	"fmt"
 	"net/http"
+	"os"
 	"time"
 
 	"github.com/gin-gonic/gin"
+	"github.com/hibiken/asynq"
 	"github.com/prometheus/client_golang/prometheus"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"go.uber.org/zap"
@@ -23,26 +25,40 @@ import (
 	"github.com/travel-booking/server/internal/common/auth"
 	"github.com/travel-booking/server/internal/common/cache"
 	"github.com/travel-booking/server/internal/common/config"
-	"github.com/travel-booking/server/internal/common/encrypt"
 	commonhandler "github.com/travel-booking/server/internal/common/handler"
 	"github.com/travel-booking/server/internal/common/middleware"
 	"github.com/travel-booking/server/internal/common/response"
 	"github.com/travel-booking/server/internal/common/service"
+	cruiseevent "github.com/travel-booking/server/internal/cruise/event"
 	cruisehandler "github.com/travel-booking/server/internal/cruise/handler"
+	cruisemodel "github.com/travel-booking/server/internal/cruise/model"
 	cruiserepo "github.com/travel-booking/server/internal/cruise/repository"
 	cruiseservice "github.com/travel-booking/server/internal/cruise/service"
+	cruisetask "github.com/travel-booking/server/internal/cruise/task"
+	distributionhandler "github.com/travel-booking/server/internal/distribution/handler"
+	distributionrepo "github.com/travel-booking/server/internal/distribution/repository"
+	distributionservice "github.com/travel-booking/server/internal/distribution/service"
+	distributiontask "github.com/travel-booking/server/internal/distribution/task"
 	marketingevent "github.com/travel-booking/server/internal/marketing/event"
 	marketinghandler "github.com/travel-booking/server/internal/marketing/handler"
 	marketingservice "github.com/travel-booking/server/internal/marketing/service"
+	marketingtask "github.com/travel-booking/server/internal/marketing/task"
 	orderhandler "github.com/travel-booking/server/internal/order/handler"
 	orderrepo "github.com/travel-booking/server/internal/order/repository"
 	orderservice "github.com/travel-booking/server/internal/order/service"
+	paymentgateway "github.com/travel-booking/server/internal/payment/gateway"
 	paymenthandler "github.com/travel-booking/server/internal/payment/handler"
 	paymentrepo "github.com/travel-booking/server/internal/payment/repository"
 	paymentservice "github.com/travel-booking/server/internal/payment/service"
 	producthandler "github.com/travel-booking/server/internal/product/handler"
 	productrepo "github.com/travel-booking/server/internal/product/repository"
 	productservice "github.com/travel-booking/server/internal/product/service"
+	"github.com/travel-booking/server/internal/shared/encryption"
+	sharedmw "github.com/travel-booking/server/internal/shared/middleware"
+	sharednats "github.com/travel-booking/server/internal/shared/nats"
+	supplierhandler "github.com/travel-booking/server/internal/supplier/handler"
+	suppliertask "github.com/travel-booking/server/internal/supplier/task"
+	tenanthandler "github.com/travel-booking/server/internal/tenant/handler"
 	userhandler "github.com/travel-booking/server/internal/user/handler"
 	userrepo "github.com/travel-booking/server/internal/user/repository"
 	userservice "github.com/travel-booking/server/internal/user/service"
@@ -58,6 +74,14 @@ type Router struct {
 	Logger          *zap.Logger
 	MetricsRegistry *prometheus.Registry
 	BusinessMetrics *middleware.BusinessMetrics
+
+	CabinInventoryService  *cruiseservice.CabinInventoryService
+	CheckInReminderService *cruiseservice.CheckInReminderService
+	NATSClient             *sharednats.Client
+	FunnelTracker          *marketingevent.FunnelTracker
+	asynqClient            *asynq.Client
+	asynqServer            *asynq.Server
+	asynqScheduler         *asynq.Scheduler
 }
 
 // New creates a new Router with all middleware and route groups configured.
@@ -138,9 +162,16 @@ func (r *Router) setupHealthRoutes() {
 // setupAPIRoutes registers all API v1 route groups.
 func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 	// Initialize services and handlers
-	enc, err := encrypt.NewEncryptor(r.Config.Encryption.Key)
+	enc, err := encryption.NewEncryptor(r.Config.Encryption.Key)
 	if err != nil {
 		r.Logger.Warn("encryption not configured, sensitive field operations will fail", zap.Error(err))
+	}
+
+	natsClient, err := sharednats.NewClient(sharednats.Config{URLs: r.Config.NATS.URLs})
+	if err != nil {
+		r.Logger.Warn("nats not available, cruise event publishing disabled", zap.Error(err))
+	} else {
+		r.NATSClient = natsClient
 	}
 
 	// User domain services
@@ -149,8 +180,8 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 	rnvRepo := userservice.NewRealNameVerificationRepo(r.DB)
 
 	smsSvc := userservice.NewSMSService(r.Redis.Client(), r.Config.SMS, r.Config.Server.Mode, r.Logger)
-	userSvc := userservice.NewUserService(userRepo, smsSvc, r.JWTManager, enc, r.Logger, r.Config)
-	wechatSvc := userservice.NewWechatService(userRepo, smsSvc, r.JWTManager, r.Config, r.Logger)
+	userSvc := userservice.NewUserService(userRepo, r.Redis.Client(), smsSvc, r.JWTManager, enc, r.Logger, r.Config)
+	wechatSvc := userservice.NewWechatService(userRepo, smsSvc, r.JWTManager, r.Config, enc, r.Logger)
 	realNameSvc := userservice.NewRealNameService(userRepo, rnvRepo, enc, r.Logger)
 	travellerSvc := userservice.NewTravellerService(travellerRepo, enc, r.Logger)
 
@@ -167,24 +198,23 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 	adminBannerRepo := adminrepo.NewBannerRepository(r.DB)
 	adminAuthH := adminhandler.NewAdminAuthHandler(adminUserRepo, r.JWTManager, r.Logger)
 
+	// CHK041: Initialize TOTP service early so it can be shared by RBAC and MFA middleware.
+	totpSvc := auth.NewTOTPService(r.Config.MFA.Issuer)
+
 	// RBAC service and handler (US7 - Phase 9)
-	rbacSvc := adminservice.NewRBACService(adminUserRepo, adminRoleRepo, adminPermRepo, r.Logger)
+	rbacSvc := adminservice.NewRBACService(adminUserRepo, adminRoleRepo, adminPermRepo, enc, totpSvc, r.Logger)
 	rbacH := adminhandler.NewRBACHandler(rbacSvc, r.Logger)
 
-	// Admin product management services and handler (US5 - Phase 7)
+	// Admin product management services
 	adminProdRepo := adminrepo.NewAdminProductRepository(r.DB)
-	adminProdSvc := adminservice.NewAdminProductService(adminProdRepo, r.Logger)
 	adminItinSvc := adminservice.NewItineraryService(adminProdRepo, r.Logger)
 	adminPriceSvc := adminservice.NewPriceCalendarService(adminProdRepo, r.Logger)
 	adminDeptSvc := adminservice.NewDepartureService(adminProdRepo, r.Logger)
-	adminReviewSvc := adminservice.NewReviewService(adminProdRepo, r.Logger)
-	adminProdH := adminhandler.NewAdminProductHandler(
-		adminProdSvc, adminItinSvc, adminPriceSvc, adminDeptSvc, adminReviewSvc, r.Logger,
-	)
 
 	// Admin order/refund management services and handler (US6 - Phase 8)
+	ordRepo := orderrepo.NewOrderRepository(r.DB)
 	adminOrdSvc := adminservice.NewAdminOrderService(r.DB, r.Logger)
-	adminRefundSvc := adminservice.NewAdminRefundReviewService(r.DB, r.Logger)
+	adminRefundSvc := adminservice.NewAdminRefundReviewService(r.DB, ordRepo, r.Logger)
 	adminCancelSvc := adminservice.NewCancellationRuleService(r.DB, r.Logger)
 	adminOrdH := adminhandler.NewAdminOrderHandler(adminOrdSvc, adminRefundSvc, adminCancelSvc, r.Logger)
 
@@ -199,7 +229,7 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 		BucketName:      r.Config.Upload.BucketName,
 		Region:          r.Config.Upload.Region,
 		Endpoint:        r.Config.Upload.Endpoint,
-		CDN域名:          r.Config.Upload.CDNDomain,
+		CDN域名:           r.Config.Upload.CDNDomain,
 		BasePath:        r.Config.Upload.BasePath,
 	}
 	uploadSvc := service.NewUploadService(uploadCfg, r.Logger)
@@ -220,25 +250,63 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 	inventorySvc := productservice.NewInventoryService(r.DB, r.Redis.Client(), r.Logger)
 
 	// Order domain services and handlers
-	ordRepo := orderrepo.NewOrderRepository(r.DB)
-	ordSvc := orderservice.NewOrderService(ordRepo, prodRepo, userRepo, inventorySvc, enc, r.Logger)
+	// Anti-fraud dependencies are created early so order creation can run checks.
+	distributorRepoForOrder := distributionrepo.NewDistributorRepository(r.DB)
+	clickRepoForOrder := distributionrepo.NewPromotionClickRepository(r.DB)
+	promotionLinkRepoForOrder := distributionrepo.NewPromotionLinkRepository(r.DB)
+	antiFraudSvcForOrder := distributionservice.NewAntiFraudService(distributorRepoForOrder, clickRepoForOrder, promotionLinkRepoForOrder, r.DB, r.Logger)
+
+	ordSvc := orderservice.NewOrderService(ordRepo, prodRepo, userRepo, inventorySvc, antiFraudSvcForOrder, promotionLinkRepoForOrder, enc, r.Logger)
 	ordH := orderhandler.NewOrderHandler(ordSvc, r.Logger)
 
 	// Payment domain services and handlers
 	payRepo := paymentrepo.NewPaymentRepository(r.DB)
 	alipayPaySvc := paymentservice.NewAlipayService(r.Config.Payment.Alipay, r.Logger)
 	wechatPaySvc := paymentservice.NewWechatPayService(r.Config.Payment.Wechat, r.Logger)
+	unionPayGW := paymentgateway.NewUnionPayGateway(r.Config.Payment.UnionPay, r.Logger)
 	callbackBaseURL := fmt.Sprintf("https://localhost:%d", r.Config.Server.Port)
 	paySvc := paymentservice.NewPaymentService(payRepo, ordRepo, inventorySvc, alipayPaySvc, wechatPaySvc, r.Redis.Client(), r.Logger, callbackBaseURL)
 	payH := paymenthandler.NewPaymentHandler(paySvc, alipayPaySvc, wechatPaySvc, r.Logger)
 
+	// Refund gateway dispatches Alipay/WeChat/UnionPay refund APIs (R026).
+	refundGateway := paymentgateway.NewRefundDispatcher(alipayPaySvc, wechatPaySvc, unionPayGW)
+
 	// Refund service and handler (US4)
-	refundSvc := orderservice.NewRefundService(ordRepo, payRepo, prodRepo, r.Logger)
+	refundSvc := orderservice.NewRefundService(ordRepo, payRepo, prodRepo, refundGateway, r.Logger)
 	refundH := orderhandler.NewRefundHandler(refundSvc, r.Logger)
+
+	// Partial refund service and handler (R024)
+	partialRefundSvc := paymentservice.NewPartialRefundService(ordRepo, payRepo, refundSvc, r.Logger)
+	partialRefundH := paymenthandler.NewPartialRefundHandler(partialRefundSvc, r.Logger)
+
+	// Overdue, proactive query, and reconciliation services (R031)
+	overdueSvc := paymentservice.NewOverdueService(r.Config.Deposit.GracePeriodHours, ordRepo, r.Logger)
+	proactiveQuerySvc := paymentservice.NewProactiveQueryService(payRepo, ordRepo, alipayPaySvc, wechatPaySvc, unionPayGW, r.Logger)
+	reconciliationSvc := paymentservice.NewReconciliationService(r.Logger, payRepo, paymentservice.NewUnionPayStatementProvider(r.Config.Payment.UnionPay.StatementURL, r.Logger))
+	overdueH := paymenthandler.NewOverdueHandler(overdueSvc, ordRepo, r.Logger)
+	proactiveQueryH := paymenthandler.NewProactiveQueryHandler(proactiveQuerySvc, payRepo, r.Logger)
+	reconciliationH := paymenthandler.NewReconciliationHandler(reconciliationSvc, r.Logger)
 
 	// Status transition service (US4) — registered with Asynq for periodic execution
 	statusTransSvc := orderservice.NewStatusTransitionService(ordRepo, r.DB, r.Logger)
 	_ = statusTransSvc // used by Asynq task handler
+
+	// Shared Asynq client for task enqueue and scheduled campaign tasks.
+	r.asynqClient = asynq.NewClient(asynq.RedisClientOpt{
+		Addr:     r.Config.Redis.Addr,
+		Password: r.Config.Redis.Password,
+		DB:       r.Config.Redis.DB,
+	})
+
+	// Meilisearch sync service
+	syncSvc := productservice.NewSearchSyncService(nil, r.DB, r.Logger, r.asynqClient)
+
+	// Admin product management services that need async sync
+	adminProdSvc := adminservice.NewAdminProductService(adminProdRepo, syncSvc, r.Logger)
+	adminReviewSvc := adminservice.NewReviewService(adminProdRepo, syncSvc, r.Logger)
+	adminProdH := adminhandler.NewAdminProductHandler(
+		adminProdSvc, adminItinSvc, adminPriceSvc, adminDeptSvc, adminReviewSvc, r.Logger,
+	)
 
 	v1 := r.Engine.Group("/api/v1")
 	{
@@ -276,6 +344,7 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 		// User routes (JWT required)
 		user := v1.Group("/users")
 		user.Use(middleware.AuthRequired(r.JWTManager))
+		user.Use(sharedmw.TenantContext(r.Logger))
 		user.Use(middleware.PerUserRateLimit(rateLimiter))
 		{
 			user.GET("/me", userH.GetProfile)
@@ -290,6 +359,7 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 		// Product routes (public, optional auth for personalized results)
 		product := v1.Group("/products")
 		product.Use(middleware.AuthOptional(r.JWTManager))
+		product.Use(sharedmw.TenantContext(r.Logger))
 		{
 			product.GET("", prodH.ListProducts)
 			product.GET("/search/suggest", prodH.SearchSuggest)
@@ -305,6 +375,7 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 		// Order routes (JWT required)
 		order := v1.Group("/orders")
 		order.Use(middleware.AuthRequired(r.JWTManager))
+		order.Use(sharedmw.TenantContext(r.Logger))
 		order.Use(middleware.PerUserRateLimit(rateLimiter))
 		{
 			order.POST("", ordH.CreateOrder)
@@ -327,12 +398,23 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 			// Authenticated endpoints
 			authed := payment.Group("")
 			authed.Use(middleware.AuthRequired(r.JWTManager))
+			authed.Use(sharedmw.TenantContext(r.Logger))
 			{
 				authed.POST("/create", payH.CreatePayment)
 				authed.GET("/:id/status", payH.GetPaymentStatus)
 				authed.POST("/:id/query", payH.QueryPayment)
 			}
 		}
+
+		// Partial refund routes (R024)
+		refunds := v1.Group("/refunds")
+		refunds.Use(middleware.AuthRequired(r.JWTManager))
+		refunds.Use(sharedmw.TenantContext(r.Logger))
+		refunds.Use(middleware.PerUserRateLimit(rateLimiter))
+		{
+			refunds.POST("/apply", partialRefundH.HandleApplyRefund)
+		}
+		v1.GET("/orders/:orderNo/refund-preview", middleware.AuthRequired(r.JWTManager), sharedmw.TenantContext(r.Logger), middleware.PerUserRateLimit(rateLimiter), partialRefundH.HandleRefundPreview)
 
 		// Test-only payment simulation (test mode only)
 		if r.Config.Server.Mode == "test" {
@@ -353,6 +435,7 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 	// Admin routes (JWT + RBAC required)
 	admin := v1.Group("/admin")
 	admin.Use(middleware.AuthRequired(r.JWTManager))
+	admin.Use(sharedmw.TenantContext(r.Logger))
 	admin.Use(middleware.PerUserRateLimit(rateLimiter))
 	admin.Use(middleware.AuditMiddleware(r.DB)) // CHK045: audit all admin write operations
 	{
@@ -381,9 +464,8 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 			adminProd.POST("/:id/itinerary", middleware.RBACRequired("product:update"), adminProdH.SaveItinerary)
 		}
 
-		// CHK041: Initialize MFA middleware early so it can be used by multiple route groups
-		totpSvc := auth.NewTOTPService(r.Config.MFA.Issuer)
-		mfaRequired := middleware.MFARequired(r.DB, totpSvc)
+		// CHK041: Initialize MFA middleware early so it can be used by multiple route groups.
+		mfaRequired := middleware.MFARequired(r.DB, enc, totpSvc, r.Config.MFA.DefaultDeny)
 
 		// Order management (with supplier data isolation)
 		adminOrder := admin.Group("/orders")
@@ -397,11 +479,29 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 		// Refund management
 		adminRefund := admin.Group("/refunds")
 		adminRefund.Use(middleware.RBACAny("refund:list", "refund:manage"))
+		adminRefund.Use(middleware.SupplierDataIsolation())
 		{
 			adminRefund.GET("", adminOrdH.ListRefunds)
 			adminRefund.GET("/:id", adminOrdH.GetRefundDetail)
 			adminRefund.PUT("/:id/approve", middleware.RBACRequired("refund:approve"), mfaRequired, adminOrdH.ApproveRefund)
 			adminRefund.PUT("/:id/reject", middleware.RBACRequired("refund:reject"), mfaRequired, adminOrdH.RejectRefund)
+		}
+
+		// Partial refund admin management (R024)
+		adminPartialRefund := admin.Group("/partial-refunds")
+		adminPartialRefund.Use(middleware.RBACAny("refund:list", "refund:manage"))
+		{
+			adminPartialRefund.GET("", partialRefundH.HandleAdminRefundList)
+			adminPartialRefund.PUT("/:id/approve", middleware.RBACRequired("refund:approve"), mfaRequired, partialRefundH.HandleAdminRefundApprove)
+		}
+
+		// Payment operations (R031): overdue, proactive query, reconciliation
+		adminPayments := admin.Group("/payments")
+		adminPayments.Use(middleware.RBACAny("payment:manage", "finance:manage"))
+		{
+			adminPayments.POST("/overdue/process", overdueH.ProcessOverdue)
+			adminPayments.POST("/proactive-query", proactiveQueryH.QueryPaymentStatus)
+			adminPayments.POST("/reconciliation/run", reconciliationH.RunReconciliation)
 		}
 
 		// User management (US7)
@@ -410,8 +510,8 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 		{
 			adminUser.GET("", rbacH.ListUsers)
 			adminUser.POST("", rbacH.CreateUser)
-			adminUser.PUT("/:id/status", mfaRequired, rbacH.UpdateUserStatus)  // CHK041: MFA for status changes
-			adminUser.PUT("/:id/roles", mfaRequired, rbacH.UpdateUserRoles)    // CHK041: MFA for role changes
+			adminUser.PUT("/:id/status", mfaRequired, rbacH.UpdateUserStatus) // CHK041: MFA for status changes
+			adminUser.PUT("/:id/roles", mfaRequired, rbacH.UpdateUserRoles)   // CHK041: MFA for role changes
 		}
 
 		// Role management (US7)
@@ -419,7 +519,7 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 		adminRole.Use(middleware.RBACRequired("role:manage"))
 		{
 			adminRole.GET("", rbacH.ListRoles)
-			adminRole.POST("", mfaRequired, rbacH.CreateRole)   // CHK041: MFA for role creation
+			adminRole.POST("", mfaRequired, rbacH.CreateRole)    // CHK041: MFA for role creation
 			adminRole.PUT("/:id", mfaRequired, rbacH.UpdateRole) // CHK041: MFA for role update
 			adminRole.DELETE("/:id", mfaRequired, rbacH.DeleteRole)
 		}
@@ -482,7 +582,12 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 		cruiseLineH := cruisehandler.NewCruiseLineHandler(cruiseLineSvc, r.Logger)
 		cruiseShipH := cruisehandler.NewCruiseShipHandler(cruiseShipSvc, r.Logger)
 		cabinCatH := cruisehandler.NewCabinCategoryHandler(cabinCatSvc, r.Logger)
-		cabinRoomH := cruisehandler.NewCabinRoomHandler(cabinRoomSvc, r.Logger)
+
+		var cabinEventPublisher *cruiseevent.NATSPublisher
+		if natsClient != nil {
+			cabinEventPublisher = cruiseevent.NewNATSPublisher(natsClient)
+		}
+		cabinRoomH := cruisehandler.NewCabinRoomHandler(cabinRoomSvc, cabinEventPublisher, r.Logger)
 		cruiseFacilityH := cruisehandler.NewCruiseFacilityHandler(cruiseFacilitySvc, r.Logger)
 
 		// Cruise line management
@@ -527,6 +632,7 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 			adminCabinRoom.GET("/:id", cabinRoomH.GetCabinRoom)
 			adminCabinRoom.POST("", middleware.RBACRequired("cruise:create"), cabinRoomH.CreateCabinRoom)
 			adminCabinRoom.POST("/import", middleware.RBACRequired("cruise:update"), cabinRoomH.ImportCabinRooms)
+			adminCabinRoom.POST("/:id/assign", middleware.RBACRequired("cruise:update"), cabinRoomH.AssignToOrder)
 			adminCabinRoom.GET("/export", cabinRoomH.ExportCabinRooms)
 			adminCabinRoom.DELETE("/:id", middleware.RBACRequired("cruise:manage"), cabinRoomH.DeleteCabinRoom)
 		}
@@ -548,11 +654,26 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 		portOfCallRepo := cruiserepo.NewPortOfCallRepository(r.DB)
 		cabinPriceRepo := cruiserepo.NewCabinPriceRepository(r.DB)
 		cabinInvRepo := cruiserepo.NewCabinInventoryRepository(r.DB, r.Redis.Client())
+		refundRuleRepo := cruiserepo.NewCruiseRefundRuleRepository(r.DB)
+		refundRuleSvc := cruiseservice.NewCruiseRefundRuleService(refundRuleRepo, sailingRepo, r.Logger)
+		cruiseRefundSvc := cruiseservice.NewCruiseRefundService(r.DB, refundRuleSvc, cabinInvRepo, sailingRepo, r.Logger)
 
 		// Initialize Phase 2 services
-		sailingSvc := cruiseservice.NewSailingService(sailingRepo, portOfCallRepo, cabinPriceRepo, cabinInvRepo, cruiseShipRepo, r.Logger)
+		cancellationNotifyFunc := func(tenantID, userID, orderID int64, sailing *cruisemodel.Sailing) {
+			// TODO: integrate with notification-service via NATS/event bus.
+			// This stub logs the notification so the cancellation path is exercised.
+			r.Logger.Info("notify user of sailing cancellation",
+				zap.Int64("tenant_id", tenantID),
+				zap.Int64("user_id", userID),
+				zap.Int64("order_id", orderID),
+				zap.Int64("sailing_id", sailing.ID),
+			)
+		}
+		sailingSvc := cruiseservice.NewSailingService(sailingRepo, portOfCallRepo, cabinPriceRepo, cabinInvRepo, cruiseShipRepo, ordRepo, cruiseRefundSvc, cancellationNotifyFunc, r.Logger)
 		cabinPriceSvc := cruiseservice.NewCabinPriceService(cabinPriceRepo, sailingRepo, cabinCatRepo, sailingSvc, r.Logger)
-		cabinInvSvc := cruiseservice.NewCabinInventoryService(cabinInvRepo, sailingRepo, cabinCatRepo, r.Redis.Client(), r.Logger)
+		cabinInvSvc := cruiseservice.NewCabinInventoryService(cabinInvRepo, sailingRepo, cabinCatRepo, ordRepo, r.Redis.Client(), r.Logger)
+
+		r.CabinInventoryService = cabinInvSvc
 
 		// Initialize Phase 2 handlers
 		sailingH := cruisehandler.NewSailingHandler(sailingSvc, r.Logger)
@@ -598,7 +719,7 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 			r.DB, sailingRepo, cruiseShipRepo, cabinCatRepo, cabinPriceRepo, cabinInvRepo, cruiseFacilityRepo, r.Logger,
 		)
 		cruiseBookingSvc := cruiseservice.NewCruiseBookingService(
-			r.DB, sailingRepo, cabinCatRepo, cabinPriceRepo, cabinInvRepo, r.Logger,
+			r.DB, sailingRepo, cabinCatRepo, cabinPriceRepo, cabinInvSvc, ordRepo, userRepo, paySvc, enc, r.Logger,
 		)
 		cruiseAddonSvc := cruiseservice.NewAddonService(r.DB, r.Logger)
 		cruiseSearchH := cruisehandler.NewCruiseSearchHandler(cruiseSearchSvc, cabinPriceSvc, r.Logger)
@@ -607,6 +728,7 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 		// C端邮轮搜索与浏览（公开接口，可选认证）
 		cruiseC := v1.Group("/cruise")
 		cruiseC.Use(middleware.AuthOptional(r.JWTManager))
+		cruiseC.Use(sharedmw.TenantContext(r.Logger))
 		{
 			cruiseC.GET("/search", cruiseSearchH.Search)
 			cruiseC.GET("/calendar", cruiseSearchH.GetCalendar)
@@ -619,6 +741,7 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 		// C端邮轮预订（需要登录）
 		cruiseOrder := v1.Group("/cruise/orders")
 		cruiseOrder.Use(middleware.AuthRequired(r.JWTManager))
+		cruiseOrder.Use(sharedmw.TenantContext(r.Logger))
 		cruiseOrder.Use(middleware.PerUserRateLimit(rateLimiter))
 		{
 			cruiseOrder.POST("", cruiseOrderH.CreateOrder)
@@ -632,10 +755,13 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 
 		// Initialize Phase 4 services
 		checkinDocSvc := cruiseservice.NewCheckInDocumentService(checkinDocRepo, cruiseShipRepo, r.Logger)
-		shipTicketSvc := cruiseservice.NewShipTicketService(shipTicketRepo, cruiseShipRepo, nil, r.Logger)
-		checkinReminderSvc := cruiseservice.NewCheckInReminderService(checkinReminderRepo, shipTicketRepo, sailingRepo, nil, r.Logger)
+		shipTicketStorage := cruiseservice.NewLocalTicketStorage(r.Config.Upload.BasePath)
+		shipTicketSvc := cruiseservice.NewShipTicketService(shipTicketRepo, cruiseShipRepo, shipTicketStorage, nil, r.Logger)
+		checkinReminderSvc := cruiseservice.NewCheckInReminderService(checkinReminderRepo, shipTicketRepo, sailingRepo, ordRepo, nil, r.Logger)
 		notifyTemplateSvc := cruiseservice.NewNotificationTemplateService(r.Logger)
 		_ = notifyTemplateSvc // used by event handlers
+
+		r.CheckInReminderService = checkinReminderSvc
 
 		// Initialize Phase 4 handlers
 		checkinDocH := cruisehandler.NewCheckInDocumentHandler(checkinDocSvc, r.Logger)
@@ -682,10 +808,7 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 		}
 
 		// --- Phase 5: 邮轮退改规则管理路由 ---
-		// Initialize Phase 5 repositories and services
-		refundRuleRepo := cruiserepo.NewCruiseRefundRuleRepository(r.DB)
-		refundRuleSvc := cruiseservice.NewCruiseRefundRuleService(refundRuleRepo, sailingRepo, r.Logger)
-		cruiseRefundSvc := cruiseservice.NewCruiseRefundService(r.DB, refundRuleSvc, cabinInvRepo, sailingRepo, r.Logger)
+		// Initialize Phase 5 handlers (services already created in Phase 2)
 		refundRuleH := cruisehandler.NewCruiseRefundRuleHandler(refundRuleSvc, cruiseRefundSvc, r.Logger)
 
 		// Admin: Refund rule management
@@ -717,17 +840,19 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 		// Initialize analytics services
 		salesAggregator := marketingevent.NewSalesAggregator(r.Redis.Client(), r.Logger)
 		funnelTracker := marketingevent.NewFunnelTracker(r.Redis.Client(), r.Logger)
-		_ = funnelTracker // used by NATS event handlers
+		r.FunnelTracker = funnelTracker
 
 		salesDashboardSvc := marketingservice.NewSalesDashboardService(r.DB, salesAggregator, r.Logger)
 		funnelSvc := marketingservice.NewFunnelService(r.Redis.Client(), r.Logger)
 		userAnalyticsSvc := marketingservice.NewUserAnalyticsService(r.DB, r.Logger)
 		financeReportSvc := marketingservice.NewFinanceReportService(r.DB, r.Logger)
-		reportExportSvc := marketingservice.NewReportExportService(r.DB, r.Redis.Client(), r.Logger)
+		reportExportSvc := marketingservice.NewReportExportService(r.DB, r.Redis.Client(), r.asynqClient, r.Logger)
 
 		analyticsH := marketinghandler.NewAnalyticsHandler(
 			salesDashboardSvc, funnelSvc, userAnalyticsSvc, financeReportSvc, reportExportSvc, r.Logger,
 		)
+
+		reportExportH := marketinghandler.NewReportExportHandler(reportExportSvc)
 
 		// Admin: Analytics routes
 		adminAnalytics := admin.Group("/analytics")
@@ -757,8 +882,210 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 			// Export
 			adminAnalytics.POST("/export", analyticsH.SubmitExport)
 			adminAnalytics.GET("/export/:task_id", analyticsH.GetExportStatus)
+			adminAnalytics.GET("/export/:task_id/download", reportExportH.DownloadExport)
 		}
 	}
+
+	// ─────────────────────────────────────────────────────────────────────
+	// R040/R053/R054: previously-implemented domains whose route registration
+	// functions existed but were never called from the production router,
+	// making them 100% unreachable despite complete handler/service/repository
+	// implementations.
+	// ─────────────────────────────────────────────────────────────────────
+	jwtAdapter := jwtValidatorAdapter{jwtManager: r.JWTManager}
+
+	// Supplier open platform + two-level distribution system (R040)
+	supplierhandler.RegisterSupplierRoutes(v1, r.DB, jwtAdapter, enc, r.Logger)
+	distributionhandler.RegisterDistributionRoutes(v1, r.DB, jwtAdapter, enc, r.Logger, payRepo)
+
+	// Marketing system: coupons/promotions/banners/campaign pages (R054)
+	callbackBaseURLForMarketing := fmt.Sprintf("https://localhost:%d", r.Config.Server.Port)
+	marketinghandler.RegisterMarketingRoutes(v1, r.DB, jwtAdapter, r.Logger, r.Redis.Client(), r.asynqClient, callbackBaseURLForMarketing)
+
+	// Multi-tenant management (R053)
+	tenanthandler.RegisterTenantRoutes(v1, r.DB, r.Redis.Client(), r.JWTManager, enc, r.Logger)
+
+	// ─────────────────────────────────────────────────────────────────────
+	// R041/R046: distribution commission engine + trigger, wired into the
+	// payment callback handlers below.
+	// ─────────────────────────────────────────────────────────────────────
+	distributorRepoForCommission := distributionrepo.NewDistributorRepository(r.DB)
+	commissionRepoForCommission := distributionrepo.NewCommissionRepository(r.DB)
+	commissionRuleRepo := distributionrepo.NewCommissionRuleConfigRepository(r.DB)
+	commissionSvcForTrigger := distributionservice.NewCommissionService(commissionRepoForCommission, distributorRepoForCommission, r.DB, r.Logger)
+	clickRepoForCommission := distributionrepo.NewPromotionClickRepository(r.DB)
+	promotionLinkRepoForCommission := distributionrepo.NewPromotionLinkRepository(r.DB)
+	antiFraudServiceForCommission := distributionservice.NewAntiFraudService(distributorRepoForCommission, clickRepoForCommission, promotionLinkRepoForCommission, r.DB, r.Logger)
+	commissionTriggerSvc := distributionservice.NewCommissionTriggerService(commissionSvcForTrigger, antiFraudServiceForCommission, promotionLinkRepoForCommission, commissionRuleRepo, ordRepo, prodRepo, r.Logger)
+	payH.SetCommissionTrigger(commissionTriggerSvc)
+
+	// ─────────────────────────────────────────────────────────────────────
+	// R022: UnionPay gateway + callback routes (previously never instantiated).
+	// ─────────────────────────────────────────────────────────────────────
+	unionPayNotifyH := paymenthandler.NewUnionPayNotifyHandler(unionPayGW, paySvc, r.Logger)
+	unionPayNotifyH.SetCommissionTrigger(commissionTriggerSvc)
+	v1.POST("/payments/notify/unionpay", unionPayNotifyH.HandleBackNotification)
+	v1.Any("/payments/notify/unionpay/front", unionPayNotifyH.HandleFrontNotification)
+
+	// ─────────────────────────────────────────────────────────────────────
+	// R030: outbound travel / visa service module (passport management, visa
+	// material checklist, visa progress tracking, outbound booking) — these
+	// handlers existed but no route in the production router ever reached them.
+	// ─────────────────────────────────────────────────────────────────────
+	passportRepo := orderrepo.NewPassportRepository(r.DB)
+	passportSvc := orderservice.NewPassportService(passportRepo, enc, r.Logger)
+	countryRepo := productrepo.NewCountryRepository(r.DB)
+	ocrAdapter := orderservice.NewBaiduOCRAdapter(orderservice.BaiduOCRConfig{
+		APIKey:    os.Getenv("BAIDU_OCR_API_KEY"),
+		SecretKey: os.Getenv("BAIDU_OCR_SECRET_KEY"),
+	})
+	passportH := orderhandler.NewPassportHandler(passportSvc, ocrAdapter, countryRepo, r.Logger)
+
+	visaOrderRepoForRouter := orderrepo.NewVisaOrderRepository(r.DB)
+	visaMaterialRepo := orderrepo.NewVisaMaterialRepository(r.DB)
+	visaTemplateRepo := productrepo.NewVisaMaterialTemplateRepository(r.DB)
+	visaMaterialH := orderhandler.NewVisaMaterialHandler(visaMaterialRepo, visaOrderRepoForRouter, visaTemplateRepo, r.Logger)
+	visaProgressH := orderhandler.NewVisaProgressHandler(visaOrderRepoForRouter, nil, r.Logger)
+
+	outboundBookingH := orderhandler.NewOutboundBookingHandler(ordSvc, passportSvc, visaOrderRepoForRouter, r.Logger)
+
+	outboundGroup := v1.Group("")
+	outboundGroup.Use(middleware.AuthRequired(r.JWTManager))
+	outboundGroup.Use(middleware.PerUserRateLimit(rateLimiter))
+	{
+		outboundGroup.POST("/orders/outbound", outboundBookingH.CreateOutboundBooking)
+
+		outboundGroup.POST("/passports", passportH.CreatePassport)
+		outboundGroup.GET("/passports", passportH.GetPassportList)
+		outboundGroup.POST("/passport/validate-expiry", passportH.ValidatePassportExpiry)
+		outboundGroup.POST("/passport/ocr", passportH.OCRPassport)
+
+		outboundGroup.GET("/visa-orders/:visaOrderId/materials", visaMaterialH.GetMaterialChecklist)
+		outboundGroup.GET("/visa-orders/:visaOrderId/progress", visaProgressH.GetVisaProgress)
+	}
+}
+
+// StartBackground starts Asynq workers/schedulers and NATS subscribers.
+func (r *Router) StartBackground() error {
+	if r.CabinInventoryService == nil {
+		return fmt.Errorf("cabin inventory service not initialized")
+	}
+	if r.CheckInReminderService == nil {
+		return fmt.Errorf("check-in reminder service not initialized")
+	}
+	if r.FunnelTracker == nil {
+		return fmt.Errorf("funnel tracker not initialized")
+	}
+
+	redisOpt := asynq.RedisClientOpt{
+		Addr:     r.Config.Redis.Addr,
+		Password: r.Config.Redis.Password,
+		DB:       r.Config.Redis.DB,
+	}
+
+	mux := asynq.NewServeMux()
+	cruisetask.RegisterAsynqHandlers(mux, r.CabinInventoryService, r.CheckInReminderService, r.Logger)
+
+	// R062: register marketing analytics and campaign task handlers
+	campaignSvc := marketingservice.NewCampaignPageService(r.DB, nil, r.Logger, "")
+	marketingtask.RegisterAsynqHandlers(mux, r.DB, r.Redis.Client(), campaignSvc, r.Logger)
+
+	// R062: register distribution scheduled task handlers
+	commissionRepo := distributionrepo.NewCommissionRepository(r.DB)
+	distributorRepo := distributionrepo.NewDistributorRepository(r.DB)
+	freezeSvc := distributionservice.NewFreezeService(commissionRepo, distributorRepo, r.DB, r.Logger)
+	gradeSvc := distributionservice.NewGradeService(distributorRepo, r.DB, r.Logger)
+	distributiontask.RegisterAsynqHandlers(mux, r.DB, freezeSvc, gradeSvc, r.Logger)
+
+	// R097: register supplier SLA deadline alert task handlers
+	suppliertask.RegisterAsynqHandlers(mux, r.DB, r.Logger)
+
+	server := asynq.NewServer(redisOpt, asynq.Config{Concurrency: 10})
+	r.asynqServer = server
+
+	scheduler := asynq.NewScheduler(redisOpt, &asynq.SchedulerOpts{})
+	r.asynqScheduler = scheduler
+
+	if err := cruisetask.RegisterSchedules(scheduler); err != nil {
+		return fmt.Errorf("register schedules: %w", err)
+	}
+	if err := marketingtask.RegisterSchedules(scheduler); err != nil {
+		return fmt.Errorf("register marketing schedules: %w", err)
+	}
+	if err := distributiontask.RegisterSchedules(scheduler); err != nil {
+		return fmt.Errorf("register distribution schedules: %w", err)
+	}
+	if err := suppliertask.RegisterSchedules(scheduler); err != nil {
+		return fmt.Errorf("register supplier schedules: %w", err)
+	}
+
+	go func() {
+		if err := server.Run(mux); err != nil {
+			r.Logger.Error("asynq server stopped", zap.Error(err))
+		}
+	}()
+
+	go func() {
+		if err := scheduler.Run(); err != nil {
+			r.Logger.Error("asynq scheduler stopped", zap.Error(err))
+		}
+	}()
+
+	if r.NATSClient != nil {
+		if err := cruiseevent.RegisterCabinAssignedHandler(r.NATSClient, r.CheckInReminderService, r.Logger); err != nil {
+			return fmt.Errorf("register cabin assigned handler: %w", err)
+		}
+
+		// R061: register marketing analytics and funnel tracking subscribers
+		salesAggregator := marketingevent.NewSalesAggregator(r.Redis.Client(), r.Logger)
+		if err := marketingevent.RegisterAnalyticsHandlers(r.NATSClient, salesAggregator, r.FunnelTracker, r.Logger); err != nil {
+			return fmt.Errorf("register marketing analytics handlers: %w", err)
+		}
+	}
+
+	return nil
+}
+
+// Stop gracefully stops background workers and NATS subscribers.
+func (r *Router) Stop() {
+	if r.asynqClient != nil {
+		r.asynqClient.Close()
+	}
+	if r.asynqScheduler != nil {
+		r.asynqScheduler.Shutdown()
+	}
+	if r.asynqServer != nil {
+		r.asynqServer.Stop()
+	}
+	if r.NATSClient != nil {
+		r.NATSClient.Close()
+	}
+}
+
+// jwtValidatorAdapter adapts *middleware.JWTManager (RS256, internal/common/middleware,
+// the JWT implementation actually used in production) to the
+// internal/shared/middleware.JWTValidator interface expected by
+// RegisterSupplierRoutes/RegisterDistributionRoutes/RegisterMarketingRoutes
+// (R040/R054). Those Register* functions were written against the shared
+// middleware package's AuthRequired/TenantIsolation helpers, which read
+// claims from Gin context keys ("user_id"/"user_type"/"tenant_id") that are
+// byte-for-byte identical to the ones internal/common/middleware uses, so
+// handlers downstream of either middleware package interoperate correctly.
+type jwtValidatorAdapter struct {
+	jwtManager *middleware.JWTManager
+}
+
+// ValidateToken implements internal/shared/middleware.JWTValidator.
+func (a jwtValidatorAdapter) ValidateToken(token string) (map[string]interface{}, error) {
+	claims, err := a.jwtManager.ValidateToken(token)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]interface{}{
+		"user_id":   float64(claims.UserID),
+		"user_type": claims.UserType,
+		"tenant_id": float64(claims.TenantID),
+	}, nil
 }
 
 // placeholder returns a handler that returns a "not implemented" response.

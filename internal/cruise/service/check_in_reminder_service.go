@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -8,7 +9,6 @@ import (
 	"go.uber.org/zap"
 
 	"github.com/travel-booking/server/internal/cruise/model"
-	"github.com/travel-booking/server/internal/cruise/repository"
 )
 
 // SailingInfo holds minimal sailing data needed for reminder scheduling.
@@ -23,6 +23,30 @@ type SailingQuerier interface {
 	FindByID(tenantID, id int64) (*model.Sailing, error)
 }
 
+// OrderCheckInQuerier provides order-level check-in completion status.
+type OrderCheckInQuerier interface {
+	IsCheckInCompleted(ctx context.Context, tenantID, orderID int64) (bool, error)
+}
+
+// TicketDownloadChecker provides ticket download status for reminder skip logic.
+type TicketDownloadChecker interface {
+	HasDownloadedTicket(tenantID, orderID int64) (bool, error)
+}
+
+// ReminderRepository provides the operations required by CheckInReminderService.
+type ReminderRepository interface {
+	Create(reminder *model.CheckInReminder) error
+	CreateBatch(reminders []model.CheckInReminder) error
+	FindByID(tenantID, id int64) (*model.CheckInReminder, error)
+	FindPendingByOrderAndType(tenantID, orderID int64, reminderType model.CheckInReminderType) (*model.CheckInReminder, error)
+	ListByOrder(tenantID, orderID int64) ([]model.CheckInReminder, error)
+	ListPendingScheduledBefore(tenantID int64, before time.Time, limit int) ([]model.CheckInReminder, error)
+	MarkAsSent(tenantID, id int64) error
+	MarkAsSkipped(tenantID, id int64, reason model.CheckInReminderSkipReason) error
+	MarkAsFailed(tenantID, id int64) error
+	ListBySailing(tenantID, sailingID int64, page, pageSize int) ([]model.CheckInReminder, int64, error)
+}
+
 // CheckInReminderService provides business logic for check-in reminder management.
 // Three reminder nodes:
 //  1. Instant: sent immediately after cabin assignment (via NATS cabin.assigned event)
@@ -32,18 +56,20 @@ type SailingQuerier interface {
 // Skip logic: if the passenger has already downloaded their ticket or marked
 // check-in as completed, subsequent reminders are automatically skipped.
 type CheckInReminderService struct {
-	reminderRepo *repository.CheckInReminderRepository
-	ticketRepo   *repository.ShipTicketRepository
-	sailingRepo  *repository.SailingRepository
+	reminderRepo ReminderRepository
+	ticketRepo   TicketDownloadChecker
+	sailingRepo  SailingQuerier
+	orderRepo    OrderCheckInQuerier
 	notifyFunc   func(tenantID, orderID int64, reminderType model.CheckInReminderType, data map[string]string) error
 	logger       *zap.Logger
 }
 
 // NewCheckInReminderService creates a new CheckInReminderService.
 func NewCheckInReminderService(
-	reminderRepo *repository.CheckInReminderRepository,
-	ticketRepo *repository.ShipTicketRepository,
-	sailingRepo *repository.SailingRepository,
+	reminderRepo ReminderRepository,
+	ticketRepo TicketDownloadChecker,
+	sailingRepo SailingQuerier,
+	orderRepo OrderCheckInQuerier,
 	notifyFunc func(tenantID, orderID int64, reminderType model.CheckInReminderType, data map[string]string) error,
 	logger *zap.Logger,
 ) *CheckInReminderService {
@@ -51,6 +77,7 @@ func NewCheckInReminderService(
 		reminderRepo: reminderRepo,
 		ticketRepo:   ticketRepo,
 		sailingRepo:  sailingRepo,
+		orderRepo:    orderRepo,
 		notifyFunc:   notifyFunc,
 		logger:       logger,
 	}
@@ -152,6 +179,26 @@ func (s *CheckInReminderService) SendReminder(tenantID, reminderID int64) error 
 		return nil
 	}
 
+	// Skip logic: check if check-in has been marked as completed
+	if s.orderRepo != nil {
+		checkInCompleted, err := s.orderRepo.IsCheckInCompleted(context.Background(), tenantID, reminder.OrderID)
+		if err != nil {
+			s.logger.Error("failed to check check-in completion status", zap.Error(err))
+			return err
+		}
+		if checkInCompleted {
+			reason := model.SkipReasonCheckinCompleted
+			if err := s.reminderRepo.MarkAsSkipped(tenantID, reminderID, reason); err != nil {
+				return err
+			}
+			s.logger.Info("reminder skipped: check-in already completed",
+				zap.Int64("reminder_id", reminderID),
+				zap.Int64("order_id", reminder.OrderID),
+			)
+			return nil
+		}
+	}
+
 	// Build notification data
 	data := map[string]string{
 		"reminder_type": string(reminder.ReminderType),
@@ -193,7 +240,11 @@ func (s *CheckInReminderService) ProcessPendingReminders(tenantID int64, before 
 	sent := 0
 	failed := 0
 	for _, r := range reminders {
-		if err := s.SendReminder(tenantID, r.ID); err != nil {
+		tid := r.TenantID
+		if tenantID != 0 {
+			tid = tenantID
+		}
+		if err := s.SendReminder(tid, r.ID); err != nil {
 			failed++
 			s.logger.Error("failed to process reminder",
 				zap.Int64("reminder_id", r.ID),

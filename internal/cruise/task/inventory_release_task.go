@@ -5,6 +5,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/hibiken/asynq"
 	"go.uber.org/zap"
 
 	"github.com/travel-booking/server/internal/cruise/service"
@@ -30,6 +31,11 @@ func NewInventoryReleaseTask(svc *service.CabinInventoryService, logger *zap.Log
 func (t *InventoryReleaseTask) Handle(ctx context.Context) error {
 	t.logger.Debug("processing expired inventory reservations")
 	return t.svc.ProcessExpiredReservations(ctx)
+}
+
+// HandleAsynq adapts Handle to the asynq handler signature.
+func (t *InventoryReleaseTask) HandleAsynq(ctx context.Context, _ *asynq.Task) error {
+	return t.Handle(ctx)
 }
 
 // RunInventoryReleaseLoop runs the inventory release task in a loop.

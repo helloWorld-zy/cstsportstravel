@@ -1,0 +1,6 @@
+DROP TABLE IF EXISTS promotion_click CASCADE;
+DROP TABLE IF EXISTS withdrawal_record CASCADE;
+DROP TABLE IF EXISTS commission_detail CASCADE;
+DROP TABLE IF EXISTS promotion_link CASCADE;
+DROP TABLE IF EXISTS distributor_relation CASCADE;
+DROP TABLE IF EXISTS distributor CASCADE;

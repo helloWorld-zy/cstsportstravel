@@ -136,61 +136,61 @@ func TestCoupon_HasStock(t *testing.T) {
 }
 
 func TestCoupon_CalculateDiscount(t *testing.T) {
-	// Full reduction: 500 order, min 200, discount 50
+	// Full reduction: 50000 order, min 20000, discount 5000
 	c := &Coupon{
-		CouponType:      CouponTypeFullReduction,
-		DiscountAmount:  50,
-		MinConsumption:  200,
+		CouponType:     CouponTypeFullReduction,
+		DiscountAmount: 5000,
+		MinConsumption: 20000,
 	}
-	amount, err := c.CalculateDiscount(500)
+	amount, err := c.CalculateDiscount(50000)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if amount != 50 {
-		t.Errorf("Expected discount 50, got %f", amount)
+	if amount != 5000 {
+		t.Errorf("Expected discount 5000, got %d", amount)
 	}
 
 	// Below minimum consumption
-	_, err = c.CalculateDiscount(100)
+	_, err = c.CalculateDiscount(10000)
 	if err == nil {
 		t.Error("Expected error when order amount below minimum consumption")
 	}
 
-	// Discount: 1000 order, 20% off, cap 100
+	// Discount: 100000 order, 20% off, cap 10000
 	c2 := &Coupon{
 		CouponType:     CouponTypeDiscount,
 		DiscountRate:   20,
-		DiscountCap:    100,
+		DiscountCap:    10000,
 		MinConsumption: 0,
 	}
-	amount, err = c2.CalculateDiscount(1000)
+	amount, err = c2.CalculateDiscount(100000)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if amount != 100 { // 200 but capped at 100
-		t.Errorf("Expected discount 100 (capped), got %f", amount)
+	if amount != 10000 { // 20000 but capped at 10000
+		t.Errorf("Expected discount 10000 (capped), got %d", amount)
 	}
 
-	// Discount: 200 order, 20% off, cap 100
-	amount, err = c2.CalculateDiscount(200)
+	// Discount: 20000 order, 20% off, cap 10000
+	amount, err = c2.CalculateDiscount(20000)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if amount != 40 { // 40, below cap
-		t.Errorf("Expected discount 40, got %f", amount)
+	if amount != 4000 { // 4000, below cap
+		t.Errorf("Expected discount 4000, got %d", amount)
 	}
 
 	// Cash: no threshold, fixed amount
 	c3 := &Coupon{
 		CouponType:     CouponTypeCash,
-		DiscountAmount: 30,
+		DiscountAmount: 3000,
 	}
-	amount, err = c3.CalculateDiscount(100)
+	amount, err = c3.CalculateDiscount(10000)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if amount != 30 {
-		t.Errorf("Expected discount 30, got %f", amount)
+	if amount != 3000 {
+		t.Errorf("Expected discount 3000, got %d", amount)
 	}
 }
 

@@ -10,19 +10,35 @@ import (
 
 	adminrepo "github.com/travel-booking/server/internal/admin/repository"
 	productmodel "github.com/travel-booking/server/internal/product/model"
+	productservice "github.com/travel-booking/server/internal/product/service"
 )
 
 // ReviewService provides business logic for product review workflow.
 type ReviewService struct {
 	productRepo *adminrepo.AdminProductRepository
+	syncSvc     *productservice.SearchSyncService
 	logger      *zap.Logger
 }
 
 // NewReviewService creates a new ReviewService.
-func NewReviewService(productRepo *adminrepo.AdminProductRepository, logger *zap.Logger) *ReviewService {
+func NewReviewService(productRepo *adminrepo.AdminProductRepository, syncSvc *productservice.SearchSyncService, logger *zap.Logger) *ReviewService {
 	return &ReviewService{
 		productRepo: productRepo,
+		syncSvc:     syncSvc,
 		logger:      logger,
+	}
+}
+
+func (s *ReviewService) enqueueSync(product *productmodel.Product) {
+	if product == nil || s.syncSvc == nil {
+		return
+	}
+	if err := s.syncSvc.EnqueueSyncProduct(product.TenantID, product.ID); err != nil {
+		s.logger.Warn("failed to enqueue product Meilisearch sync",
+			zap.Int64("product_id", product.ID),
+			zap.Int64("tenant_id", product.TenantID),
+			zap.Error(err),
+		)
 	}
 }
 
@@ -165,6 +181,8 @@ func (s *ReviewService) ApproveReview(productID int64, operatorID int64, note st
 		return nil, fmt.Errorf("approve product: %w", err)
 	}
 
+	s.enqueueSync(product)
+
 	s.logger.Info("product review approved",
 		zap.Int64("product_id", productID),
 		zap.Int64("operator_id", operatorID),
@@ -200,6 +218,8 @@ func (s *ReviewService) RejectReview(productID int64, operatorID int64, reason s
 		return nil, fmt.Errorf("reject product: %w", err)
 	}
 
+	s.enqueueSync(product)
+
 	s.logger.Info("product review rejected",
 		zap.Int64("product_id", productID),
 		zap.Int64("operator_id", operatorID),
@@ -230,6 +250,8 @@ func (s *ReviewService) RejectChangeReview(productID int64, operatorID int64, re
 	if err := s.productRepo.UpdateStatus(productID, productmodel.ProductStatusApproved, reason); err != nil {
 		return nil, fmt.Errorf("reject change review: %w", err)
 	}
+
+	s.enqueueSync(product)
 
 	s.logger.Info("product change review rejected",
 		zap.Int64("product_id", productID),

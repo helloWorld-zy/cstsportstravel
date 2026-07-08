@@ -12,6 +12,10 @@ server:
 database:
   host: localhost
   port: 5432
+  # SECURITY (R001): Use a non-superuser account for the application. PostgreSQL
+  # superusers bypass RLS (BYPASSRLS), so RLS policies will not enforce tenant
+  # isolation if `user` is a superuser. Create a dedicated role with only the
+  # required privileges and NOBYPASSRLS for multi-tenant enforcement.
   user: postgres
   password: ""
   dbname: travel_booking
@@ -71,8 +75,13 @@ encryption:
 
 mfa:
   issuer: TravelBooking
+  default_deny: true  # reject sensitive admin ops when MFA not enrolled
 
 signing:
   secret: ""  # HMAC-SHA256 signing secret; set via TRAVEL_SIGNING_SECRET env var
   tolerance: 5  # timestamp tolerance in minutes
   nonce_ttl: 5   # nonce dedup TTL in minutes
+
+nats:
+  urls:
+    - nats://localhost:4222

@@ -7,39 +7,25 @@
 package handler
 
 import (
-	"net/http"
+	"context"
+	"errors"
+	"strconv"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
-	paymentmodel "github.com/travel-booking/server/internal/payment/model"
+	"github.com/travel-booking/server/internal/common/middleware"
+	"github.com/travel-booking/server/internal/common/response"
+	paymentservice "github.com/travel-booking/server/internal/payment/service"
 )
 
 // PartialRefundService defines the interface for partial refund operations.
 type PartialRefundService interface {
-	CreatePartialRefund(orderID int64, amount int64, reason, reasonCategory string, attachments []string) (*PartialRefundResult, error)
-	GetRefundPreview(orderID int64) (*RefundPreview, error)
-}
-
-// PartialRefundResult holds the result of a partial refund.
-type PartialRefundResult struct {
-	RefundID        int64  `json:"refund_id"`
-	RefundNo        string `json:"refund_no"`
-	RefundAmount    int64  `json:"refund_amount"`
-	TotalPaid       int64  `json:"total_paid"`
-	TotalRefunded   int64  `json:"total_refunded"`
-	RemainingPaid   int64  `json:"remaining_paid"`
-	ApprovalLevel   string `json:"approval_level"`
-	Status          string `json:"status"`
-}
-
-// RefundPreview holds the preview of a refund calculation.
-type RefundPreview struct {
-	OrderID         int64   `json:"order_id"`
-	TotalPaid       int64   `json:"total_paid"`
-	AlreadyRefunded int64   `json:"already_refunded"`
-	MaxRefundable   int64   `json:"max_refundable"`
-	RefundRules     string  `json:"refund_rules"`
+	CreatePartialRefund(ctx context.Context, tenantID, userID int64, orderNo string, amount int64, reason, reasonCategory string, attachments []string) (*paymentservice.PartialRefundResult, error)
+	GetRefundPreview(ctx context.Context, tenantID, userID int64, orderNo string) (*paymentservice.RefundPreview, error)
+	ListRefunds(ctx context.Context, status string, page, pageSize int) ([]paymentservice.PartialRefundListItem, int64, error)
+	ApproveRefund(ctx context.Context, refundID, operatorID int64, note string) error
+	RejectRefund(ctx context.Context, refundID, operatorID int64, reason string) error
 }
 
 // PartialRefundHandler handles partial refund HTTP requests.
@@ -65,94 +51,100 @@ type ApplyRefundInput struct {
 	Attachments    []string `json:"attachments"`
 }
 
-// HandleApplyRefund handles POST /api/v2/refunds/apply.
+// HandleApplyRefund handles POST /api/v1/refunds/apply.
 func (h *PartialRefundHandler) HandleApplyRefund(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+	if userID == 0 {
+		response.Unauthorized(c, "authentication required")
+		return
+	}
+
 	var input ApplyRefundInput
 	if err := c.ShouldBindJSON(&input); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "invalid input: " + err.Error()})
+		response.BadRequest(c, "invalid input: "+err.Error())
 		return
 	}
 
-	// Get order ID from order number (would be looked up in production)
-	// For now, use the order number as-is
-	h.logger.Info("partial refund application received",
-		zap.String("order_no", input.OrderNo),
-		zap.Int64("amount", input.RefundAmount),
-		zap.String("reason", input.Reason),
-	)
-
-	// Validate reason category
 	validCategories := map[string]bool{
-		"user_request":     true,
-		"visa_rejected":    true,
-		"force_majeure":    true,
-		"supplier_issue":   true,
+		"user_request":   true,
+		"visa_rejected":  true,
+		"force_majeure":  true,
+		"supplier_issue": true,
 	}
 	if input.ReasonCategory != "" && !validCategories[input.ReasonCategory] {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "invalid reason category"})
+		response.BadRequest(c, "invalid reason category")
 		return
 	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"code":    200,
-		"message": "refund application submitted",
-		"data": gin.H{
-			"order_no":     input.OrderNo,
-			"refund_amount": input.RefundAmount,
-			"status":       paymentmodel.RefundStatusPending,
-		},
-	})
+	result, err := h.svc.CreatePartialRefund(c.Request.Context(), middleware.GetTenantID(c), userID, input.OrderNo, input.RefundAmount, input.Reason, input.ReasonCategory, input.Attachments)
+	if err != nil {
+		h.handleError(c, err)
+		return
+	}
+
+	response.OK(c, result)
 }
 
-// HandleRefundPreview handles GET /api/v2/orders/{orderNo}/refund-preview.
+// HandleRefundPreview handles GET /api/v1/orders/{orderNo}/refund-preview.
 func (h *PartialRefundHandler) HandleRefundPreview(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+	if userID == 0 {
+		response.Unauthorized(c, "authentication required")
+		return
+	}
+
 	orderNo := c.Param("orderNo")
 	if orderNo == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "order number required"})
+		response.BadRequest(c, "order number required")
 		return
 	}
 
-	// In production, look up order and calculate preview
-	c.JSON(http.StatusOK, gin.H{
-		"code":    200,
-		"message": "success",
-		"data": gin.H{
-			"order_id":       0,
-			"total_paid":     0,
-			"already_refunded": 0,
-			"max_refundable": 0,
-		},
-	})
+	preview, err := h.svc.GetRefundPreview(c.Request.Context(), middleware.GetTenantID(c), userID, orderNo)
+	if err != nil {
+		h.handleError(c, err)
+		return
+	}
+
+	response.OK(c, preview)
 }
 
-// HandleAdminRefundList handles GET /api/v2/admin/refunds.
+// HandleAdminRefundList handles GET /api/v1/admin/partial-refunds.
 func (h *PartialRefundHandler) HandleAdminRefundList(c *gin.Context) {
 	status := c.Query("status")
-	page := c.DefaultQuery("page", "1")
-	pageSize := c.DefaultQuery("pageSize", "20")
+	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
+	if page < 1 {
+		page = 1
+	}
+	pageSize, _ := strconv.Atoi(c.DefaultQuery("pageSize", "20"))
+	if pageSize < 1 {
+		pageSize = 20
+	}
 
-	h.logger.Info("admin refund list queried",
-		zap.String("status", status),
-		zap.String("page", page),
-		zap.String("page_size", pageSize),
-	)
+	items, total, err := h.svc.ListRefunds(c.Request.Context(), status, page, pageSize)
+	if err != nil {
+		h.logger.Error("failed to list refunds", zap.Error(err))
+		response.ServerError(c, "failed to list refunds")
+		return
+	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"code":    200,
-		"message": "success",
-		"data": gin.H{
-			"items": []interface{}{},
-			"total": 0,
-		},
+	response.OK(c, gin.H{
+		"items": items,
+		"total": total,
 	})
 }
 
-// HandleAdminRefundApprove handles POST /api/v2/admin/refunds/{id}/approve.
-// FR-166: Supports approve/reject with optional amount adjustment.
+// HandleAdminRefundApprove handles POST /api/v1/admin/partial-refunds/{id}/approve.
 func (h *PartialRefundHandler) HandleAdminRefundApprove(c *gin.Context) {
-	id := c.Param("id")
-	if id == "" {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "refund id required"})
+	idStr := c.Param("id")
+	id, err := strconv.ParseInt(idStr, 10, 64)
+	if err != nil || id <= 0 {
+		response.BadRequest(c, "refund id required")
+		return
+	}
+
+	operatorID := middleware.GetUserID(c)
+	if operatorID == 0 {
+		response.Unauthorized(c, "authentication required")
 		return
 	}
 
@@ -162,17 +154,49 @@ func (h *PartialRefundHandler) HandleAdminRefundApprove(c *gin.Context) {
 		Reason         string  `json:"reason"`
 	}
 	if err := c.ShouldBindJSON(&input); err != nil {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "invalid input: " + err.Error()})
+		response.BadRequest(c, "invalid input: "+err.Error())
 		return
 	}
 
-	h.logger.Info("admin refund approval",
-		zap.String("refund_id", id),
-		zap.String("action", input.Action),
-	)
+	// Adjusted amounts are currently accepted but not applied to keep the refund
+	// flow idempotent and avoid bypassing cumulative limit checks. Log for audit.
+	if input.AdjustedAmount > 0 {
+		h.logger.Info("admin refund approval ignored adjusted amount",
+			zap.Int64("refund_id", id),
+			zap.Float64("adjusted_amount", input.AdjustedAmount),
+		)
+	}
 
-	c.JSON(http.StatusOK, gin.H{
-		"code":    200,
-		"message": "refund " + input.Action + " processed",
-	})
+	switch input.Action {
+	case "approve":
+		if err := h.svc.ApproveRefund(c.Request.Context(), id, operatorID, input.Reason); err != nil {
+			h.handleError(c, err)
+			return
+		}
+		response.OKMessage(c, "refund approved")
+	case "reject":
+		if err := h.svc.RejectRefund(c.Request.Context(), id, operatorID, input.Reason); err != nil {
+			h.handleError(c, err)
+			return
+		}
+		response.OKMessage(c, "refund rejected")
+	}
+}
+
+// handleError maps partial refund service errors to HTTP responses.
+func (h *PartialRefundHandler) handleError(c *gin.Context, err error) {
+	switch {
+	case errors.Is(err, paymentservice.ErrPartialRefundOrderNotFound):
+		response.NotFound(c, "order not found")
+	case errors.Is(err, paymentservice.ErrPartialRefundNotAllowed):
+		response.BadRequest(c, "order is not eligible for refund")
+	case errors.Is(err, paymentservice.ErrPartialRefundAmountInvalid),
+		errors.Is(err, paymentservice.ErrPartialRefundLimitExceeded):
+		response.BadRequest(c, err.Error())
+	case errors.Is(err, paymentservice.ErrPartialRefundInProgress):
+		response.Conflict(c, "a refund is already in progress")
+	default:
+		h.logger.Error("partial refund operation failed", zap.Error(err))
+		response.ServerError(c, "refund operation failed")
+	}
 }

@@ -226,12 +226,12 @@ func TestCheckPasswordExpiry(t *testing.T) {
 }
 
 func TestHashPasswordPolicy(t *testing.T) {
-	hash := hashPassword("TestPassword123!")
+	hash := HashPassword("TestPassword123!")
 	if hash == "" {
-		t.Fatal("hashPassword returned empty string")
+		t.Fatal("HashPassword returned empty string")
 	}
 	if hash == "TestPassword123!" {
-		t.Fatal("hashPassword returned plaintext")
+		t.Fatal("HashPassword returned plaintext")
 	}
 	// Verify the hash format
 	if !containsSubstring(hash, "$argon2id$") {

@@ -99,7 +99,7 @@ func (r *AdminUserRepository) Update(user *model.AdminUser) error {
 func (r *AdminUserRepository) UpdatePassword(userID int64, passwordHash string) error {
 	return r.db.Model(&model.AdminUser{}).Where("id = ?", userID).
 		Updates(map[string]interface{}{
-			"password_hash":       passwordHash,
+			"password_hash":        passwordHash,
 			"must_change_password": false,
 		}).Error
 }
@@ -110,10 +110,28 @@ func (r *AdminUserRepository) UpdateStatus(userID int64, status string) error {
 		Update("status", status).Error
 }
 
-// UpdateTOTPSecret stores the encrypted TOTP secret for MFA enrollment.
+// UpdateTOTPSecret stores the encrypted TOTP secret for MFA enrollment and
+// resets the MFA enabled flag until the user completes verification.
 func (r *AdminUserRepository) UpdateTOTPSecret(userID int64, encryptedSecret string) error {
 	return r.db.Model(&model.AdminUser{}).Where("id = ?", userID).
-		Update("totp_secret", encryptedSecret).Error
+		Updates(map[string]interface{}{
+			"totp_secret":     encryptedSecret,
+			"mfa_enabled":     false,
+			"mfa_verified_at": nil,
+		}).Error
+}
+
+// UpdateMFAStatus sets the MFA enabled flag and verification timestamp.
+func (r *AdminUserRepository) UpdateMFAStatus(userID int64, enabled bool, verifiedAt *time.Time) error {
+	updates := map[string]interface{}{
+		"mfa_enabled": enabled,
+	}
+	if verifiedAt != nil {
+		updates["mfa_verified_at"] = verifiedAt
+	} else {
+		updates["mfa_verified_at"] = nil
+	}
+	return r.db.Model(&model.AdminUser{}).Where("id = ?", userID).Updates(updates).Error
 }
 
 // AssignRoles replaces the user's roles with the given set.

@@ -2,6 +2,7 @@
 package service
 
 import (
+	"context"
 	"time"
 
 	"go.uber.org/zap"
@@ -31,27 +32,28 @@ func NewActivityEngine(
 	}
 }
 
-// DiscountResult represents the result of activity discount calculation.
+// DiscountResult represents the result of activity discount calculation. All
+// monetary amounts are in integer cents.
 type DiscountResult struct {
-	ActivityID     int64   `json:"activity_id"`
-	ActivityName   string  `json:"activity_name"`
-	ActivityType   string  `json:"activity_type"`
-	DiscountAmount float64 `json:"discount_amount"`
-	FlashPrice     float64 `json:"flash_price,omitempty"`     // For flash sale
-	Message        string  `json:"message"`
+	ActivityID     int64  `json:"activity_id"`
+	ActivityName   string `json:"activity_name"`
+	ActivityType   string `json:"activity_type"`
+	DiscountAmount int64  `json:"discount_amount"`
+	FlashPrice     int64  `json:"flash_price,omitempty"`     // For flash sale
+	Message        string `json:"message"`
 }
 
 // CalculateFlashSaleDiscount calculates the discount for a flash sale activity.
 func (e *ActivityEngine) CalculateFlashSaleDiscount(
 	activity *domain.PromotionActivity,
-	originalPrice float64,
+	originalPriceCents int64,
 ) (*DiscountResult, error) {
 	rule, err := activity.ParseFlashSaleRule()
 	if err != nil {
 		return nil, err
 	}
 
-	discount := originalPrice - rule.FlashPrice
+	discount := originalPriceCents - rule.FlashPriceCents
 	if discount < 0 {
 		discount = 0
 	}
@@ -61,7 +63,7 @@ func (e *ActivityEngine) CalculateFlashSaleDiscount(
 		ActivityName:   activity.ActivityName,
 		ActivityType:   activity.ActivityType,
 		DiscountAmount: discount,
-		FlashPrice:     rule.FlashPrice,
+		FlashPrice:     rule.FlashPriceCents,
 		Message:        "Flash sale discount applied",
 	}, nil
 }
@@ -69,7 +71,7 @@ func (e *ActivityEngine) CalculateFlashSaleDiscount(
 // CalculateFullReductionDiscount calculates the discount for a full-reduction activity.
 func (e *ActivityEngine) CalculateFullReductionDiscount(
 	activity *domain.PromotionActivity,
-	orderAmount float64,
+	orderAmountCents int64,
 ) (*DiscountResult, error) {
 	rule, err := activity.ParseFullReductionRule()
 	if err != nil {
@@ -77,10 +79,10 @@ func (e *ActivityEngine) CalculateFullReductionDiscount(
 	}
 
 	// Find the best applicable tier (highest discount for the order amount)
-	var bestDiscount float64
+	var bestDiscount int64
 	for _, tier := range rule.Tiers {
-		if orderAmount >= tier.Threshold && tier.Discount > bestDiscount {
-			bestDiscount = tier.Discount
+		if orderAmountCents >= tier.ThresholdCents && tier.DiscountCents > bestDiscount {
+			bestDiscount = tier.DiscountCents
 		}
 	}
 
@@ -105,7 +107,7 @@ func (e *ActivityEngine) CalculateFullReductionDiscount(
 // CalculateEarlyBirdDiscount calculates the discount for an early-bird activity.
 func (e *ActivityEngine) CalculateEarlyBirdDiscount(
 	activity *domain.PromotionActivity,
-	orderAmount float64,
+	orderAmountCents int64,
 	departureDate time.Time,
 ) (*DiscountResult, error) {
 	rule, err := activity.ParseEarlyBirdRule()
@@ -126,7 +128,7 @@ func (e *ActivityEngine) CalculateEarlyBirdDiscount(
 	}
 
 	// Find the best matching tier (most days before departure that applies)
-	var bestRate float64
+	var bestRate int64
 	var bestDays int
 	for _, tier := range rule.Tiers {
 		if daysBefore >= tier.DaysBeforeDeparture && tier.DaysBeforeDeparture > bestDays {
@@ -144,7 +146,7 @@ func (e *ActivityEngine) CalculateEarlyBirdDiscount(
 		}, nil
 	}
 
-	discount := orderAmount * (100 - bestRate) / 100
+	discount := orderAmountCents * (100 - bestRate) / 100
 
 	return &DiscountResult{
 		ActivityID:     activity.ID,
@@ -158,7 +160,7 @@ func (e *ActivityEngine) CalculateEarlyBirdDiscount(
 // CalculateBestDiscount finds the best discount across all active activities for a product.
 func (e *ActivityEngine) CalculateBestDiscount(
 	tenantID, productID int64,
-	orderAmount float64,
+	orderAmountCents int64,
 	departureDate *time.Time,
 ) (*DiscountResult, error) {
 	now := time.Now()
@@ -173,12 +175,12 @@ func (e *ActivityEngine) CalculateBestDiscount(
 
 		switch activity.ActivityType {
 		case domain.ActivityTypeFlashSale:
-			result, err = e.CalculateFlashSaleDiscount(&activity, orderAmount)
+			result, err = e.CalculateFlashSaleDiscount(&activity, orderAmountCents)
 		case domain.ActivityTypeFullReduction:
-			result, err = e.CalculateFullReductionDiscount(&activity, orderAmount)
+			result, err = e.CalculateFullReductionDiscount(&activity, orderAmountCents)
 		case domain.ActivityTypeEarlyBird:
 			if departureDate != nil {
-				result, err = e.CalculateEarlyBirdDiscount(&activity, orderAmount, *departureDate)
+				result, err = e.CalculateEarlyBirdDiscount(&activity, orderAmountCents, *departureDate)
 			}
 		}
 
@@ -197,4 +199,24 @@ func (e *ActivityEngine) CalculateBestDiscount(
 	}
 
 	return bestResult, nil
+}
+
+// DeductActivityStock atomically deducts (or pre-deducts) promotion activity
+// stock. It returns ErrNoActivityStock if no stock remains.
+func (e *ActivityEngine) DeductActivityStock(ctx context.Context, activityID int64, quantity int) error {
+	if quantity <= 0 {
+		return nil
+	}
+	result := e.db.WithContext(ctx).Model(&domain.PromotionActivity{}).
+		Where("id = ? AND (activity_stock IS NULL OR activity_stock - used_stock >= ?)", activityID, quantity).
+		Updates(map[string]interface{}{
+			"used_stock": gorm.Expr("used_stock + ?", quantity),
+		})
+	if result.Error != nil {
+		return result.Error
+	}
+	if result.RowsAffected == 0 {
+		return domain.ErrNoActivityStock
+	}
+	return nil
 }

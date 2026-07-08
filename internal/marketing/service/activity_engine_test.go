@@ -12,9 +12,9 @@ func TestCalculateFlashSaleDiscount(t *testing.T) {
 	engine := &ActivityEngine{}
 
 	rule := domain.FlashSaleRule{
-		FlashPrice:    99.9,
-		ActivityStock: 50,
-		PerUserLimit:  2,
+		FlashPriceCents: 9990,
+		ActivityStock:   50,
+		PerUserLimit:    2,
 	}
 	ruleJSON, _ := json.Marshal(rule)
 
@@ -25,18 +25,17 @@ func TestCalculateFlashSaleDiscount(t *testing.T) {
 		Rules:        domain.JSONB(ruleJSON),
 	}
 
-	result, err := engine.CalculateFlashSaleDiscount(activity, 299.9)
+	result, err := engine.CalculateFlashSaleDiscount(activity, 29990)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	// Use approximate comparison for floating point
-	expectedDiscount := 200.0
-	if diff := result.DiscountAmount - expectedDiscount; diff > 0.01 || diff < -0.01 {
-		t.Errorf("Expected discount ~%f, got %f", expectedDiscount, result.DiscountAmount)
+	expectedDiscount := int64(20000)
+	if result.DiscountAmount != expectedDiscount {
+		t.Errorf("Expected discount %d, got %d", expectedDiscount, result.DiscountAmount)
 	}
-	if diff := result.FlashPrice - 99.9; diff > 0.01 || diff < -0.01 {
-		t.Errorf("Expected flash price ~99.9, got %f", result.FlashPrice)
+	if result.FlashPrice != 9990 {
+		t.Errorf("Expected flash price 9990, got %d", result.FlashPrice)
 	}
 }
 
@@ -45,9 +44,9 @@ func TestCalculateFullReductionDiscount(t *testing.T) {
 
 	rule := domain.FullReductionRule{
 		Tiers: []domain.ReductionTier{
-			{Threshold: 200, Discount: 20},
-			{Threshold: 500, Discount: 60},
-			{Threshold: 1000, Discount: 150},
+			{ThresholdCents: 20000, DiscountCents: 2000},
+			{ThresholdCents: 50000, DiscountCents: 6000},
+			{ThresholdCents: 100000, DiscountCents: 15000},
 		},
 	}
 	ruleJSON, _ := json.Marshal(rule)
@@ -59,40 +58,40 @@ func TestCalculateFullReductionDiscount(t *testing.T) {
 		Rules:        domain.JSONB(ruleJSON),
 	}
 
-	// Order 300 → tier 200-20
-	result, err := engine.CalculateFullReductionDiscount(activity, 300)
+	// Order 30000 → tier 20000-2000
+	result, err := engine.CalculateFullReductionDiscount(activity, 30000)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if result.DiscountAmount != 20 {
-		t.Errorf("Expected discount 20, got %f", result.DiscountAmount)
+	if result.DiscountAmount != 2000 {
+		t.Errorf("Expected discount 2000, got %d", result.DiscountAmount)
 	}
 
-	// Order 600 → tier 500-60
-	result, err = engine.CalculateFullReductionDiscount(activity, 600)
+	// Order 60000 → tier 50000-6000
+	result, err = engine.CalculateFullReductionDiscount(activity, 60000)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if result.DiscountAmount != 60 {
-		t.Errorf("Expected discount 60, got %f", result.DiscountAmount)
+	if result.DiscountAmount != 6000 {
+		t.Errorf("Expected discount 6000, got %d", result.DiscountAmount)
 	}
 
-	// Order 1200 → tier 1000-150
-	result, err = engine.CalculateFullReductionDiscount(activity, 1200)
+	// Order 120000 → tier 100000-15000
+	result, err = engine.CalculateFullReductionDiscount(activity, 120000)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if result.DiscountAmount != 150 {
-		t.Errorf("Expected discount 150, got %f", result.DiscountAmount)
+	if result.DiscountAmount != 15000 {
+		t.Errorf("Expected discount 15000, got %d", result.DiscountAmount)
 	}
 
-	// Order 100 → no tier
-	result, err = engine.CalculateFullReductionDiscount(activity, 100)
+	// Order 10000 → no tier
+	result, err = engine.CalculateFullReductionDiscount(activity, 10000)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if result.DiscountAmount != 0 {
-		t.Errorf("Expected discount 0, got %f", result.DiscountAmount)
+		t.Errorf("Expected discount 0, got %d", result.DiscountAmount)
 	}
 }
 
@@ -114,33 +113,42 @@ func TestCalculateEarlyBirdDiscount(t *testing.T) {
 		Rules:        domain.JSONB(ruleJSON),
 	}
 
-	// Order amount 1000, departure 70 days from now → 8折 → discount 200
+	// Order amount 100000, departure 70 days from now → 8折 → discount 20000
 	departureDate := time.Now().Add(70 * 24 * time.Hour)
-	result, err := engine.CalculateEarlyBirdDiscount(activity, 1000, departureDate)
+	result, err := engine.CalculateEarlyBirdDiscount(activity, 100000, departureDate)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if result.DiscountAmount != 200 {
-		t.Errorf("Expected discount 200, got %f", result.DiscountAmount)
+	if result.DiscountAmount != 20000 {
+		t.Errorf("Expected discount 20000, got %d", result.DiscountAmount)
 	}
 
-	// Order amount 1000, departure 40 days from now → 9折 → discount 100
+	// Order amount 100000, departure 40 days from now → 9折 → discount 10000
 	departureDate2 := time.Now().Add(40 * 24 * time.Hour)
-	result, err = engine.CalculateEarlyBirdDiscount(activity, 1000, departureDate2)
+	result, err = engine.CalculateEarlyBirdDiscount(activity, 100000, departureDate2)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
-	if result.DiscountAmount != 100 {
-		t.Errorf("Expected discount 100, got %f", result.DiscountAmount)
+	if result.DiscountAmount != 10000 {
+		t.Errorf("Expected discount 10000, got %d", result.DiscountAmount)
 	}
 
-	// Order amount 1000, departure 20 days from now → no tier
+	// Order amount 100000, departure 20 days from now → no tier
 	departureDate3 := time.Now().Add(20 * 24 * time.Hour)
-	result, err = engine.CalculateEarlyBirdDiscount(activity, 1000, departureDate3)
+	result, err = engine.CalculateEarlyBirdDiscount(activity, 100000, departureDate3)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 	if result.DiscountAmount != 0 {
-		t.Errorf("Expected discount 0, got %f", result.DiscountAmount)
+		t.Errorf("Expected discount 0, got %d", result.DiscountAmount)
+	}
+}
+
+func TestDeductActivityStock(t *testing.T) {
+	// DeductActivityStock requires a real DB; this test documents the contract.
+	engine := &ActivityEngine{}
+	err := engine.DeductActivityStock(nil, 1, 0)
+	if err != nil {
+		t.Errorf("expected no error for zero quantity, got %v", err)
 	}
 }

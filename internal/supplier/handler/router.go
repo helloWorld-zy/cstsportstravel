@@ -5,8 +5,12 @@ import (
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
+	orderrepo "github.com/travel-booking/server/internal/order/repository"
+	productrepo "github.com/travel-booking/server/internal/product/repository"
+	"github.com/travel-booking/server/internal/shared/encryption"
 	"github.com/travel-booking/server/internal/shared/middleware"
 	"github.com/travel-booking/server/internal/supplier/repository"
+	"github.com/travel-booking/server/internal/supplier/service"
 )
 
 // RegisterSupplierRoutes registers all supplier-related routes.
@@ -14,6 +18,7 @@ func RegisterSupplierRoutes(
 	rg *gin.RouterGroup,
 	db *gorm.DB,
 	jwtValidator middleware.JWTValidator,
+	encryptor *encryption.Encryptor,
 	logger *zap.Logger,
 ) {
 	// Initialize repositories
@@ -21,15 +26,22 @@ func RegisterSupplierRoutes(
 	qualRepo := repository.NewQualificationRepository(db)
 	settlementRepo := repository.NewSettlementRepository(db)
 	commissionRepo := repository.NewCommissionRuleRepository(db)
+	balanceRepo := repository.NewBalanceRepository(db)
+	withdrawalRepo := repository.NewWithdrawalRepository(db)
+
+	// Initialize services
+	withdrawalSvc := service.NewWithdrawalService(db, balanceRepo, withdrawalRepo)
 
 	// Initialize handlers
-	appHandler := NewApplicationHandler(supplierRepo, qualRepo, logger)
-	auditHandler := NewAuditHandler(supplierRepo, qualRepo, logger)
+	appHandler := NewApplicationHandler(supplierRepo, qualRepo, encryptor, logger)
+	auditHandler := NewAuditHandler(supplierRepo, qualRepo, encryptor, logger)
 	settlementHandler := NewSettlementHandler(settlementRepo, logger)
-	withdrawalHandler := NewWithdrawalHandler(supplierRepo, logger)
+	withdrawalHandler := NewWithdrawalHandler(supplierRepo, withdrawalSvc, logger)
 	commissionHandler := NewCommissionHandler(commissionRepo, logger)
-	productHandler := NewWorkspaceProductHandler(logger)
-	orderHandler := NewWorkspaceOrderHandler(logger)
+	productRepo := productrepo.NewProductRepository(db, logger)
+	orderRepo := orderrepo.NewOrderRepository(db, logger)
+	productHandler := NewWorkspaceProductHandler(productRepo, logger)
+	orderHandler := NewWorkspaceOrderHandler(orderRepo, logger)
 
 	// ── Public / Supplier Application Routes ──────────────────────────────
 	supplierApply := rg.Group("/suppliers")
@@ -61,6 +73,7 @@ func RegisterSupplierRoutes(
 		// Product management
 		supplierWS.GET("/products", productHandler.ListProducts)
 		supplierWS.POST("/products", productHandler.CreateProduct)
+		supplierWS.GET("/products/:id", productHandler.GetProduct)
 		supplierWS.PUT("/products/:id", productHandler.UpdateProduct)
 		supplierWS.POST("/products/:id/toggle", productHandler.ToggleProductStatus)
 

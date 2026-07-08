@@ -1,13 +1,14 @@
 package service
 
 import (
+	"errors"
 	"fmt"
 	"time"
 
 	"go.uber.org/zap"
 
-	"github.com/travel-booking/server/internal/common/encrypt"
 	"github.com/travel-booking/server/internal/common/response"
+	"github.com/travel-booking/server/internal/shared/encryption"
 	"github.com/travel-booking/server/internal/user/model"
 	"github.com/travel-booking/server/internal/user/repository"
 )
@@ -19,14 +20,14 @@ const (
 // TravellerService provides business logic for frequent traveller management.
 type TravellerService struct {
 	repo      *repository.TravellerRepository
-	encryptor *encrypt.Encryptor
+	encryptor *encryption.Encryptor
 	logger    *zap.Logger
 }
 
 // NewTravellerService creates a new TravellerService.
 func NewTravellerService(
 	repo *repository.TravellerRepository,
-	encryptor *encrypt.Encryptor,
+	encryptor *encryption.Encryptor,
 	logger *zap.Logger,
 ) *TravellerService {
 	return &TravellerService{
@@ -123,16 +124,31 @@ func (s *TravellerService) Create(userID int64, req CreateTravellerRequest) (*Tr
 		birthDate = &t
 	}
 
+	encryptedPhone := ""
+	phoneHash := ""
+	if req.Phone != "" {
+		var encErr error
+		encryptedPhone, encErr = s.encryptor.Encrypt(req.Phone)
+		if encErr != nil {
+			return nil, fmt.Errorf("encrypt phone: %w", encErr)
+		}
+		phoneHash = s.encryptor.HashDeterministic(req.Phone)
+	}
+
 	traveller := &model.FrequentTraveller{
 		UserID:    userID,
 		RealName:  encryptedName,
 		IDCardNo:  encryptedIDCard,
-		Phone:     req.Phone,
+		Phone:     encryptedPhone,
+		PhoneHash: phoneHash,
 		BirthDate: birthDate,
 		Gender:    req.Gender,
 		IsDefault: req.IsDefault,
 	}
-	if err := s.repo.Create(traveller); err != nil {
+	if err := s.repo.CreateWithLimit(traveller, maxTravellersPerUser); err != nil {
+		if errors.Is(err, repository.ErrTravellerLimitReached) {
+			return nil, ErrMaxTravellersReached
+		}
 		return nil, err
 	}
 
@@ -167,7 +183,12 @@ func (s *TravellerService) Update(userID, travellerID int64, req UpdateTraveller
 		traveller.IDCardNo = encrypted
 	}
 	if req.Phone != "" {
-		traveller.Phone = req.Phone
+		encryptedPhone, encErr := s.encryptor.Encrypt(req.Phone)
+		if encErr != nil {
+			return nil, fmt.Errorf("encrypt phone: %w", encErr)
+		}
+		traveller.Phone = encryptedPhone
+		traveller.PhoneHash = s.encryptor.HashDeterministic(req.Phone)
 	}
 	if req.BirthDate != "" {
 		t, parseErr := time.Parse("2006-01-02", req.BirthDate)
@@ -207,10 +228,14 @@ func (s *TravellerService) Delete(userID, travellerID int64) error {
 func (s *TravellerService) toResponse(t *model.FrequentTraveller) TravellerResponse {
 	resp := TravellerResponse{
 		ID:        t.ID,
-		Phone:     t.Phone,
 		Gender:    t.Gender,
 		IsDefault: t.IsDefault,
 		CreatedAt: t.CreatedAt.Format(time.RFC3339),
+	}
+	if t.Phone != "" {
+		if phone, err := s.encryptor.Decrypt(t.Phone); err == nil {
+			resp.Phone = phone
+		}
 	}
 	if t.BirthDate != nil {
 		resp.BirthDate = t.BirthDate.Format("2006-01-02")

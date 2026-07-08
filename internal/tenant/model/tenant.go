@@ -23,6 +23,8 @@ type Tenant struct {
 	Status              string     `gorm:"column:status;size:20;not null;default:initializing;index:idx_tenant_status" json:"status"`
 	DBMode              string     `gorm:"column:db_mode;size:20;not null;default:shared" json:"db_mode"`
 	DBConnectionString  *string    `gorm:"column:db_connection_string;type:text" json:"-"`
+	JWTPrivateKeyPEM    *string    `gorm:"column:jwt_private_key;type:text" json:"-"`
+	JWTPublicKeyPEM     *string    `gorm:"column:jwt_public_key;type:text" json:"-"`
 	CancelledAt         *time.Time `gorm:"column:cancelled_at" json:"cancelled_at,omitempty"`
 	FreezeUntil         *time.Time `gorm:"column:freeze_until" json:"freeze_until,omitempty"`
 	CreatedAt           time.Time  `gorm:"column:created_at;not null;default:now()" json:"created_at"`
@@ -38,6 +40,7 @@ func (Tenant) TableName() string {
 const (
 	TenantStatusInitializing = "initializing"
 	TenantStatusActive       = "active"
+	TenantStatusFailed       = "failed"
 	TenantStatusExpired      = "expired"
 	TenantStatusSuspended    = "suspended"
 	TenantStatusCancelled    = "cancelled"
@@ -65,7 +68,8 @@ const AppealPeriod = 7 * 24 * time.Hour // 7 days
 // IsValidStatusTransition checks if a status transition is allowed.
 func IsValidStatusTransition(from, to string) bool {
 	transitions := map[string][]string{
-		TenantStatusInitializing: {TenantStatusActive},
+		TenantStatusInitializing: {TenantStatusActive, TenantStatusFailed},
+		TenantStatusFailed:       {TenantStatusActive},
 		TenantStatusActive:       {TenantStatusExpired, TenantStatusSuspended, TenantStatusCancelled},
 		TenantStatusExpired:      {TenantStatusActive},
 		TenantStatusSuspended:    {TenantStatusActive},

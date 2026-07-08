@@ -48,16 +48,17 @@ var (
 	ErrDeviceClaimLimitReached = errors.New("device claim limit reached")
 )
 
-// Coupon represents a platform coupon for marketing promotions.
+// Coupon represents a platform coupon for marketing promotions. All monetary
+// fields are stored as integer cents to avoid floating-point errors.
 type Coupon struct {
 	ID                 int64      `gorm:"primaryKey;autoIncrement" json:"id"`
 	TenantID           int64      `gorm:"column:tenant_id;not null;index:idx_coupon_status" json:"tenant_id"`
 	CouponName         string     `gorm:"column:coupon_name;size:100;not null" json:"coupon_name"`
 	CouponType         string     `gorm:"column:coupon_type;size:20;not null;index:idx_coupon_type" json:"coupon_type"`
-	DiscountAmount     float64    `gorm:"column:discount_amount;type:decimal(10,2)" json:"discount_amount,omitempty"`  // 满减/现金券面额
-	DiscountRate       float64    `gorm:"column:discount_rate;type:decimal(5,2)" json:"discount_rate,omitempty"`      // 折扣比例(%)
-	DiscountCap        float64    `gorm:"column:discount_cap;type:decimal(10,2)" json:"discount_cap,omitempty"`       // 折扣上限
-	MinConsumption     float64    `gorm:"column:min_consumption;type:decimal(10,2)" json:"min_consumption,omitempty"` // 最低消费门槛
+	DiscountAmount     int64      `gorm:"column:discount_amount;type:bigint" json:"discount_amount,omitempty"`  // 满减/现金券面额（分）
+	DiscountRate       int64      `gorm:"column:discount_rate;type:bigint" json:"discount_rate,omitempty"`      // 折扣比例(%)，如 20 表示 20%
+	DiscountCap        int64      `gorm:"column:discount_cap;type:bigint" json:"discount_cap,omitempty"`       // 折扣上限（分）
+	MinConsumption     int64      `gorm:"column:min_consumption;type:bigint" json:"min_consumption,omitempty"` // 最低消费门槛（分）
 	TotalStock         int        `gorm:"column:total_stock;not null" json:"total_stock"`
 	ClaimedCount       int        `gorm:"column:claimed_count;not null;default:0" json:"claimed_count"`
 	UsedCount          int        `gorm:"column:used_count;not null;default:0" json:"used_count"`
@@ -127,9 +128,9 @@ func (c *Coupon) HasStock() bool {
 	return c.ClaimedCount < c.TotalStock
 }
 
-// CalculateDiscount computes the discount amount for a given order amount.
-func (c *Coupon) CalculateDiscount(orderAmount float64) (float64, error) {
-	if c.MinConsumption > 0 && orderAmount < c.MinConsumption {
+// CalculateDiscount computes the discount amount in cents for a given order amount in cents.
+func (c *Coupon) CalculateDiscount(orderAmountCents int64) (int64, error) {
+	if c.MinConsumption > 0 && orderAmountCents < c.MinConsumption {
 		return 0, ErrBelowMinConsumption
 	}
 
@@ -137,7 +138,7 @@ func (c *Coupon) CalculateDiscount(orderAmount float64) (float64, error) {
 	case CouponTypeFullReduction:
 		return c.DiscountAmount, nil
 	case CouponTypeDiscount:
-		discount := orderAmount * c.DiscountRate / 100
+		discount := orderAmountCents * c.DiscountRate / 100
 		if c.DiscountCap > 0 && discount > c.DiscountCap {
 			discount = c.DiscountCap
 		}

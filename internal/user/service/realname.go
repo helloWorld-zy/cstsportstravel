@@ -7,20 +7,21 @@ import (
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
-	"github.com/travel-booking/server/internal/common/encrypt"
+	"github.com/travel-booking/server/internal/shared/encryption"
 	"github.com/travel-booking/server/internal/user/model"
 	"github.com/travel-booking/server/internal/user/repository"
 )
 
 const (
 	maxDailyVerificationAttempts = 3
+	maxAccountsPerIDCard         = 5
 )
 
 // RealNameService handles real-name verification logic.
 type RealNameService struct {
 	repo      *repository.UserRepository
 	rnvRepo   *RealNameVerificationRepo
-	encryptor *encrypt.Encryptor
+	encryptor *encryption.Encryptor
 	logger    *zap.Logger
 }
 
@@ -28,7 +29,7 @@ type RealNameService struct {
 func NewRealNameService(
 	repo *repository.UserRepository,
 	rnvRepo *RealNameVerificationRepo,
-	encryptor *encrypt.Encryptor,
+	encryptor *encryption.Encryptor,
 	logger *zap.Logger,
 ) *RealNameService {
 	return &RealNameService{
@@ -58,13 +59,13 @@ func (s *RealNameService) SubmitVerification(userID int64, req SubmitVerificatio
 	}
 
 	// Check daily attempt limit
-	today := time.Now().Truncate(24 * time.Hour)
+	today := time.Now().UTC().Truncate(24 * time.Hour)
 	attempts, err := s.rnvRepo.CountTodayAttempts(userID, today)
 	if err != nil {
 		return nil, fmt.Errorf("count attempts: %w", err)
 	}
 	if attempts >= maxDailyVerificationAttempts {
-		return nil, ErrDailyLimitExceeded
+		return nil, ErrRealNameDailyLimitExceeded
 	}
 
 	// Encrypt sensitive fields
@@ -76,29 +77,36 @@ func (s *RealNameService) SubmitVerification(userID int64, req SubmitVerificatio
 	if err != nil {
 		return nil, fmt.Errorf("encrypt id card: %w", err)
 	}
+	idCardHash := s.encryptor.HashDeterministic(req.IDCardNo)
 
-	// In MVP, auto-verify (skip public security API call)
-	// In production, call public security API for name+ID verification
-	status := model.RNStatusVerified
-	verifiedAt := time.Now()
+	// R068: enforce 5 active accounts per ID card
+	count, err := s.repo.CountByIDCardHash(idCardHash)
+	if err != nil {
+		return nil, fmt.Errorf("count id card accounts: %w", err)
+	}
+	if count >= maxAccountsPerIDCard {
+		return nil, ErrIDCardAccountLimitExceeded
+	}
+
+	// R067: do not auto-verify; create a pending record for manual review.
+	status := model.RNStatusPending
 
 	verification := &model.RealNameVerification{
-		UserID:     userID,
-		RealName:   encryptedName,
-		IDCardNo:   encryptedIDCard,
-		Status:     status,
-		VerifiedAt: &verifiedAt,
+		UserID:   userID,
+		RealName: encryptedName,
+		IDCardNo: encryptedIDCard,
+		Status:   status,
 	}
 	if err := s.rnvRepo.Create(verification); err != nil {
 		return nil, fmt.Errorf("create verification: %w", err)
 	}
 
-	// Update user's real-name status
-	if err := s.repo.UpdateRealNameStatus(userID, status, encryptedName, encryptedIDCard); err != nil {
+	// Update user's real-name status to pending and store id_card_hash
+	if err := s.repo.UpdateRealNameStatus(userID, status, encryptedName, encryptedIDCard, idCardHash); err != nil {
 		return nil, fmt.Errorf("update user status: %w", err)
 	}
 
-	s.logger.Info("real-name verification completed",
+	s.logger.Info("real-name verification submitted for manual review",
 		zap.Int64("user_id", userID),
 		zap.String("status", status),
 	)
@@ -163,5 +171,7 @@ func (r *RealNameVerificationRepo) CountTodayAttempts(userID int64, today time.T
 
 // Domain errors.
 var (
-	ErrInvalidIDCard = fmt.Errorf("invalid ID card number format")
+	ErrInvalidIDCard              = fmt.Errorf("invalid ID card number format")
+	ErrRealNameDailyLimitExceeded = fmt.Errorf("daily real-name verification attempts exceeded (max %d per day)", maxDailyVerificationAttempts)
+	ErrIDCardAccountLimitExceeded = fmt.Errorf("maximum %d accounts per ID card reached", maxAccountsPerIDCard)
 )

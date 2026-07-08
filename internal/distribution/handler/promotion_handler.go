@@ -72,20 +72,7 @@ func (h *PromotionHandler) CreatePromotionLink(c *gin.Context) {
 	// Check if link already exists for this product
 	existingLink, _ := h.promotionLinkRepo.FindByDistributorAndProduct(distributor.ID, req.ProductID)
 	if existingLink != nil {
-		// Return existing link
-		c.JSON(http.StatusOK, gin.H{
-			"code":    200,
-			"message": "Promotion link already exists",
-			"data": gin.H{
-				"short_link":  existingLink.ShortLink,
-				"qr_code_url": existingLink.QRCodeURL,
-				"qr_code_sizes": []gin.H{
-					{"size": 300, "url": fmt.Sprintf("%s?size=300", existingLink.QRCodeURL)},
-					{"size": 500, "url": fmt.Sprintf("%s?size=500", existingLink.QRCodeURL)},
-					{"size": 800, "url": fmt.Sprintf("%s?size=800", existingLink.QRCodeURL)},
-				},
-			},
-		})
+		respondWithPromotionLink(c, existingLink, "Promotion link already exists")
 		return
 	}
 
@@ -114,14 +101,26 @@ func (h *PromotionHandler) CreatePromotionLink(c *gin.Context) {
 	}
 
 	if err := h.promotionLinkRepo.Create(link); err != nil {
+		// Race handling: another request may have created the link between the
+		// uniqueness check and the INSERT. If so, return the existing link.
+		existingLink, findErr := h.promotionLinkRepo.FindByDistributorAndProduct(distributor.ID, req.ProductID)
+		if findErr == nil && existingLink != nil {
+			respondWithPromotionLink(c, existingLink, "Promotion link already exists")
+			return
+		}
 		h.logger.Error("failed to create promotion link", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Internal server error"})
 		return
 	}
 
+	respondWithPromotionLink(c, link, "Promotion link created")
+}
+
+// respondWithPromotionLink writes the promotion link response.
+func respondWithPromotionLink(c *gin.Context, link *domain.PromotionLink, message string) {
 	c.JSON(http.StatusOK, gin.H{
 		"code":    200,
-		"message": "Promotion link created",
+		"message": message,
 		"data": gin.H{
 			"short_link":  link.ShortLink,
 			"qr_code_url": link.QRCodeURL,

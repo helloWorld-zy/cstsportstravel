@@ -8,10 +8,12 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"github.com/travel-booking/server/internal/common/middleware"
 	"github.com/travel-booking/server/internal/common/response"
 	"github.com/travel-booking/server/internal/product/repository"
 	"github.com/travel-booking/server/internal/product/service"
 	"github.com/travel-booking/server/internal/shared/meili"
+	"github.com/travel-booking/server/internal/shared/search"
 )
 
 // SearchHandler handles HTTP requests for product search.
@@ -19,6 +21,7 @@ type SearchHandler struct {
 	meiliClient  *meili.Client
 	fallbackRepo *repository.SearchFallbackRepo
 	syncSvc      *service.SearchSyncService
+	ts           *search.TenantSearch
 	logger       *zap.Logger
 }
 
@@ -33,6 +36,7 @@ func NewSearchHandler(
 		meiliClient:  meiliClient,
 		fallbackRepo: fallbackRepo,
 		syncSvc:      syncSvc,
+		ts:           search.NewTenantSearch(),
 		logger:       logger,
 	}
 }
@@ -82,7 +86,7 @@ func (h *SearchHandler) SearchProducts(c *gin.Context) {
 	}
 
 	// Try Meilisearch first
-	result, err := h.searchViaMeili(req, page, pageSize)
+	result, err := h.searchViaMeili(c, req, page, pageSize)
 	if err != nil {
 		h.logger.Warn("Meilisearch search failed, falling back to database",
 			zap.Error(err))
@@ -99,23 +103,24 @@ func (h *SearchHandler) SearchProducts(c *gin.Context) {
 }
 
 // searchViaMeili performs search using Meilisearch.
-func (h *SearchHandler) searchViaMeili(req SearchRequest, page, pageSize int) (*SearchResponse, error) {
+func (h *SearchHandler) searchViaMeili(c *gin.Context, req SearchRequest, page, pageSize int) (*SearchResponse, error) {
 	filter := h.buildMeiliFilter(req)
 	sort := h.buildMeiliSort(req)
+	indexUID := h.ts.ProductIndexName(middleware.GetTenantID(c))
 
 	searchReq := &meili.SearchRequest{
 		Limit:  pageSize,
 		Offset: (page - 1) * pageSize,
 		Facets: []string{"continent", "visa_type", "price_range", "days"},
 	}
-	if filter != "" {
+	if len(filter) > 0 {
 		searchReq.Filter = filter
 	}
 	if sort != nil {
 		searchReq.Sort = sort
 	}
 
-	result, err := h.meiliClient.Search("products", req.Keyword, searchReq)
+	result, err := h.meiliClient.Search(indexUID, req.Keyword, searchReq)
 	if err != nil {
 		return nil, fmt.Errorf("meili search: %w", err)
 	}
@@ -163,21 +168,22 @@ func (h *SearchHandler) searchViaFallback(c *gin.Context, req SearchRequest, pag
 	}, nil
 }
 
-// buildMeiliFilter constructs a Meilisearch filter string from the search request.
-func (h *SearchHandler) buildMeiliFilter(req SearchRequest) string {
+// buildMeiliFilter constructs a Meilisearch structured filter from the search request.
+// String values are escaped to avoid filter injection.
+func (h *SearchHandler) buildMeiliFilter(req SearchRequest) []string {
 	var parts []string
 
 	if req.Continent != "" {
-		parts = append(parts, fmt.Sprintf(`continent = "%s"`, req.Continent))
+		parts = append(parts, fmt.Sprintf(`continent = "%s"`, meiliEscape(req.Continent)))
 	}
 	if req.CountryID != nil {
 		parts = append(parts, fmt.Sprintf(`country_id = %d`, *req.CountryID))
 	}
 	if req.VisaType != "" {
-		parts = append(parts, fmt.Sprintf(`visa_type = "%s"`, req.VisaType))
+		parts = append(parts, fmt.Sprintf(`visa_type = "%s"`, meiliEscape(req.VisaType)))
 	}
 	if req.OriginCity != "" {
-		parts = append(parts, fmt.Sprintf(`origin_city = "%s"`, req.OriginCity))
+		parts = append(parts, fmt.Sprintf(`origin_city = "%s"`, meiliEscape(req.OriginCity)))
 	}
 	if req.DaysMin != nil {
 		parts = append(parts, fmt.Sprintf(`days >= %d`, *req.DaysMin))
@@ -186,13 +192,20 @@ func (h *SearchHandler) buildMeiliFilter(req SearchRequest) string {
 		parts = append(parts, fmt.Sprintf(`days <= %d`, *req.DaysMax))
 	}
 	if req.PriceRange != "" {
-		parts = append(parts, fmt.Sprintf(`price_range = "%s"`, req.PriceRange))
+		parts = append(parts, fmt.Sprintf(`price_range = "%s"`, meiliEscape(req.PriceRange)))
 	}
 
 	// Always filter to approved products
 	parts = append(parts, `status = "approved"`)
 
-	return strings.Join(parts, " AND ")
+	return parts
+}
+
+// meiliEscape escapes double quotes in a Meilisearch string literal value.
+func meiliEscape(s string) string {
+	s = strings.ReplaceAll(s, `\`, `\\`)
+	s = strings.ReplaceAll(s, `"`, `\"`)
+	return s
 }
 
 // buildMeiliSort constructs Meilisearch sort parameters from the search request.

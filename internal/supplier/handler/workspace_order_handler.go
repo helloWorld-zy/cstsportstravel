@@ -1,21 +1,31 @@
 package handler
 
 import (
+	"context"
+
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
 	"github.com/travel-booking/server/internal/common/response"
+	"github.com/travel-booking/server/internal/order/model"
 	"github.com/travel-booking/server/internal/shared/middleware"
 )
 
+// WorkspaceOrderRepository defines the order operations required by WorkspaceOrderHandler.
+type WorkspaceOrderRepository interface {
+	FindBySupplierID(ctx context.Context, tenantID, supplierID int64, status, startDate, endDate string, page, pageSize int) ([]model.MainOrder, int64, error)
+	FindBySupplierIDAndID(ctx context.Context, tenantID, supplierID, id int64) (*model.MainOrder, error)
+}
+
 // WorkspaceOrderHandler handles supplier workspace order management requests.
 type WorkspaceOrderHandler struct {
+	repo   WorkspaceOrderRepository
 	logger *zap.Logger
 }
 
 // NewWorkspaceOrderHandler creates a new WorkspaceOrderHandler.
-func NewWorkspaceOrderHandler(logger *zap.Logger) *WorkspaceOrderHandler {
-	return &WorkspaceOrderHandler{logger: logger}
+func NewWorkspaceOrderHandler(repo WorkspaceOrderRepository, logger *zap.Logger) *WorkspaceOrderHandler {
+	return &WorkspaceOrderHandler{repo: repo, logger: logger}
 }
 
 // ListOrders handles GET /api/v2/supplier/orders.
@@ -29,18 +39,16 @@ func (h *WorkspaceOrderHandler) ListOrders(c *gin.Context) {
 	page := parseIntDefault(c, "page", 1)
 	pageSize := parseIntDefault(c, "pageSize", 20)
 
-	_ = tenantID
-	_ = supplierID
-	_ = status
-	_ = startDate
-	_ = endDate
-	_ = page
-	_ = pageSize
+	items, total, err := h.repo.FindBySupplierID(c.Request.Context(), tenantID, supplierID, status, startDate, endDate, page, pageSize)
+	if err != nil {
+		h.logger.Error("list supplier orders failed", zap.Error(err))
+		response.ServerError(c, "list orders failed")
+		return
+	}
 
-	// TODO: query orders filtered by supplier_id for data isolation
 	response.OK(c, gin.H{
-		"items": []interface{}{},
-		"total": 0,
+		"items": items,
+		"total": total,
 	})
 }
 
@@ -64,12 +72,16 @@ func (h *WorkspaceOrderHandler) ConfirmOrder(c *gin.Context) {
 		return
 	}
 
+	tenantID := middleware.GetTenantID(c)
 	supplierID := getSupplierID(c)
-	_ = supplierID
-	_ = id
 
-	// TODO: verify order belongs to supplier (data isolation)
-	// TODO: confirm or reject order
+	// Verify order belongs to supplier (data isolation).
+	if _, err := h.repo.FindBySupplierIDAndID(c.Request.Context(), tenantID, supplierID, id); err != nil {
+		response.Forbidden(c, "order not found or access denied")
+		return
+	}
+
+	// TODO: implement confirm/reject business logic via order service.
 	response.OK(c, gin.H{
 		"message": "order " + req.Action + "ed",
 	})
@@ -83,13 +95,16 @@ func (h *WorkspaceOrderHandler) GetOrderDetail(c *gin.Context) {
 		return
 	}
 
+	tenantID := middleware.GetTenantID(c)
 	supplierID := getSupplierID(c)
-	_ = supplierID
-	_ = id
 
-	// TODO: verify order belongs to supplier (data isolation)
-	// TODO: return order detail
+	order, err := h.repo.FindBySupplierIDAndID(c.Request.Context(), tenantID, supplierID, id)
+	if err != nil {
+		response.Forbidden(c, "order not found or access denied")
+		return
+	}
+
 	response.OK(c, gin.H{
-		"orderId": id,
+		"order": order,
 	})
 }

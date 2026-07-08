@@ -15,9 +15,8 @@ import (
 	"testing"
 
 	"github.com/gin-gonic/gin"
-	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
-	"github.com/travel-booking/server/internal/shared/testutil"
+	"github.com/travel-booking/server/backend/internal/shared/testutil"
 )
 
 type DataIsolationTestSuite struct {

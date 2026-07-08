@@ -15,10 +15,10 @@ import (
 
 // AdminOrderHandler handles HTTP requests for admin order management.
 type AdminOrderHandler struct {
-	orderSvc   *service.AdminOrderService
-	refundSvc  *service.AdminRefundReviewService
-	cancelSvc  *service.CancellationRuleService
-	logger     *zap.Logger
+	orderSvc  *service.AdminOrderService
+	refundSvc *service.AdminRefundReviewService
+	cancelSvc *service.CancellationRuleService
+	logger    *zap.Logger
 }
 
 // NewAdminOrderHandler creates a new AdminOrderHandler.
@@ -50,7 +50,7 @@ func (h *AdminOrderHandler) ListOrders(c *gin.Context) {
 		req.SupplierID = supplierID
 	}
 
-	result, err := h.orderSvc.ListOrders(req)
+	result, err := h.orderSvc.ListOrders(req, middleware.GetRoles(c))
 	if err != nil {
 		h.logger.Error("failed to list admin orders", zap.Error(err))
 		response.ServerError(c, "failed to list orders")
@@ -68,7 +68,7 @@ func (h *AdminOrderHandler) GetOrderDetail(c *gin.Context) {
 		return
 	}
 
-	result, err := h.orderSvc.GetOrderDetail(id)
+	result, err := h.orderSvc.GetOrderDetail(id, middleware.GetRoles(c))
 	if err != nil {
 		if errors.Is(err, service.ErrProductNotFound) {
 			response.NotFound(c, "order not found")
@@ -90,7 +90,13 @@ func (h *AdminOrderHandler) ListRefunds(c *gin.Context) {
 		return
 	}
 
-	result, err := h.refundSvc.ListRefundRequests(req)
+	// Apply supplier data isolation: suppliers can only see refunds for their own products.
+	if supplierID := middleware.GetSupplierID(c); supplierID > 0 {
+		req.SupplierID = &supplierID
+	}
+
+	roles := getRoles(c)
+	result, err := h.refundSvc.ListRefundRequests(req, roles)
 	if err != nil {
 		h.logger.Error("failed to list refunds", zap.Error(err))
 		response.ServerError(c, "failed to list refunds")
@@ -108,10 +114,16 @@ func (h *AdminOrderHandler) GetRefundDetail(c *gin.Context) {
 		return
 	}
 
-	result, err := h.refundSvc.GetRefundDetail(id)
+	supplierID := middleware.GetSupplierID(c)
+	roles := getRoles(c)
+	result, err := h.refundSvc.GetRefundDetail(id, supplierID, roles)
 	if err != nil {
 		if errors.Is(err, service.ErrRefundNotFound) {
 			response.NotFound(c, "refund not found")
+			return
+		}
+		if errors.Is(err, service.ErrRefundAccessDenied) {
+			response.Forbidden(c, "refund does not belong to supplier")
 			return
 		}
 		h.logger.Error("failed to get refund detail", zap.Int64("id", id), zap.Error(err))
@@ -131,18 +143,19 @@ func (h *AdminOrderHandler) ApproveRefund(c *gin.Context) {
 	}
 
 	operatorID := middleware.GetUserID(c)
-
-	// Get operator roles from context
 	roles := getRoles(c)
+	supplierID := middleware.GetSupplierID(c)
 
 	var req service.ApproveRefundRequest
 	_ = c.ShouldBindJSON(&req) // note is optional
 
-	err = h.refundSvc.ApproveRefund(id, operatorID, roles, req.Note)
+	err = h.refundSvc.ApproveRefund(id, operatorID, roles, supplierID, req.Note)
 	if err != nil {
 		switch {
 		case errors.Is(err, service.ErrRefundNotFound):
 			response.NotFound(c, "refund not found")
+		case errors.Is(err, service.ErrRefundAccessDenied):
+			response.Forbidden(c, "refund does not belong to supplier")
 		case errors.Is(err, service.ErrRefundNotPending):
 			response.BadRequest(c, "refund is not in pending status")
 		case errors.Is(err, service.ErrInsufficientApproval):
@@ -166,6 +179,7 @@ func (h *AdminOrderHandler) RejectRefund(c *gin.Context) {
 	}
 
 	operatorID := middleware.GetUserID(c)
+	supplierID := middleware.GetSupplierID(c)
 
 	var req service.RejectRefundRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -173,11 +187,13 @@ func (h *AdminOrderHandler) RejectRefund(c *gin.Context) {
 		return
 	}
 
-	err = h.refundSvc.RejectRefund(id, operatorID, req.Reason)
+	err = h.refundSvc.RejectRefund(id, operatorID, supplierID, req.Reason)
 	if err != nil {
 		switch {
 		case errors.Is(err, service.ErrRefundNotFound):
 			response.NotFound(c, "refund not found")
+		case errors.Is(err, service.ErrRefundAccessDenied):
+			response.Forbidden(c, "refund does not belong to supplier")
 		case errors.Is(err, service.ErrRefundNotPending):
 			response.BadRequest(c, "refund is not in pending status")
 		default:

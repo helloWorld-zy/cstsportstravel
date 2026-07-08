@@ -7,6 +7,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -14,24 +15,30 @@ import (
 
 	"github.com/travel-booking/server/internal/order/domain"
 	ordermodel "github.com/travel-booking/server/internal/order/model"
+	orderrepo "github.com/travel-booking/server/internal/order/repository"
 )
 
 // BalanceService handles balance payment business logic.
 type BalanceService struct {
 	reminderDaysBefore int
+	orderRepo          *orderrepo.OrderRepository
 	logger             *zap.Logger
 }
 
 // NewBalanceService creates a new BalanceService.
-func NewBalanceService(reminderDaysBefore int, logger *zap.Logger) *BalanceService {
+func NewBalanceService(reminderDaysBefore int, orderRepo *orderrepo.OrderRepository, logger *zap.Logger) *BalanceService {
 	if reminderDaysBefore <= 0 {
 		reminderDaysBefore = domain.DefaultReminderDaysBefore
+	}
+	if orderRepo == nil {
+		panic("orderRepo is required")
 	}
 	if logger == nil {
 		logger = zap.NewNop()
 	}
 	return &BalanceService{
 		reminderDaysBefore: reminderDaysBefore,
+		orderRepo:          orderRepo,
 		logger:             logger,
 	}
 }
@@ -78,8 +85,12 @@ func (s *BalanceService) CreateBalancePayment(order *ordermodel.MainOrder, input
 }
 
 // OnBalanceSuccess handles post-balance success processing.
-// Transitions order from pending_balance to paid_full.
-func (s *BalanceService) OnBalanceSuccess(order *ordermodel.MainOrder, paidAt time.Time) error {
+// Transitions order from pending_balance to paid_full and persists the change.
+func (s *BalanceService) OnBalanceSuccess(ctx context.Context, tenantID int64, order *ordermodel.MainOrder, paidAt time.Time) error {
+	if err := s.orderRepo.UpdateBalanceSuccess(ctx, tenantID, order.ID, paidAt); err != nil {
+		return fmt.Errorf("persist balance success: %w", err)
+	}
+
 	order.OrderStatus = ordermodel.OrderStatusPaidFull
 	order.PaymentStatus = ordermodel.PaymentStatusPaid
 	order.BalancePaidAt = &paidAt

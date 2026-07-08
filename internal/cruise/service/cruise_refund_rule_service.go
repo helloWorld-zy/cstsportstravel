@@ -14,9 +14,9 @@ import (
 
 // CruiseRefundRuleService provides business logic for cruise refund rule management.
 type CruiseRefundRuleService struct {
-	ruleRepo  *repository.CruiseRefundRuleRepository
-	sailRepo  *repository.SailingRepository
-	logger    *zap.Logger
+	ruleRepo *repository.CruiseRefundRuleRepository
+	sailRepo *repository.SailingRepository
+	logger   *zap.Logger
 }
 
 // NewCruiseRefundRuleService creates a new CruiseRefundRuleService.
@@ -26,9 +26,9 @@ func NewCruiseRefundRuleService(
 	logger *zap.Logger,
 ) *CruiseRefundRuleService {
 	return &CruiseRefundRuleService{
-		ruleRepo:  ruleRepo,
-		sailRepo:  sailRepo,
-		logger:    logger,
+		ruleRepo: ruleRepo,
+		sailRepo: sailRepo,
+		logger:   logger,
 	}
 }
 
@@ -59,15 +59,15 @@ type SetSailingRefundRulesRequest struct {
 
 // RefundCalculationResult holds the result of a refund calculation.
 type RefundCalculationResult struct {
-	SailingID              int64   `json:"sailing_id"`
-	DepartureDate          string  `json:"departure_date"`
-	DaysBeforeDeparture    int     `json:"days_before_departure"`
-	OriginalAmountCents    int64   `json:"original_amount_cents"`
-	RefundPercentage       float64 `json:"refund_percentage"`
-	RefundAmountCents      int64   `json:"refund_amount_cents"`
-	DeductedAmountCents    int64   `json:"deducted_amount_cents"`
-	RuleDescription        string  `json:"rule_description"`
-	RuleID                 int64   `json:"rule_id"`
+	SailingID           int64   `json:"sailing_id"`
+	DepartureDate       string  `json:"departure_date"`
+	DaysBeforeDeparture int     `json:"days_before_departure"`
+	OriginalAmountCents int64   `json:"original_amount_cents"`
+	RefundPercentage    float64 `json:"refund_percentage"`
+	RefundAmountCents   int64   `json:"refund_amount_cents"`
+	DeductedAmountCents int64   `json:"deducted_amount_cents"`
+	RuleDescription     string  `json:"rule_description"`
+	RuleID              int64   `json:"rule_id"`
 }
 
 // Create creates a new refund rule after validation.

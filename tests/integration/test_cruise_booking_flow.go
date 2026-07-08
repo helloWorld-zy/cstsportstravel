@@ -21,24 +21,24 @@ func TestCruiseBookingFlow_Steps(t *testing.T) {
 	// Step 2: Fill in guest information
 	guests := []GuestInfo{
 		{
-			Ordinal:         1,
-			NameCN:          "张三",
-			NameEN:          "ZHANG SAN",
-			PassportNumber:  "E12345678",
-			PassportExpiry:  time.Date(2028, 12, 31, 0, 0, 0, 0, time.UTC),
-			Nationality:     "中国",
-			IsPrimary:       true,
-			BirthDate:       time.Date(1990, 1, 1, 0, 0, 0, 0, time.UTC), // 36 years old
+			Ordinal:        1,
+			NameCN:         "张三",
+			NameEN:         "ZHANG SAN",
+			PassportNumber: "E12345678",
+			PassportExpiry: time.Date(2028, 12, 31, 0, 0, 0, 0, time.UTC),
+			Nationality:    "中国",
+			IsPrimary:      true,
+			BirthDate:      time.Date(1990, 1, 1, 0, 0, 0, 0, time.UTC), // 36 years old
 		},
 		{
-			Ordinal:         2,
-			NameCN:          "李四",
-			NameEN:          "LI SI",
-			PassportNumber:  "E87654321",
-			PassportExpiry:  time.Date(2028, 6, 30, 0, 0, 0, 0, time.UTC),
-			Nationality:     "中国",
-			IsPrimary:       false,
-			BirthDate:       time.Date(1992, 5, 15, 0, 0, 0, 0, time.UTC), // 34 years old
+			Ordinal:        2,
+			NameCN:         "李四",
+			NameEN:         "LI SI",
+			PassportNumber: "E87654321",
+			PassportExpiry: time.Date(2028, 6, 30, 0, 0, 0, 0, time.UTC),
+			Nationality:    "中国",
+			IsPrimary:      false,
+			BirthDate:      time.Date(1992, 5, 15, 0, 0, 0, 0, time.UTC), // 34 years old
 		},
 	}
 
@@ -76,9 +76,9 @@ func TestCruiseBookingFlow_Steps(t *testing.T) {
 func TestCruiseBookingFlow_InventoryDeduction(t *testing.T) {
 	// Initial inventory
 	inventory := &MockInventory{
-		TotalCount:      10,
-		SoldCount:       0,
-		ReservedCount:   0,
+		TotalCount:       10,
+		SoldCount:        0,
+		ReservedCount:    0,
 		MaintenanceCount: 0,
 	}
 	assert.Equal(t, 10, inventory.Available())

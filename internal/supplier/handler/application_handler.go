@@ -2,13 +2,13 @@
 package handler
 
 import (
-	"strconv"
 	"time"
 
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
 	"github.com/travel-booking/server/internal/common/response"
+	"github.com/travel-booking/server/internal/shared/encryption"
 	"github.com/travel-booking/server/internal/shared/middleware"
 	"github.com/travel-booking/server/internal/supplier/model"
 	"github.com/travel-booking/server/internal/supplier/repository"
@@ -16,20 +16,23 @@ import (
 
 // ApplicationHandler handles supplier application requests.
 type ApplicationHandler struct {
-	supplierRepo  *repository.SupplierRepository
-	qualRepo      *repository.QualificationRepository
-	logger        *zap.Logger
+	supplierRepo *repository.SupplierRepository
+	qualRepo     *repository.QualificationRepository
+	encryptor    *encryption.Encryptor
+	logger       *zap.Logger
 }
 
 // NewApplicationHandler creates a new ApplicationHandler.
 func NewApplicationHandler(
 	supplierRepo *repository.SupplierRepository,
 	qualRepo *repository.QualificationRepository,
+	encryptor *encryption.Encryptor,
 	logger *zap.Logger,
 ) *ApplicationHandler {
 	return &ApplicationHandler{
 		supplierRepo: supplierRepo,
 		qualRepo:     qualRepo,
+		encryptor:    encryptor,
 		logger:       logger,
 	}
 }
@@ -50,9 +53,9 @@ type SubmitApplicationRequest struct {
 	ContactEmail        string  `form:"contactEmail"`
 	FinanceContactName  string  `form:"financeContactName"`
 	FinanceContactPhone string  `form:"financeContactPhone"`
-	BankName            string  `form:"bankName"`
-	BankAccountName     string  `form:"bankAccountName"`
-	BankAccountNumber   string  `form:"bankAccountNumber"`
+	BankName            string  `form:"bankName" binding:"required"`
+	BankAccountName     string  `form:"bankAccountName" binding:"required"`
+	BankAccountNumber   string  `form:"bankAccountNumber" binding:"required"`
 }
 
 // SubmitApplication handles POST /api/v2/suppliers/apply.
@@ -98,29 +101,48 @@ func (h *ApplicationHandler) SubmitApplication(c *gin.Context) {
 		}
 	}
 
+	// Encrypt sensitive fields before storage (Constitution §III).
+	encryptedIDCard, err := h.encryptor.Encrypt(req.LegalPersonIDCard)
+	if err != nil {
+		h.logger.Error("failed to encrypt legal person id card", zap.Error(err))
+		response.ServerError(c, "failed to submit application")
+		return
+	}
+	encryptedBankAccount, err := h.encryptor.Encrypt(req.BankAccountNumber)
+	if err != nil {
+		h.logger.Error("failed to encrypt bank account number", zap.Error(err))
+		response.ServerError(c, "failed to submit application")
+		return
+	}
+
+	now := time.Now()
+	auditDeadline := now.Add(7 * 24 * time.Hour)
 	supplier := &model.Supplier{
-		TenantID:               tenantID,
-		SupplierNo:             supplierNo,
-		CompanyName:            req.CompanyName,
+		TenantID:                tenantID,
+		SupplierNo:              supplierNo,
+		CompanyName:             req.CompanyName,
 		UnifiedSocialCreditCode: req.CreditCode,
-		RegisteredAddress:      req.RegisteredAddress,
-		BusinessLicenseURL:     "", // File URL set after upload
-		LegalPersonName:        req.LegalPersonName,
-		LegalPersonIDCard:      req.LegalPersonIDCard, // TODO: encrypt with AES-256-GCM
-		BusinessScope:          req.BusinessScope,
-		TravelLicenseNo:        req.TravelLicenseNo,
-		ContactName:            req.ContactName,
-		ContactPhone:           req.ContactPhone,
-		ContactEmail:           req.ContactEmail,
-		FinanceContactName:     req.FinanceContactName,
-		FinanceContactPhone:    req.FinanceContactPhone,
-		BankName:               req.BankName,
-		BankAccountName:        req.BankAccountName,
-		BankAccountNumber:      req.BankAccountNumber, // TODO: encrypt with AES-256-GCM
-		SettlementCycle:        model.SettlementCycleMonthly,
-		Status:                 model.SupplierStatusPending,
-		ApplicationNo:          appNo,
-		AppliedAt:              time.Now(),
+		RegisteredAddress:       req.RegisteredAddress,
+		BusinessLicenseURL:      "", // File URL set after upload
+		LegalPersonName:         req.LegalPersonName,
+		LegalPersonIDCard:       encryptedIDCard,
+		BusinessScope:           req.BusinessScope,
+		TravelLicenseNo:         req.TravelLicenseNo,
+		ContactName:             req.ContactName,
+		ContactPhone:            req.ContactPhone,
+		ContactEmail:            req.ContactEmail,
+		FinanceContactName:      req.FinanceContactName,
+		FinanceContactPhone:     req.FinanceContactPhone,
+		BankName:                req.BankName,
+		BankAccountName:         req.BankAccountName,
+		BankAccountNumber:       encryptedBankAccount,
+		SettlementCycle:         model.SettlementCycleMonthly,
+		Status:                  model.SupplierStatusPending,
+		ApplicationNo:           appNo,
+		AppliedAt:               now,
+		AuditDeadline:           &auditDeadline,
+		CreatedAt:               now,
+		UpdatedAt:               now,
 	}
 
 	if req.RegisteredCapital > 0 {
@@ -257,9 +279,4 @@ func (h *ApplicationHandler) GetApplicationStatus(c *gin.Context) {
 		"approvedAt":    supplier.ApprovedAt,
 		"qualifications": quals,
 	})
-}
-
-// parseID parses an integer ID from URL parameter.
-func parseID(c *gin.Context, param string) (int64, error) {
-	return strconv.ParseInt(c.Param(param), 10, 64)
 }

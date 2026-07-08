@@ -38,10 +38,10 @@ func NewCouponHandler(
 type CouponCreateRequest struct {
 	CouponName         string   `json:"couponName" binding:"required"`
 	CouponType         string   `json:"couponType" binding:"required,oneof=full_reduction discount cash exchange"`
-	DiscountAmount     float64  `json:"discountAmount"`
-	DiscountRate       float64  `json:"discountRate"`
-	DiscountCap        float64  `json:"discountCap"`
-	MinConsumption     float64  `json:"minConsumption"`
+	DiscountAmount     int64    `json:"discountAmount"`
+	DiscountRate       int64    `json:"discountRate"`
+	DiscountCap        int64    `json:"discountCap"`
+	MinConsumption     int64    `json:"minConsumption"`
 	TotalStock         int      `json:"totalStock" binding:"required,min=1"`
 	PerUserLimit       int      `json:"perUserLimit" binding:"required,min=1"`
 	PerDeviceLimit     *int     `json:"perDeviceLimit"`

@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"github.com/hibiken/asynq"
 	"go.uber.org/zap"
 
 	"github.com/travel-booking/server/internal/cruise/service"
@@ -60,6 +61,11 @@ func (t *CheckinReminderTask) Handle(ctx context.Context) error {
 	}
 
 	return nil
+}
+
+// HandleAsynq adapts Handle to the asynq handler signature.
+func (t *CheckinReminderTask) HandleAsynq(ctx context.Context, _ *asynq.Task) error {
+	return t.Handle(ctx)
 }
 
 // RunCheckinReminderLoop runs the check-in reminder task in a loop.

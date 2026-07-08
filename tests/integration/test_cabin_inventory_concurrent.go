@@ -12,9 +12,9 @@ import (
 func TestCabinInventory_ConcurrentReservation(t *testing.T) {
 	// Simulate inventory with 5 available cabins
 	inventory := &MockInventory{
-		TotalCount:     10,
-		SoldCount:      0,
-		ReservedCount:  0,
+		TotalCount:       10,
+		SoldCount:        0,
+		ReservedCount:    0,
 		MaintenanceCount: 5, // 5 available = 10 - 0 - 0 - 5
 	}
 
@@ -51,9 +51,9 @@ func TestCabinInventory_ConcurrentReservation(t *testing.T) {
 // TestCabinInventory_ReservationTimeout tests that reservations expire after 30 minutes.
 func TestCabinInventory_ReservationTimeout(t *testing.T) {
 	inventory := &MockInventory{
-		TotalCount:     10,
-		SoldCount:      0,
-		ReservedCount:  0,
+		TotalCount:       10,
+		SoldCount:        0,
+		ReservedCount:    0,
 		MaintenanceCount: 0,
 	}
 
@@ -71,9 +71,9 @@ func TestCabinInventory_ReservationTimeout(t *testing.T) {
 // TestCabinInventory_ReleaseReservation tests releasing a reservation.
 func TestCabinInventory_ReleaseReservation(t *testing.T) {
 	inventory := &MockInventory{
-		TotalCount:     10,
-		SoldCount:      0,
-		ReservedCount:  0,
+		TotalCount:       10,
+		SoldCount:        0,
+		ReservedCount:    0,
 		MaintenanceCount: 0,
 	}
 
@@ -87,11 +87,11 @@ func TestCabinInventory_ReleaseReservation(t *testing.T) {
 
 // MockInventory simulates cabin inventory for testing.
 type MockInventory struct {
-	mu                sync.Mutex
-	TotalCount        int
-	SoldCount         int
-	ReservedCount     int
-	MaintenanceCount  int
+	mu               sync.Mutex
+	TotalCount       int
+	SoldCount        int
+	ReservedCount    int
+	MaintenanceCount int
 }
 
 func (m *MockInventory) Available() int {

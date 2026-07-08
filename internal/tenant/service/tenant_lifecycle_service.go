@@ -113,12 +113,26 @@ func (s *TenantLifecycleService) Create(req CreateTenantRequest, operatorID int6
 	// Audit log
 	s.auditSvc.Log(tenant.ID, model.AuditActionCreate, "tenant", &tenant.ID, nil, tenant, operatorID, nil, nil)
 
-	// Trigger async initialization (5-minute SLA)
+	// Trigger async initialization (5-minute SLA). Recover from panics to avoid
+	// leaking goroutines, and mark the tenant as failed on any error.
 	go func() {
+		defer func() {
+			if r := recover(); r != nil {
+				s.logger.Error("tenant initialization panic recovered",
+					zap.Int64("tenant_id", tenant.ID),
+					zap.Any("panic", r),
+				)
+				if err := s.tenantRepo.UpdateStatus(tenant.ID, model.TenantStatusFailed); err != nil {
+					s.logger.Error("failed to set tenant status after panic", zap.Int64("tenant_id", tenant.ID), zap.Error(err))
+				}
+			}
+		}()
+
 		if err := s.initSvc.Initialize(tenant); err != nil {
 			s.logger.Error("tenant initialization failed", zap.Int64("tenant_id", tenant.ID), zap.Error(err))
-			// Update status to indicate failure
-			s.tenantRepo.UpdateStatus(tenant.ID, model.TenantStatusInitializing)
+			if updateErr := s.tenantRepo.UpdateStatus(tenant.ID, model.TenantStatusFailed); updateErr != nil {
+				s.logger.Error("failed to set tenant status to failed", zap.Int64("tenant_id", tenant.ID), zap.Error(updateErr))
+			}
 		}
 	}()
 
@@ -186,6 +200,20 @@ func (s *TenantLifecycleService) ChangeStatus(tenantID int64, req StatusChangeRe
 // GetByID returns a tenant by ID.
 func (s *TenantLifecycleService) GetByID(id int64) (*model.Tenant, error) {
 	return s.tenantRepo.FindByID(id)
+}
+
+// RetryInit re-runs initialization for a tenant that previously failed.
+// It fetches the latest tenant state and delegates to the init service retry.
+func (s *TenantLifecycleService) RetryInit(tenantID int64) (*model.Tenant, error) {
+	tenant, err := s.tenantRepo.FindByID(tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("tenant not found: %w", err)
+	}
+	if err := s.initSvc.Retry(tenant); err != nil {
+		return nil, fmt.Errorf("retry tenant initialization: %w", err)
+	}
+	// Refresh state after retry.
+	return s.tenantRepo.FindByID(tenantID)
 }
 
 // List returns a paginated list of tenants.

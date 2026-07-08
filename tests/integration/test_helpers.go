@@ -4,6 +4,8 @@ package integration
 import (
 	"testing"
 
+	"gorm.io/gorm"
+
 	"github.com/travel-booking/server/internal/tenant/model"
 )
 

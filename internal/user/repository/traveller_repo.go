@@ -1,9 +1,16 @@
 package repository
 
 import (
+	"errors"
+
 	"gorm.io/gorm"
 
 	"github.com/travel-booking/server/internal/user/model"
+)
+
+var (
+	// ErrTravellerLimitReached is returned when the user already has the maximum allowed travellers.
+	ErrTravellerLimitReached = errors.New("traveller limit reached")
 )
 
 // TravellerRepository provides CRUD operations for FrequentTraveller.
@@ -58,6 +65,24 @@ func (r *TravellerRepository) CountByUserID(userID int64) (int, error) {
 		Where("user_id = ?", userID).
 		Count(&count).Error
 	return int(count), err
+}
+
+// CreateWithLimit inserts a new traveller after checking the per-user limit inside a
+// transaction with a pessimistic lock, preventing concurrent inserts from exceeding the limit.
+func (r *TravellerRepository) CreateWithLimit(t *model.FrequentTraveller, max int) error {
+	return r.db.Transaction(func(tx *gorm.DB) error {
+		var count int64
+		if err := tx.Set("gorm:query_option", "FOR UPDATE").
+			Model(&model.FrequentTraveller{}).
+			Where("user_id = ?", t.UserID).
+			Count(&count).Error; err != nil {
+			return err
+		}
+		if count >= int64(max) {
+			return ErrTravellerLimitReached
+		}
+		return tx.Create(t).Error
+	})
 }
 
 // ClearDefault clears the default flag for all travellers of a user.

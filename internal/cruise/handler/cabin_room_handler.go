@@ -9,19 +9,21 @@ import (
 
 	"github.com/travel-booking/server/internal/common/middleware"
 	"github.com/travel-booking/server/internal/common/response"
+	cruiseevent "github.com/travel-booking/server/internal/cruise/event"
 	"github.com/travel-booking/server/internal/cruise/repository"
 	"github.com/travel-booking/server/internal/cruise/service"
 )
 
 // CabinRoomHandler handles HTTP requests for cabin room management.
 type CabinRoomHandler struct {
-	svc    *service.CabinRoomService
-	logger *zap.Logger
+	svc       *service.CabinRoomService
+	publisher *cruiseevent.NATSPublisher
+	logger    *zap.Logger
 }
 
 // NewCabinRoomHandler creates a new CabinRoomHandler.
-func NewCabinRoomHandler(svc *service.CabinRoomService, logger *zap.Logger) *CabinRoomHandler {
-	return &CabinRoomHandler{svc: svc, logger: logger}
+func NewCabinRoomHandler(svc *service.CabinRoomService, publisher *cruiseevent.NATSPublisher, logger *zap.Logger) *CabinRoomHandler {
+	return &CabinRoomHandler{svc: svc, publisher: publisher, logger: logger}
 }
 
 // CreateCabinRoom handles POST /api/v1/admin/cabin-rooms.
@@ -170,6 +172,45 @@ func (h *CabinRoomHandler) DeleteCabinRoom(c *gin.Context) {
 	}
 
 	response.OKMessage(c, "cabin room deleted")
+}
+
+// AssignToOrder handles POST /api/v1/admin/cabin-rooms/:id/assign.
+func (h *CabinRoomHandler) AssignToOrder(c *gin.Context) {
+	tenantID := middleware.GetTenantID(c)
+	if tenantID == 0 {
+		response.Unauthorized(c, "tenant context required")
+		return
+	}
+
+	id, err := parseID(c, "id")
+	if err != nil {
+		response.BadRequest(c, "invalid cabin room id")
+		return
+	}
+
+	var req struct {
+		OrderID   int64 `json:"order_id" binding:"required"`
+		SailingID int64 `json:"sailing_id" binding:"required"`
+	}
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "invalid request: "+err.Error())
+		return
+	}
+
+	room, err := h.svc.AssignToOrder(tenantID, id, req.OrderID)
+	if err != nil {
+		h.logger.Error("failed to assign cabin room to order", zap.Error(err))
+		response.BusinessError(c, response.CodeBusiness, err.Error())
+		return
+	}
+
+	if h.publisher != nil {
+		if err := h.publisher.PublishCabinAssigned(tenantID, req.OrderID, room.ID, req.SailingID, room.RoomNumber); err != nil {
+			h.logger.Error("failed to publish cabin assigned event", zap.Error(err))
+		}
+	}
+
+	response.OK(c, gin.H{"id": room.ID, "order_id": req.OrderID})
 }
 
 // ExportCabinRooms handles GET /api/v1/admin/cabin-rooms/export.

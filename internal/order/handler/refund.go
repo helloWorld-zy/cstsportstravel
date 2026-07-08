@@ -51,7 +51,7 @@ func (h *RefundHandler) RequestRefund(c *gin.Context) {
 		return
 	}
 
-	result, err := h.refundSvc.CreateRefundRequest(userID, orderID, req)
+	result, err := h.refundSvc.CreateRefundRequest(c.Request.Context(), middleware.GetTenantID(c), userID, orderID, req)
 	if err != nil {
 		h.handleRefundError(c, err)
 		return
@@ -74,7 +74,7 @@ func (h *RefundHandler) GetRefundStatus(c *gin.Context) {
 		return
 	}
 
-	record, err := h.refundSvc.GetRefundStatus(userID, orderID)
+	record, err := h.refundSvc.GetRefundStatus(c.Request.Context(), middleware.GetTenantID(c), userID, orderID)
 	if err != nil {
 		h.handleRefundError(c, err)
 		return

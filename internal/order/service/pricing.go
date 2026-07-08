@@ -90,6 +90,9 @@ type TravellerInput struct {
 	IsChild                 bool    `json:"is_child"`
 	IsInfant                bool    `json:"is_infant"`
 	LinkedAdultTravellerIndex *int  `json:"linked_adult_traveller_index,omitempty"`
+	// PassportNo/PassportExpiry are required for outbound (visa-required) products only.
+	PassportNo     string `json:"passport_no,omitempty"`
+	PassportExpiry string `json:"passport_expiry,omitempty"` // YYYY-MM-DD
 }
 
 // TravellerValidationError holds a validation error for a specific traveller.
@@ -140,6 +143,40 @@ func ValidateTravellers(travellers []TravellerInput, adultCount, childCount, inf
 		}
 
 		// Determine age category from birth date
+		var birthDate time.Time
+		var hasBirthDate bool
+		if t.BirthDate != "" {
+			parsed, err := time.Parse("2006-01-02", t.BirthDate)
+			if err != nil {
+				errs = append(errs, TravellerValidationError{
+					Index:   i,
+					Message: "invalid birth_date format, expected YYYY-MM-DD",
+				})
+			} else {
+				birthDate = parsed
+				hasBirthDate = true
+			}
+		}
+
+		// Cross-validate the client-declared age category (is_child/is_infant) against the
+		// traveller's birth date so pricing cannot be manipulated by mislabeling adults as
+		// children/infants (see constitution amount-accuracy requirement).
+		if hasBirthDate {
+			actualIsInfant := IsInfantByBirthDate(birthDate, departureDate)
+			actualIsChild := !actualIsInfant && IsChildByBirthDate(birthDate, departureDate)
+			if t.IsInfant != actualIsInfant || t.IsChild != actualIsChild {
+				errs = append(errs, TravellerValidationError{
+					Index:   i,
+					Message: "is_child/is_infant does not match traveller's birth_date as of the departure date",
+				})
+			}
+		} else if t.IsChild || t.IsInfant {
+			errs = append(errs, TravellerValidationError{
+				Index:   i,
+				Message: "birth_date is required for travellers marked as child/infant",
+			})
+		}
+
 		if t.IsChild {
 			actualChildren++
 			// Child must link to an adult

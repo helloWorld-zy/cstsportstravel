@@ -5,12 +5,18 @@ import (
 	"crypto/rsa"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"time"
 
 	"github.com/wechatpay-apiv3/wechatpay-go/core"
+	"github.com/wechatpay-apiv3/wechatpay-go/core/auth/verifiers"
+	"github.com/wechatpay-apiv3/wechatpay-go/core/downloader"
+	"github.com/wechatpay-apiv3/wechatpay-go/core/notify"
 	"github.com/wechatpay-apiv3/wechatpay-go/core/option"
+	"github.com/wechatpay-apiv3/wechatpay-go/services/payments"
 	"github.com/wechatpay-apiv3/wechatpay-go/services/payments/jsapi"
 	"github.com/wechatpay-apiv3/wechatpay-go/services/payments/native"
+	"github.com/wechatpay-apiv3/wechatpay-go/services/refunddomestic"
 	"github.com/wechatpay-apiv3/wechatpay-go/utils"
 	"go.uber.org/zap"
 
@@ -26,10 +32,11 @@ func stringPtr(s string) *string {
 // WechatPayService handles WeChat Pay integration.
 // Uses wechatpay-go V3 SDK for production.
 type WechatPayService struct {
-	cfg        config.WechatConfig
-	client     *core.Client
-	privateKey *rsa.PrivateKey
-	logger     *zap.Logger
+	cfg           config.WechatConfig
+	client        *core.Client
+	privateKey    *rsa.PrivateKey
+	notifyHandler *notify.Handler
+	logger        *zap.Logger
 }
 
 // NewWechatPayService creates a new WechatPayService.
@@ -55,6 +62,31 @@ func NewWechatPayService(cfg config.WechatConfig, logger *zap.Logger) *WechatPay
 
 		svc.client = client
 		svc.privateKey = privateKey
+
+		// Best-effort: register the platform certificate downloader so inbound
+		// notification signatures can be verified (R020). This makes a live call
+		// to WeChat Pay's certificate API; if it fails (e.g. dev/test
+		// credentials with no network access, or SerialNo not configured),
+		// notification verification fails CLOSED (VerifyAndParseNotification
+		// returns an error) rather than silently accepting unverified callbacks.
+		if cfg.SerialNo == "" {
+			logger.Warn("wechat serial_no not configured; notification verification will fail closed")
+		} else {
+			mgr := downloader.MgrInstance()
+			if err := mgr.RegisterDownloaderWithPrivateKey(ctx, privateKey, cfg.SerialNo, cfg.MchID, cfg.APIKey); err != nil {
+				logger.Warn("failed to register wechat platform certificate downloader; "+
+					"notification verification will fail closed until this succeeds",
+					zap.Error(err))
+			} else {
+				verifier := verifiers.NewSHA256WithRSAVerifier(mgr.GetCertificateVisitor(cfg.MchID))
+				handler, err := notify.NewRSANotifyHandler(cfg.APIKey, verifier)
+				if err != nil {
+					logger.Warn("failed to create wechat notify handler", zap.Error(err))
+				} else {
+					svc.notifyHandler = handler
+				}
+			}
+		}
 	}
 
 	return svc
@@ -205,15 +237,36 @@ func (s *WechatPayService) createStubPayment(ptx *paymentmodel.PaymentTransactio
 	}
 }
 
-// VerifyNotification verifies a WeChat Pay callback signature using V3 SDK.
-// In production, this requires the WeChat Pay platform certificate for signature verification.
-// For MVP, we validate the notification structure and log a warning if verification is skipped.
-func (s *WechatPayService) VerifyNotification(body []byte, headers map[string]string) bool {
+// VerifyAndParseNotification verifies a WeChat Pay V3 callback signature using
+// the platform certificate (fetched via the SDK's certificate downloader) and
+// returns the decrypted transaction payload (R020). It fails CLOSED: any
+// missing configuration, verification failure, or decryption error returns a
+// non-nil error and a nil transaction, and callers MUST NOT update payment
+// status in that case.
+func (s *WechatPayService) VerifyAndParseNotification(request *http.Request) (*payments.Transaction, error) {
 	if s.cfg.MchID == "" || s.client == nil {
+		return nil, fmt.Errorf("wechat pay not configured")
+	}
+	if s.notifyHandler == nil {
+		return nil, fmt.Errorf("wechat notify handler not initialized (platform certificate unavailable)")
+	}
+
+	transaction := new(payments.Transaction)
+	if _, err := s.notifyHandler.ParseNotifyRequest(request.Context(), request, transaction); err != nil {
+		return nil, fmt.Errorf("parse/verify notify request: %w", err)
+	}
+	return transaction, nil
+}
+
+// VerifyNotification is retained for backward compatibility with older call
+// sites/tests; it only checks that verification infrastructure is present and
+// that expected headers exist. Prefer VerifyAndParseNotification, which
+// performs and requires a real signature check (R020).
+func (s *WechatPayService) VerifyNotification(body []byte, headers map[string]string) bool {
+	if s.cfg.MchID == "" || s.client == nil || s.notifyHandler == nil {
 		return false
 	}
 
-	// Check required WeChat Pay notification headers
 	signature := headers["Wechatpay-Signature"]
 	timestamp := headers["Wechatpay-Timestamp"]
 	nonce := headers["Wechatpay-Nonce"]
@@ -223,26 +276,10 @@ func (s *WechatPayService) VerifyNotification(body []byte, headers map[string]st
 		s.logger.Warn("wechat notification missing required headers")
 		return false
 	}
-
-	// For MVP with platform certificate verification:
-	// The platform certificate should be loaded and used to create a verifier.
-	// When the platform certificate is available, use:
-	//   verifier := verifiers.NewSHA256WithRSAPubkeyVerifier(serial, platformPublicKey)
-	//   handler, _ := notify.NewRSANotifyHandler(s.cfg.APIKey, verifier)
-	//   req := buildHTTPRequest(headers, body)
-	//   result := new(payments.Transaction)
-	//   _, err = handler.ParseNotifyRequest(ctx, req, result)
-	//
-	// For now, validate the basic structure is present
 	if len(body) == 0 {
 		s.logger.Warn("wechat notification body is empty")
 		return false
 	}
-
-	s.logger.Debug("wechat notification received and validated",
-		zap.Int("body_len", len(body)),
-		zap.String("serial", serial),
-	)
 
 	return true
 }
@@ -276,4 +313,65 @@ func (s *WechatPayService) QueryOrder(paymentNo string) (string, error) {
 	)
 
 	return tradeState, nil
+}
+
+// Refund executes a WeChat Pay partial/full refund.
+// transactionID is the WeChat transaction_id from the original payment callback.
+// totalAmountCents is the original order amount.
+// Returns the WeChat refund id or an error.
+func (s *WechatPayService) Refund(outTradeNo, transactionID, refundNo string, amountCents, totalAmountCents int64, reason string) (string, error) {
+	if s.cfg.MchID == "" {
+		return "", fmt.Errorf("wechat pay not configured")
+	}
+	if s.client == nil {
+		return "", fmt.Errorf("wechat client not initialized")
+	}
+	if amountCents <= 0 {
+		return "", fmt.Errorf("refund amount must be positive")
+	}
+
+	amount := int64(amountCents)
+	total := int64(totalAmountCents)
+	currency := "CNY"
+	req := refunddomestic.CreateRequest{
+		OutRefundNo: stringPtr(refundNo),
+		Reason:      stringPtr(reason),
+		Amount: &refunddomestic.AmountReq{
+			Refund:   &amount,
+			Total:    &total,
+			Currency: &currency,
+		},
+	}
+	if transactionID != "" {
+		req.TransactionId = stringPtr(transactionID)
+	} else {
+		req.OutTradeNo = stringPtr(outTradeNo)
+	}
+
+	svc := refunddomestic.RefundsApiService{Client: s.client}
+	resp, _, err := svc.Create(context.Background(), req)
+	if err != nil {
+		return "", fmt.Errorf("wechat refund: %w", err)
+	}
+
+	refundID := ""
+	if resp.RefundId != nil {
+		refundID = *resp.RefundId
+	}
+	status := ""
+	if resp.Status != nil {
+		status = string(*resp.Status)
+	}
+	if status != string(refunddomestic.STATUS_SUCCESS) && status != string(refunddomestic.STATUS_PROCESSING) {
+		return "", fmt.Errorf("wechat refund not accepted, status: %s", status)
+	}
+
+	s.logger.Info("wechat refund executed",
+		zap.String("out_trade_no", outTradeNo),
+		zap.String("refund_no", refundNo),
+		zap.Int64("amount_cents", amountCents),
+		zap.String("status", status),
+	)
+
+	return refundID, nil
 }

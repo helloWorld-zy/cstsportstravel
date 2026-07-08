@@ -9,6 +9,7 @@ import (
 type GuestBookingInfo struct {
 	NameCN          string    `json:"name_cn" binding:"required"`
 	NamePinyin      string    `json:"name_pinyin" binding:"required"`
+	Phone           string    `json:"phone"`
 	PassportNumber  string    `json:"passport_number" binding:"required"`
 	PassportExpiry  time.Time `json:"passport_expiry" binding:"required"`
 	BirthDate       time.Time `json:"birth_date" binding:"required"`
@@ -46,10 +47,12 @@ func ValidatePassportExpiry(passportExpiry, returnDate time.Time) error {
 }
 
 // ValidateEmergencyContact ensures the emergency contact is not one of the
-// travelling guests.
-func ValidateEmergencyContact(emergencyContactName string, guests []GuestBookingInfo) error {
+// travelling guests. Cross-checks both name and phone number.
+func ValidateEmergencyContact(emergencyContactName, emergencyContactPhone string, guests []GuestBookingInfo) error {
 	for _, g := range guests {
-		if g.NameCN == emergencyContactName {
+		nameMatch := g.NameCN != "" && g.NameCN == emergencyContactName
+		phoneMatch := g.Phone != "" && g.Phone == emergencyContactPhone
+		if nameMatch || phoneMatch {
 			return fmt.Errorf("紧急联系人不能是同行出游人: %s", emergencyContactName)
 		}
 	}

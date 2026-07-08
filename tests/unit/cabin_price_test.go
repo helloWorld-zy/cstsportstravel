@@ -54,19 +54,19 @@ func TestCabinPriceAgeRange_TotalPerPerson(t *testing.T) {
 
 func TestCabinInventory_IsAvailable(t *testing.T) {
 	tests := []struct {
-		name    string
-		total   int
-		sold    int
+		name     string
+		total    int
+		sold     int
 		reserved int
-		maint   int
-		want    bool
+		maint    int
+		want     bool
 	}{
 		{"fully available", 10, 0, 0, 0, true},
 		{"partially sold", 10, 5, 0, 0, true},
 		{"fully reserved", 10, 0, 10, 0, false},
 		{"fully sold", 10, 10, 0, 0, false},
 		{"maintenance", 10, 0, 0, 10, false},
-		{"mixed", 10, 3, 4, 2, true},  // available = 10-3-4-2 = 1 > 0
+		{"mixed", 10, 3, 4, 2, true}, // available = 10-3-4-2 = 1 > 0
 	}
 
 	for _, tt := range tests {
@@ -129,11 +129,11 @@ func TestPerPersonPricing_TotalCalculation(t *testing.T) {
 // TestAgeRangeDifferentiation_Boundary tests age boundary conditions.
 func TestAgeRangeDifferentiation_Boundary(t *testing.T) {
 	tests := []struct {
-		name     string
-		age      int16
-		ageMin   int16
-		ageMax   int16
-		want     bool
+		name   string
+		age    int16
+		ageMin int16
+		ageMax int16
+		want   bool
 	}{
 		{"age 0 - infant lower bound", 0, 0, 2, true},
 		{"age 2 - infant upper bound", 2, 0, 2, true},

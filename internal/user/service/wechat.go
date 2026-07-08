@@ -13,12 +13,14 @@ import (
 
 	"github.com/travel-booking/server/internal/common/config"
 	"github.com/travel-booking/server/internal/common/middleware"
+	"github.com/travel-booking/server/internal/common/response"
+	"github.com/travel-booking/server/internal/shared/encryption"
 	"github.com/travel-booking/server/internal/user/model"
 	"github.com/travel-booking/server/internal/user/repository"
 )
 
-const (
-	wechatTokenURL  = "https://api.weixin.qq.com/sns/oauth2/access_token"
+var (
+	wechatTokenURL    = "https://api.weixin.qq.com/sns/oauth2/access_token"
 	wechatUserInfoURL = "https://api.weixin.qq.com/sns/userinfo"
 )
 
@@ -28,6 +30,8 @@ type WechatService struct {
 	smsService *SMSService
 	jwtManager *middleware.JWTManager
 	cfg        *config.Config
+	encryptor  *encryption.Encryptor
+	httpClient *http.Client
 	logger     *zap.Logger
 }
 
@@ -37,6 +41,7 @@ func NewWechatService(
 	smsService *SMSService,
 	jwtManager *middleware.JWTManager,
 	cfg *config.Config,
+	encryptor *encryption.Encryptor,
 	logger *zap.Logger,
 ) *WechatService {
 	return &WechatService{
@@ -44,6 +49,8 @@ func NewWechatService(
 		smsService: smsService,
 		jwtManager: jwtManager,
 		cfg:        cfg,
+		encryptor:  encryptor,
+		httpClient: http.DefaultClient,
 		logger:     logger,
 	}
 }
@@ -93,7 +100,7 @@ func (s *WechatService) Login(req WechatLoginRequest) (*WechatLoginResponse, err
 			return nil, fmt.Errorf("generate tokens: %w", tokenErr)
 		}
 		return &WechatLoginResponse{
-			User:         toUserResponseFromModel(user),
+			User:         s.toUserResponse(user),
 			AccessToken:  accessToken,
 			RefreshToken: refreshToken,
 		}, nil
@@ -114,8 +121,10 @@ func (s *WechatService) Login(req WechatLoginRequest) (*WechatLoginResponse, err
 		return nil, err
 	}
 
+	phoneHash := s.encryptor.HashDeterministic(req.BindPhone)
+
 	// Check if phone is already registered
-	existingUser, err := s.repo.FindByPhone(req.BindPhone)
+	existingUser, err := s.repo.FindByPhoneHash(phoneHash)
 	if err == nil {
 		// Phone already registered — bind WeChat to existing account
 		if bindErr := s.repo.BindWechat(existingUser.ID, wxUser.OpenID, wxUser.UnionID); bindErr != nil {
@@ -128,7 +137,7 @@ func (s *WechatService) Login(req WechatLoginRequest) (*WechatLoginResponse, err
 			return nil, fmt.Errorf("generate tokens: %w", tokenErr)
 		}
 		return &WechatLoginResponse{
-			User:         toUserResponseFromModel(existingUser),
+			User:         s.toUserResponse(existingUser),
 			AccessToken:  accessToken,
 			RefreshToken: refreshToken,
 		}, nil
@@ -147,8 +156,14 @@ func (s *WechatService) Login(req WechatLoginRequest) (*WechatLoginResponse, err
 		avatarURL = defaultAvatarURL
 	}
 
+	encryptedPhone, err := s.encryptor.Encrypt(req.BindPhone)
+	if err != nil {
+		return nil, fmt.Errorf("encrypt phone: %w", err)
+	}
+
 	newUser := &model.UserAccount{
-		Phone:          req.BindPhone,
+		Phone:          encryptedPhone,
+		PhoneHash:      phoneHash,
 		Nickname:       nickname,
 		AvatarURL:      avatarURL,
 		RealNameStatus: model.RNStatusUnverified,
@@ -169,7 +184,7 @@ func (s *WechatService) Login(req WechatLoginRequest) (*WechatLoginResponse, err
 	}
 
 	return &WechatLoginResponse{
-		User:         toUserResponseFromModel(newUser),
+		User:         s.toUserResponse(newUser),
 		AccessToken:  accessToken,
 		RefreshToken: refreshToken,
 	}, nil
@@ -178,13 +193,15 @@ func (s *WechatService) Login(req WechatLoginRequest) (*WechatLoginResponse, err
 // exchangeCode exchanges a WeChat OAuth code for user info.
 func (s *WechatService) exchangeCode(code string) (*WechatUserInfo, error) {
 	appID := s.cfg.Payment.Wechat.AppID
-	// For WeChat OAuth, we use a separate app secret. For now, use the payment config's app ID.
-	// In production, this should have its own config for WeChat OAuth app secret.
+	secret := s.cfg.Payment.Wechat.OAuthSecret
+	if secret == "" {
+		return nil, ErrWechatOAuthSecretNotConfigured
+	}
 
 	url := fmt.Sprintf("%s?appid=%s&secret=%s&code=%s&grant_type=authorization_code",
-		wechatTokenURL, appID, "", code)
+		wechatTokenURL, appID, secret, code)
 
-	resp, err := http.Get(url)
+	resp, err := s.httpClient.Get(url)
 	if err != nil {
 		return nil, fmt.Errorf("wechat token request: %w", err)
 	}
@@ -215,7 +232,7 @@ func (s *WechatService) exchangeCode(code string) (*WechatUserInfo, error) {
 	userInfoURL := fmt.Sprintf("%s?access_token=%s&openid=%s&lang=zh_CN",
 		wechatUserInfoURL, tokenResp.AccessToken, tokenResp.OpenID)
 
-	infoResp, err := http.Get(userInfoURL)
+	infoResp, err := s.httpClient.Get(userInfoURL)
 	if err != nil {
 		return nil, fmt.Errorf("wechat user info request: %w", err)
 	}
@@ -236,15 +253,17 @@ func (s *WechatService) exchangeCode(code string) (*WechatUserInfo, error) {
 	return &userInfo, nil
 }
 
-// toUserResponseFromModel converts a UserAccount model to UserResponse.
-func toUserResponseFromModel(user *model.UserAccount) *UserResponse {
-	maskedPhone := user.Phone
-	if len(maskedPhone) >= 7 {
-		maskedPhone = maskedPhone[:3] + "****" + maskedPhone[len(maskedPhone)-4:]
+// toUserResponse converts a UserAccount model to UserResponse, decrypting and
+// masking the phone number (R008).
+func (s *WechatService) toUserResponse(user *model.UserAccount) *UserResponse {
+	phone, err := s.encryptor.Decrypt(user.Phone)
+	if err != nil {
+		s.logger.Warn("failed to decrypt user phone", zap.Int64("user_id", user.ID), zap.Error(err))
+		phone = ""
 	}
 	return &UserResponse{
 		ID:             user.ID,
-		Phone:          maskedPhone,
+		Phone:          response.MaskPhone(phone),
 		Nickname:       user.Nickname,
 		AvatarURL:      user.AvatarURL,
 		RealNameStatus: user.RealNameStatus,
@@ -253,3 +272,8 @@ func toUserResponseFromModel(user *model.UserAccount) *UserResponse {
 		CreatedAt:      user.CreatedAt.Format(time.RFC3339),
 	}
 }
+
+// Domain errors.
+var (
+	ErrWechatOAuthSecretNotConfigured = fmt.Errorf("wechat oauth secret is not configured")
+)

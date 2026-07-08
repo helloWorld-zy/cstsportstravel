@@ -66,11 +66,11 @@ func (r *CheckInReminderRepository) ListByOrder(tenantID, orderID int64) ([]mode
 // Used by the Asynq task to find reminders that need to be sent.
 func (r *CheckInReminderRepository) ListPendingScheduledBefore(tenantID int64, before time.Time, limit int) ([]model.CheckInReminder, error) {
 	var reminders []model.CheckInReminder
-	err := r.db.Where("tenant_id = ? AND status = ? AND scheduled_at <= ?",
-		tenantID, model.ReminderStatusPending, before).
-		Order("scheduled_at ASC").
-		Limit(limit).
-		Find(&reminders).Error
+	query := r.db.Where("status = ? AND scheduled_at <= ?", model.ReminderStatusPending, before)
+	if tenantID != 0 {
+		query = query.Where("tenant_id = ?", tenantID)
+	}
+	err := query.Order("scheduled_at ASC").Limit(limit).Find(&reminders).Error
 	return reminders, err
 }
 

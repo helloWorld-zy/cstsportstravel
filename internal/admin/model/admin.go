@@ -12,12 +12,15 @@ type AdminUser struct {
 	Username           string     `gorm:"column:username;size:50;uniqueIndex;not null" json:"username"`
 	PasswordHash       string     `gorm:"column:password_hash;size:255;not null" json:"-"`
 	RealName           string     `gorm:"column:real_name;size:100;not null" json:"real_name"`
-	Phone              string     `gorm:"column:phone;size:20" json:"phone,omitempty"`
+	Phone              string     `gorm:"column:phone;type:text" json:"-"`          // AES-256-GCM encrypted
+	PhoneHash          string     `gorm:"column:phone_hash;size:64;index" json:"-"` // HMAC-SHA256 blind index
 	Email              string     `gorm:"column:email;size:200" json:"email,omitempty"`
 	SupplierID         *int64     `gorm:"column:supplier_id;index" json:"supplier_id,omitempty"`
 	Status             string     `gorm:"column:status;size:20;not null;default:active" json:"status"`
 	MustChangePassword bool       `gorm:"column:must_change_password;not null;default:true" json:"must_change_password"`
 	TOTPSecret         string     `gorm:"column:totp_secret;size:255" json:"-"` // TOTP MFA secret (encrypted)
+	MFAEnabled         bool       `gorm:"column:mfa_enabled;not null;default:false" json:"mfa_enabled"`
+	MFAVerifiedAt      *time.Time `gorm:"column:mfa_verified_at" json:"mfa_verified_at,omitempty"`
 	PasswordChangedAt  *time.Time `gorm:"column:password_changed_at" json:"password_changed_at,omitempty"`
 	LoginFailCount     int        `gorm:"column:login_fail_count;not null;default:0" json:"-"`
 	LockedUntil        *time.Time `gorm:"column:locked_until" json:"-"`
@@ -74,16 +77,16 @@ func (Permission) TableName() string {
 
 // Menu represents a navigation menu entry.
 type Menu struct {
-	ID              int64     `gorm:"primaryKey;autoIncrement" json:"id"`
-	MenuName        string    `gorm:"column:menu_name;size:100;not null" json:"menu_name"`
-	MenuPath        string    `gorm:"column:menu_path;size:200" json:"menu_path,omitempty"`
-	ComponentName   string    `gorm:"column:component_name;size:200" json:"component_name,omitempty"`
-	Icon            string    `gorm:"column:icon;size:100" json:"icon,omitempty"`
-	ParentID        *int64    `gorm:"column:parent_id" json:"parent_id,omitempty"`
-	SortOrder       int       `gorm:"column:sort_order;not null;default:0" json:"sort_order"`
-	PermissionCode  string    `gorm:"column:permission_code;size:100" json:"permission_code,omitempty"`
-	Status          string    `gorm:"column:status;size:20;not null;default:active" json:"status"`
-	CreatedAt       time.Time `gorm:"column:created_at;not null;default:now()" json:"created_at"`
+	ID             int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	MenuName       string    `gorm:"column:menu_name;size:100;not null" json:"menu_name"`
+	MenuPath       string    `gorm:"column:menu_path;size:200" json:"menu_path,omitempty"`
+	ComponentName  string    `gorm:"column:component_name;size:200" json:"component_name,omitempty"`
+	Icon           string    `gorm:"column:icon;size:100" json:"icon,omitempty"`
+	ParentID       *int64    `gorm:"column:parent_id" json:"parent_id,omitempty"`
+	SortOrder      int       `gorm:"column:sort_order;not null;default:0" json:"sort_order"`
+	PermissionCode string    `gorm:"column:permission_code;size:100" json:"permission_code,omitempty"`
+	Status         string    `gorm:"column:status;size:20;not null;default:active" json:"status"`
+	CreatedAt      time.Time `gorm:"column:created_at;not null;default:now()" json:"created_at"`
 }
 
 // TableName overrides the table name.

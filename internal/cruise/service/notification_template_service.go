@@ -27,21 +27,21 @@ const (
 
 // NotificationMessage represents a rendered notification message.
 type NotificationMessage struct {
-	Title    string `json:"title,omitempty"`
-	Content  string `json:"content"`
-	Link     string `json:"link,omitempty"`
-	Channel  NotificationChannel `json:"channel"`
+	Title   string              `json:"title,omitempty"`
+	Content string              `json:"content"`
+	Link    string              `json:"link,omitempty"`
+	Channel NotificationChannel `json:"channel"`
 }
 
 // TemplateData holds the variables available for template rendering.
 type TemplateData struct {
-	OrderID        int64
-	UserName       string
-	ShipName       string
-	SailingNumber  string
-	DepartureDate  string
-	RoomNumber     string
-	CheckinGuideURL string
+	OrderID           int64
+	UserName          string
+	ShipName          string
+	SailingNumber     string
+	DepartureDate     string
+	RoomNumber        string
+	CheckinGuideURL   string
 	TicketDownloadURL string
 }
 

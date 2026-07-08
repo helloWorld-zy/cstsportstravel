@@ -58,9 +58,9 @@ func TestAnalyticsDailySales_Fields(t *testing.T) {
 
 func TestUserRFM_FieldsAndSegment(t *testing.T) {
 	tests := []struct {
-		name     string
-		segment  string
-		r, f, m  int
+		name    string
+		segment string
+		r, f, m int
 	}{
 		{"high value", domain.RFMSegmentHighValue, 5, 5, 5},
 		{"medium value", domain.RFMSegmentMediumValue, 3, 3, 3},

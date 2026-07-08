@@ -95,6 +95,17 @@ func NotFound(c *gin.Context, message string) {
 	Fail(c, http.StatusNotFound, CodeNotFound, message)
 }
 
+// Conflict sends a 409 error response.
+func Conflict(c *gin.Context, message string) {
+	Fail(c, http.StatusConflict, CodeConflict, message)
+}
+
+// InternalServerError sends a 500 error response. Alias of ServerError kept for
+// call sites that prefer the more explicit name.
+func InternalServerError(c *gin.Context, message string) {
+	ServerError(c, message)
+}
+
 // ServerError sends a 500 error response.
 func ServerError(c *gin.Context, message string) {
 	Fail(c, http.StatusInternalServerError, CodeServer, message)

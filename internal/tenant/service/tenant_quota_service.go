@@ -99,23 +99,30 @@ func (s *TenantQuotaService) CheckQuota(tenantID int64, quotaType string, delta 
 }
 
 // IncrementQuota atomically increments a quota counter.
-// Uses Redis INCRBY for atomicity, then syncs to DB.
+// Uses a Redis Lua script to atomically check the limit and increment,
+// preventing concurrent overruns. Syncs the delta to DB asynchronously.
 func (s *TenantQuotaService) IncrementQuota(tenantID int64, quotaType string, delta int64) error {
-	// Check quota first
-	if err := s.CheckQuota(tenantID, quotaType, delta); err != nil {
-		return err
+	quota, err := s.quotaRepo.FindByTenantAndType(tenantID, quotaType)
+	if err != nil {
+		return fmt.Errorf("quota not found: %w", err)
 	}
 
 	redisKey := s.redisKey(tenantID, quotaType)
 
-	// Atomic increment in Redis
-	newVal, err := s.redis.IncrBy(context.Background(), redisKey, delta).Result()
+	// Atomic check-and-increment via Lua.
+	newVal, err := s.atomicIncrQuota(redisKey, quota.MaxValue, delta)
 	if err != nil {
-		s.logger.Error("redis incr failed, falling back to DB",
+		s.logger.Error("redis lua quota increment failed, falling back to DB",
 			zap.String("key", redisKey), zap.Error(err))
-		// Fallback to DB-level atomic increment
+		// Fallback: check then DB-level atomic increment.
+		if err := s.CheckQuota(tenantID, quotaType, delta); err != nil {
+			return err
+		}
 		_, err := s.quotaRepo.IncrementCurrent(tenantID, quotaType, delta)
 		return err
+	}
+	if newVal == -1 {
+		return fmt.Errorf("quota exceeded: %s max %d, please upgrade your plan", quotaType, quota.MaxValue)
 	}
 
 	// Sync to DB (async, non-blocking)
@@ -129,8 +136,7 @@ func (s *TenantQuotaService) IncrementQuota(tenantID int64, quotaType string, de
 	}()
 
 	// Check warning threshold
-	quota, err := s.quotaRepo.FindByTenantAndType(tenantID, quotaType)
-	if err == nil {
+	if quota.MaxValue > 0 {
 		pct := int(newVal * 100 / quota.MaxValue)
 		if pct >= quota.WarnThresholdPct {
 			s.logger.Warn("quota usage reached warning threshold",
@@ -213,4 +219,20 @@ func (s *TenantQuotaService) SyncFromDB(tenantID int64) error {
 // redisKey generates the Redis key for a quota counter.
 func (s *TenantQuotaService) redisKey(tenantID int64, quotaType string) string {
 	return fmt.Sprintf("tenant:%d:quota:%s", tenantID, quotaType)
+}
+
+// atomicIncrQuota executes an atomic check-and-increment Lua script.
+// Returns the new counter value, or -1 if the operation would exceed the limit.
+func (s *TenantQuotaService) atomicIncrQuota(key string, max, delta int64) (int64, error) {
+	script := redis.NewScript(`
+		local key = KEYS[1]
+		local max = tonumber(ARGV[1])
+		local delta = tonumber(ARGV[2])
+		local current = tonumber(redis.call('GET', key) or '0')
+		if current + delta > max then
+			return -1
+		end
+		return redis.call('INCRBY', key, delta)
+	`)
+	return script.Run(context.Background(), s.redis, []string{key}, max, delta).Int64()
 }

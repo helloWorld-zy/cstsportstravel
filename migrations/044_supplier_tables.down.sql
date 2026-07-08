@@ -1,0 +1,4 @@
+DROP TABLE IF EXISTS commission_rule CASCADE;
+DROP TABLE IF EXISTS settlement_statement CASCADE;
+DROP TABLE IF EXISTS supplier_qualification CASCADE;
+DROP TABLE IF EXISTS supplier CASCADE;

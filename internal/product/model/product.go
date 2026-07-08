@@ -25,6 +25,7 @@ func (Category) TableName() string {
 // Product represents a travel product listing.
 type Product struct {
 	ID                 int64           `gorm:"primaryKey;autoIncrement" json:"id"`
+	TenantID           int64           `gorm:"column:tenant_id;not null;index:idx_product_tenant" json:"tenant_id"`
 	ProductNo          string          `gorm:"column:product_no;size:30;uniqueIndex;not null" json:"product_no"`
 	ProductName        string          `gorm:"column:product_name;size:200;not null" json:"product_name"`
 	CategoryID         int64           `gorm:"column:category_id;not null;index" json:"category_id"`
@@ -165,15 +166,20 @@ func (RefundRule) TableName() string {
 
 // ProductReview represents a user review for a product.
 type ProductReview struct {
-	ID          int64           `gorm:"primaryKey;autoIncrement" json:"id"`
-	ProductID   int64           `gorm:"column:product_id;not null;index" json:"product_id"`
-	UserID      int64           `gorm:"column:user_id;not null" json:"user_id"`
-	OrderID     int64           `gorm:"column:order_id;not null;uniqueIndex" json:"order_id"`
-	Rating      int             `gorm:"column:rating;not null" json:"rating"`
-	Content     string          `gorm:"column:content;type:text" json:"content,omitempty"`
-	Images      json.RawMessage `gorm:"column:images;type:jsonb" json:"images,omitempty"`
-	IsAnonymous bool            `gorm:"column:is_anonymous;not null;default:false" json:"is_anonymous"`
-	CreatedAt   time.Time       `gorm:"column:created_at;not null;default:now()" json:"created_at"`
+	ID                  int64           `gorm:"primaryKey;autoIncrement" json:"id"`
+	ProductID           int64           `gorm:"column:product_id;not null;index" json:"product_id"`
+	UserID              int64           `gorm:"column:user_id;not null" json:"user_id"`
+	OrderID             int64           `gorm:"column:order_id;not null;uniqueIndex" json:"order_id"`
+	Rating              int             `gorm:"column:rating;not null" json:"rating"`
+	ServiceRating       *int            `gorm:"column:service_rating" json:"service_rating,omitempty"`       // R117
+	ItineraryRating     *int            `gorm:"column:itinerary_rating" json:"itinerary_rating,omitempty"`   // R117
+	AccommodationRating *int            `gorm:"column:accommodation_rating" json:"accommodation_rating,omitempty"` // R117
+	TransportRating     *int            `gorm:"column:transport_rating" json:"transport_rating,omitempty"`    // R117
+	GuideRating         *int            `gorm:"column:guide_rating" json:"guide_rating,omitempty"`            // R117
+	Content             string          `gorm:"column:content;type:text" json:"content,omitempty"`
+	Images              json.RawMessage `gorm:"column:images;type:jsonb" json:"images,omitempty"`
+	IsAnonymous         bool            `gorm:"column:is_anonymous;not null;default:false" json:"is_anonymous"`
+	CreatedAt           time.Time       `gorm:"column:created_at;not null;default:now()" json:"created_at"`
 }
 
 // TableName overrides the table name.

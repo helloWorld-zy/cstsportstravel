@@ -134,3 +134,41 @@ func (s *AlipayService) QueryOrder(paymentNo string) (string, error) {
 
 	return string(result.TradeStatus), nil
 }
+
+// Refund executes an Alipay partial/full refund.
+// Returns the Alipay trade_no for the refund or an error.
+func (s *AlipayService) Refund(outTradeNo, refundNo string, amountCents int64, reason string) (string, error) {
+	if s.cfg.AppID == "" {
+		return "", fmt.Errorf("alipay not configured")
+	}
+	if s.client == nil {
+		return "", fmt.Errorf("alipay client not initialized")
+	}
+	if amountCents <= 0 {
+		return "", fmt.Errorf("refund amount must be positive")
+	}
+
+	p := alipay.TradeRefund{}
+	p.OutTradeNo = outTradeNo
+	p.OutRequestNo = refundNo
+	p.RefundAmount = fmt.Sprintf("%.2f", float64(amountCents)/100.0)
+	if reason != "" {
+		p.RefundReason = reason
+	}
+
+	resp, err := s.client.TradeRefund(context.Background(), p)
+	if err != nil {
+		return "", fmt.Errorf("alipay refund: %w", err)
+	}
+	if !resp.IsSuccess() {
+		return "", fmt.Errorf("alipay refund failed: %s %s", resp.Code, resp.Msg)
+	}
+
+	s.logger.Info("alipay refund executed",
+		zap.String("out_trade_no", outTradeNo),
+		zap.String("refund_no", refundNo),
+		zap.Int64("amount_cents", amountCents),
+	)
+
+	return resp.TradeNo, nil
+}

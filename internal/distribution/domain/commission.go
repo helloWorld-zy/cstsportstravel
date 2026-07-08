@@ -39,6 +39,9 @@ func (CommissionDetail) TableName() string {
 
 // CanTransitionTo checks if the commission can transition to the given status.
 func (c *CommissionDetail) CanTransitionTo(target string) bool {
+	if c.Status == target {
+		return true
+	}
 	switch c.Status {
 	case CommissionStatusPending:
 		return target == CommissionStatusFrozen || target == CommissionStatusRecovered
@@ -46,6 +49,8 @@ func (c *CommissionDetail) CanTransitionTo(target string) bool {
 		return target == CommissionStatusWithdrawable || target == CommissionStatusRecovered
 	case CommissionStatusWithdrawable:
 		return target == CommissionStatusWithdrawn || target == CommissionStatusRecovered
+	case CommissionStatusWithdrawn:
+		return target == CommissionStatusRecovered
 	default:
 		return false
 	}

@@ -7,12 +7,14 @@
 package service
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"time"
 
 	"go.uber.org/zap"
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	ordermodel "github.com/travel-booking/server/internal/order/model"
 	orderrepo "github.com/travel-booking/server/internal/order/repository"
@@ -23,18 +25,33 @@ import (
 
 // Refund errors.
 var (
-	ErrOrderNotRefundable  = errors.New("order is not eligible for refund")
-	ErrRefundAlreadyExists = errors.New("refund request already exists for this order")
-	ErrRefundNotFound      = errors.New("refund record not found")
+	ErrOrderNotRefundable    = errors.New("order is not eligible for refund")
+	ErrRefundAlreadyExists   = errors.New("refund request already exists for this order")
+	ErrRefundNotFound        = errors.New("refund record not found")
+	ErrRefundAmountExceeded  = errors.New("cumulative refund amount would exceed paid amount")
+	ErrRefundInProgress      = errors.New("a refund is already in progress for this order")
+	ErrInvalidRefundAmount   = errors.New("invalid refund amount")
+	ErrPaymentChannelMissing = errors.New("original payment channel not available")
 )
+
+// RefundGateway executes a refund through the original payment channel.
+// Implementations are provided by the payment gateway adapters.
+type RefundGateway interface {
+	// Refund requests a refund from the payment channel.
+	// channelTradeNo is the channel's own transaction id (e.g. WeChat transaction_id),
+	// which may be empty for channels that only need the merchant payment number.
+	// totalAmountCents is the original transaction amount, required by some channels.
+	Refund(ctx context.Context, channel, paymentNo, channelTradeNo, refundNo string, amountCents, totalAmountCents int64, reason string) (channelRefundNo string, err error)
+}
 
 // RefundService provides business logic for refund operations.
 type RefundService struct {
-	orderRepo   *orderrepo.OrderRepository
-	payRepo     *paymentrepo.PaymentRepository
-	productRepo *productrepo.ProductRepository
-	engine      *CancellationEngine
-	logger      *zap.Logger
+	orderRepo     *orderrepo.OrderRepository
+	payRepo       *paymentrepo.PaymentRepository
+	productRepo   *productrepo.ProductRepository
+	refundGateway RefundGateway
+	engine        *CancellationEngine
+	logger        *zap.Logger
 }
 
 // NewRefundService creates a new RefundService.
@@ -42,14 +59,22 @@ func NewRefundService(
 	orderRepo *orderrepo.OrderRepository,
 	payRepo *paymentrepo.PaymentRepository,
 	productRepo *productrepo.ProductRepository,
+	refundGateway RefundGateway,
 	logger *zap.Logger,
 ) *RefundService {
+	if logger == nil {
+		logger = zap.NewNop()
+	}
+	if refundGateway == nil {
+		logger.Warn("RefundGateway is nil; refunds will fail until a gateway is configured")
+	}
 	return &RefundService{
-		orderRepo:   orderRepo,
-		payRepo:     payRepo,
-		productRepo: productRepo,
-		engine:      NewCancellationEngine(),
-		logger:      logger,
+		orderRepo:     orderRepo,
+		payRepo:       payRepo,
+		productRepo:   productRepo,
+		refundGateway: refundGateway,
+		engine:        NewCancellationEngine(),
+		logger:        logger,
 	}
 }
 
@@ -61,22 +86,27 @@ type RefundRequestInput struct {
 
 // RefundResponse is the response for a refund request.
 type RefundResponse struct {
-	RefundID        int64                  `json:"refund_id"`
-	RefundNo        string                 `json:"refund_no"`
-	RefundAmount    int64                  `json:"refund_amount"`
-	RefundPercentage float64               `json:"refund_percentage"`
-	MatchingRule    string                 `json:"matching_rule"`
-	ApprovalLevel   string                 `json:"approval_level"`
-	Status          string                 `json:"status"`
-	DaysBefore      int                    `json:"days_before"`
-	Calculation     *RefundCalculation     `json:"calculation"`
+	RefundID         int64              `json:"refund_id"`
+	RefundNo         string             `json:"refund_no"`
+	RefundAmount     int64              `json:"refund_amount"`
+	RefundPercentage float64            `json:"refund_percentage"`
+	MatchingRule     string             `json:"matching_rule"`
+	ApprovalLevel    string             `json:"approval_level"`
+	Status           string             `json:"status"`
+	DaysBefore       int                `json:"days_before"`
+	Calculation      *RefundCalculation `json:"calculation"`
 }
 
 // CreateRefundRequest creates a new refund request for an order.
-// Flow: validate order status → load product refund rules → match rule → calculate amount → create refund_record.
-func (s *RefundService) CreateRefundRequest(userID, orderID int64, input RefundRequestInput) (*RefundResponse, error) {
-	// 1. Fetch order
-	order, err := s.orderRepo.FindByID(orderID)
+//
+// The implementation is concurrency-safe:
+//   - It locks the order row with SELECT FOR UPDATE inside a transaction.
+//   - It sums existing non-failed refunds and rejects requests that would exceed
+//     the paid amount.
+//   - It blocks a second in-flight (pending/approved/processing) refund.
+func (s *RefundService) CreateRefundRequest(ctx context.Context, tenantID, userID, orderID int64, input RefundRequestInput) (*RefundResponse, error) {
+	// Pre-load product rules (read-only; done outside the order lock).
+	orderForProduct, err := s.orderRepo.FindByIDBasic(ctx, tenantID, orderID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrOrderNotFound
@@ -84,36 +114,23 @@ func (s *RefundService) CreateRefundRequest(userID, orderID int64, input RefundR
 		return nil, fmt.Errorf("find order: %w", err)
 	}
 
-	// 2. Verify ownership
-	if order.UserID != userID {
+	if orderForProduct.UserID != userID {
 		return nil, ErrOrderNotFound
 	}
 
-	// 3. Check order status - only paid_full and pending_travel are refundable
-	if order.OrderStatus != ordermodel.OrderStatusPaidFull &&
-		order.OrderStatus != ordermodel.OrderStatusPendingTravel {
+	if orderForProduct.OrderStatus != ordermodel.OrderStatusPaidFull &&
+		orderForProduct.OrderStatus != ordermodel.OrderStatusPendingTravel {
 		return nil, ErrOrderNotRefundable
 	}
 
-	// 4. Check for existing refund
-	hasRefund, err := s.hasExistingRefund(orderID)
-	if err != nil {
-		return nil, fmt.Errorf("check existing refund: %w", err)
-	}
-	if hasRefund {
-		return nil, ErrRefundAlreadyExists
-	}
-
-	// 5. Load product refund rules
-	product, err := s.productRepo.FindByID(order.ProductID)
+	product, err := s.productRepo.FindByID(ctx, tenantID, orderForProduct.ProductID)
 	if err != nil {
 		return nil, fmt.Errorf("find product: %w", err)
 	}
 
-	// 6. Find the departure date to calculate days before
 	var departureDate time.Time
 	for _, dep := range product.DepartureDates {
-		if dep.ID == order.DepartureID {
+		if dep.ID == orderForProduct.DepartureID {
 			departureDate = dep.DepartureDate
 			break
 		}
@@ -122,98 +139,126 @@ func (s *RefundService) CreateRefundRequest(userID, orderID int64, input RefundR
 		return nil, fmt.Errorf("departure not found for order")
 	}
 
-	// 7. Calculate days before departure
 	daysBefore := CalculateDaysBeforeDeparture(departureDate)
-
-	// 8. Match cancellation rule
 	match := s.engine.MatchRule(product.RefundRules, daysBefore)
-
-	// 9. Calculate refund amount
-	calc := s.engine.CalculateRefund(order.PayableAmount, match)
+	calc := s.engine.CalculateRefund(orderForProduct.PayableAmount, match)
 	calc.DaysBefore = daysBefore
 
-	// 10. Determine approval level (amount in yuan)
-	refundAmountYuan := float64(calc.RefundAmount) / 100.0
-	approvalLevel := DetermineApprovalLevel(refundAmountYuan)
+	var result *RefundResponse
+	err = s.orderRepo.DB().Transaction(func(tx *gorm.DB) error {
+		// Lock the order row and re-read its current status.
+		var order ordermodel.MainOrder
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).First(&order, orderID).Error; err != nil {
+			if errors.Is(err, gorm.ErrRecordNotFound) {
+				return ErrOrderNotFound
+			}
+			return fmt.Errorf("lock order: %w", err)
+		}
 
-	// 11. Find the original payment transaction
-	payment, err := s.payRepo.FindByOrderID(orderID, "")
+		if order.UserID != userID {
+			return ErrOrderNotFound
+		}
+		if order.OrderStatus != ordermodel.OrderStatusPaidFull &&
+			order.OrderStatus != ordermodel.OrderStatusPendingTravel {
+			return ErrOrderNotRefundable
+		}
+
+		// Cumulative refund check: sum all non-failed refund records.
+		totalRefunded, err := sumRefunded(tx, orderID)
+		if err != nil {
+			return fmt.Errorf("sum refunded: %w", err)
+		}
+		if totalRefunded+calc.RefundAmount > order.PayableAmount {
+			return ErrRefundAmountExceeded
+		}
+
+		// Only one in-flight refund at a time.
+		inFlight, err := hasInFlightRefund(tx, orderID)
+		if err != nil {
+			return fmt.Errorf("check in-flight refund: %w", err)
+		}
+		if inFlight {
+			return ErrRefundInProgress
+		}
+
+		// Find the original payment transaction.
+		payment, err := paymentrepo.NewPaymentRepository(tx).FindByOrderID(ctx, tenantID, orderID, "")
+		if err != nil {
+			return fmt.Errorf("find payment: %w", err)
+		}
+
+		refundNo := generateRefundNo()
+		refundType := paymentmodel.RefundTypePartial
+		if calc.RefundAmount >= order.PayableAmount-totalRefunded {
+			refundType = paymentmodel.RefundTypeFull
+		}
+
+		approvalLevel := DetermineApprovalLevel(float64(calc.RefundAmount) / 100.0)
+
+		record := &paymentmodel.RefundRecord{
+			TenantID:            order.TenantID,
+			OrderID:             orderID,
+			PaymentID:           payment.ID,
+			RefundNo:            refundNo,
+			RefundAmount:        calc.RefundAmount,
+			RefundReason:        input.Reason,
+			RefundType:          refundType,
+			Status:              paymentmodel.RefundStatusPending,
+			ApprovalLevel:       approvalLevel,
+			PreviousOrderStatus: order.OrderStatus,
+		}
+		if err := tx.Create(record).Error; err != nil {
+			return fmt.Errorf("create refund record: %w", err)
+		}
+
+		// Transition order to refunding.
+		if err := orderrepo.NewOrderRepository(tx).UpdateStatus(ctx, tenantID, orderID,
+			order.OrderStatus,
+			ordermodel.OrderStatusRefunding,
+			"user", &userID,
+			fmt.Sprintf("refund requested: %s", input.Reason),
+		); err != nil {
+			return fmt.Errorf("update order status: %w", err)
+		}
+
+		matchingRuleDesc := "无匹配退改规则"
+		if match != nil {
+			matchingRuleDesc = FormatRefundRuleDescription(match, daysBefore)
+		}
+
+		result = &RefundResponse{
+			RefundID:         record.ID,
+			RefundNo:         refundNo,
+			RefundAmount:     calc.RefundAmount,
+			RefundPercentage: calc.RefundPercentage,
+			MatchingRule:     matchingRuleDesc,
+			ApprovalLevel:    approvalLevel,
+			Status:           paymentmodel.RefundStatusPending,
+			DaysBefore:       daysBefore,
+			Calculation:      calc,
+		}
+		return nil
+	})
 	if err != nil {
-		return nil, fmt.Errorf("find payment: %w", err)
-	}
-
-	// 12. Generate refund number
-	refundNo := generateRefundNo()
-
-	// 13. Determine refund type
-	refundType := paymentmodel.RefundTypePartial
-	if calc.RefundAmount >= order.PayableAmount {
-		refundType = paymentmodel.RefundTypeFull
-	}
-
-	// 14. Create refund record
-	record := &paymentmodel.RefundRecord{
-		OrderID:       orderID,
-		PaymentID:     payment.ID,
-		RefundNo:      refundNo,
-		RefundAmount:  calc.RefundAmount,
-		RefundReason:  input.Reason,
-		RefundType:    refundType,
-		Status:        paymentmodel.RefundStatusPending,
-		ApprovalLevel: approvalLevel,
-	}
-
-	if err := s.payRepo.CreateRefundRecord(record); err != nil {
-		return nil, fmt.Errorf("create refund record: %w", err)
-	}
-
-	// 15. Update order status to refunding
-	if err := s.orderRepo.UpdateStatus(orderID,
-		order.OrderStatus,
-		ordermodel.OrderStatusRefunding,
-		"user", &userID,
-		fmt.Sprintf("refund requested: %s", input.Reason),
-	); err != nil {
-		s.logger.Error("failed to update order status to refunding",
-			zap.Int64("order_id", orderID),
-			zap.Error(err),
-		)
-	}
-
-	// 16. Build matching rule description
-	matchingRuleDesc := ""
-	if match != nil {
-		matchingRuleDesc = FormatRefundRuleDescription(match, daysBefore)
-	} else {
-		matchingRuleDesc = "无匹配退改规则"
+		return nil, err
 	}
 
 	s.logger.Info("refund request created",
 		zap.Int64("order_id", orderID),
-		zap.Int64("refund_id", record.ID),
-		zap.String("refund_no", refundNo),
-		zap.Int64("refund_amount", calc.RefundAmount),
-		zap.String("approval_level", approvalLevel),
+		zap.Int64("refund_id", result.RefundID),
+		zap.String("refund_no", result.RefundNo),
+		zap.Int64("refund_amount", result.RefundAmount),
+		zap.String("approval_level", result.ApprovalLevel),
 		zap.Int("days_before", daysBefore),
 	)
 
-	return &RefundResponse{
-		RefundID:         record.ID,
-		RefundNo:         refundNo,
-		RefundAmount:     calc.RefundAmount,
-		RefundPercentage: calc.RefundPercentage,
-		MatchingRule:     matchingRuleDesc,
-		ApprovalLevel:    approvalLevel,
-		Status:           paymentmodel.RefundStatusPending,
-		DaysBefore:       daysBefore,
-		Calculation:      calc,
-	}, nil
+	return result, nil
 }
 
 // GetRefundStatus returns the refund status for an order.
-func (s *RefundService) GetRefundStatus(userID, orderID int64) (*paymentmodel.RefundRecord, error) {
+func (s *RefundService) GetRefundStatus(ctx context.Context, tenantID, userID, orderID int64) (*paymentmodel.RefundRecord, error) {
 	// Verify order ownership
-	order, err := s.orderRepo.FindByIDBasic(orderID)
+	order, err := s.orderRepo.FindByIDBasic(ctx, tenantID, orderID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrOrderNotFound
@@ -224,8 +269,7 @@ func (s *RefundService) GetRefundStatus(userID, orderID int64) (*paymentmodel.Re
 		return nil, ErrOrderNotFound
 	}
 
-	// Find refund record
-	record, err := s.findRefundByOrderID(orderID)
+	record, err := s.findRefundByOrderID(ctx, tenantID, orderID)
 	if err != nil {
 		return nil, err
 	}
@@ -234,9 +278,9 @@ func (s *RefundService) GetRefundStatus(userID, orderID int64) (*paymentmodel.Re
 }
 
 // ApproveRefund approves a pending refund (admin operation).
-// CHK099: After approval, executes the refund via payment channel with failure handling.
-func (s *RefundService) ApproveRefund(refundID int64, approverID int64, note string) error {
-	record, err := s.payRepo.FindRefundByID(refundID)
+// After approval, executes the refund via the configured payment channel.
+func (s *RefundService) ApproveRefund(ctx context.Context, tenantID, refundID, approverID int64, note string) error {
+	record, err := s.payRepo.FindRefundByID(ctx, tenantID, refundID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrRefundNotFound
@@ -248,7 +292,6 @@ func (s *RefundService) ApproveRefund(refundID int64, approverID int64, note str
 		return fmt.Errorf("refund is not in pending status, current: %s", record.Status)
 	}
 
-	// Update refund status to approved
 	now := time.Now()
 	if err := s.payRepo.UpdateRefundStatus(refundID, paymentmodel.RefundStatusApproved, map[string]interface{}{
 		"approved_by": approverID,
@@ -257,21 +300,8 @@ func (s *RefundService) ApproveRefund(refundID int64, approverID int64, note str
 		return fmt.Errorf("update refund status: %w", err)
 	}
 
-	// Update order status
-	if err := s.orderRepo.UpdateStatus(record.OrderID,
-		ordermodel.OrderStatusRefunding,
-		ordermodel.OrderStatusRefunding, // stays refunding until refund completes
-		"admin", &approverID,
-		fmt.Sprintf("refund approved: %s", note),
-	); err != nil {
-		s.logger.Error("failed to update order status after approval",
-			zap.Int64("order_id", record.OrderID),
-			zap.Error(err),
-		)
-	}
-
-	// CHK099: Execute refund via payment channel
-	go s.executeRefund(record)
+	// Execute the refund asynchronously; failures are handled inside executeRefund.
+	go s.executeRefund(ctx, tenantID, record)
 
 	s.logger.Info("refund approved",
 		zap.Int64("refund_id", refundID),
@@ -282,10 +312,9 @@ func (s *RefundService) ApproveRefund(refundID int64, approverID int64, note str
 }
 
 // executeRefund processes the refund through the payment channel.
-// On failure, marks the refund as "failed" and logs the error for manual processing.
-// CHK099: Implements refund failure handling per Edge Case requirements.
-func (s *RefundService) executeRefund(record *paymentmodel.RefundRecord) {
-	// Update status to processing
+// On failure, marks the refund as "failed" and leaves the order in refunding
+// for manual processing. On success, transitions the order to refunded.
+func (s *RefundService) executeRefund(ctx context.Context, tenantID int64, record *paymentmodel.RefundRecord) {
 	if err := s.payRepo.UpdateRefundStatus(record.ID, paymentmodel.RefundStatusProcessing, nil); err != nil {
 		s.logger.Error("failed to update refund to processing",
 			zap.Int64("refund_id", record.ID),
@@ -294,8 +323,7 @@ func (s *RefundService) executeRefund(record *paymentmodel.RefundRecord) {
 		return
 	}
 
-	// Load original payment to get channel info
-	payment, err := s.payRepo.FindByID(record.PaymentID)
+	payment, err := s.payRepo.FindByID(ctx, tenantID, record.PaymentID)
 	if err != nil {
 		s.logger.Error("failed to find original payment for refund execution",
 			zap.Int64("refund_id", record.ID),
@@ -306,20 +334,38 @@ func (s *RefundService) executeRefund(record *paymentmodel.RefundRecord) {
 		return
 	}
 
-	// Execute refund via payment channel
-	// In production, call Alipay/WeChat refund API here
-	s.logger.Info("executing refund via payment channel",
-		zap.Int64("refund_id", record.ID),
-		zap.String("channel", payment.Channel),
-		zap.Int64("amount", record.RefundAmount),
-		zap.String("refund_no", record.RefundNo),
-	)
+	if s.refundGateway == nil {
+		s.markRefundFailed(record.ID, record.OrderID, "refund gateway not configured")
+		return
+	}
 
-	// Simulate success for now (actual channel integration in production)
-	// Mark refund as successful
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+
+	channelRefundNo, err := s.refundGateway.Refund(
+		ctx,
+		payment.Channel,
+		payment.PaymentNo,
+		payment.ChannelTradeNo,
+		record.RefundNo,
+		record.RefundAmount,
+		payment.Amount,
+		record.RefundReason,
+	)
+	if err != nil {
+		s.logger.Error("refund gateway returned failure",
+			zap.Int64("refund_id", record.ID),
+			zap.String("channel", payment.Channel),
+			zap.Error(err),
+		)
+		s.markRefundFailed(record.ID, record.OrderID, fmt.Sprintf("channel refund failed: %v", err))
+		return
+	}
+
 	completedAt := time.Now()
 	if err := s.payRepo.UpdateRefundStatus(record.ID, paymentmodel.RefundStatusSuccess, map[string]interface{}{
-		"completed_at": completedAt,
+		"completed_at":      completedAt,
+		"channel_refund_no": channelRefundNo,
 	}); err != nil {
 		s.logger.Error("failed to mark refund as successful",
 			zap.Int64("refund_id", record.ID),
@@ -328,8 +374,7 @@ func (s *RefundService) executeRefund(record *paymentmodel.RefundRecord) {
 		return
 	}
 
-	// Update order status to refunded
-	if err := s.orderRepo.UpdateStatus(record.OrderID,
+	if err := s.orderRepo.UpdateStatus(ctx, tenantID, record.OrderID,
 		ordermodel.OrderStatusRefunding,
 		ordermodel.OrderStatusRefunded,
 		"system", nil, "refund completed",
@@ -343,11 +388,11 @@ func (s *RefundService) executeRefund(record *paymentmodel.RefundRecord) {
 	s.logger.Info("refund executed successfully",
 		zap.Int64("refund_id", record.ID),
 		zap.Int64("order_id", record.OrderID),
+		zap.String("channel_refund_no", channelRefundNo),
 	)
 }
 
 // markRefundFailed marks a refund as failed and logs the error for manual processing.
-// This handles the case where the payment channel rejects the refund or is unavailable.
 func (s *RefundService) markRefundFailed(refundID, orderID int64, reason string) {
 	if err := s.payRepo.UpdateRefundStatus(refundID, paymentmodel.RefundStatusFailed, map[string]interface{}{
 		"channel_refund_no": "FAILED:" + reason,
@@ -358,7 +403,6 @@ func (s *RefundService) markRefundFailed(refundID, orderID int64, reason string)
 		)
 	}
 
-	// Keep order in refunding status so admin can retry or manually process
 	s.logger.Error("REFUND EXECUTION FAILED — manual intervention required",
 		zap.Int64("refund_id", refundID),
 		zap.Int64("order_id", orderID),
@@ -367,8 +411,9 @@ func (s *RefundService) markRefundFailed(refundID, orderID int64, reason string)
 }
 
 // RejectRefund rejects a pending refund (admin operation).
-func (s *RefundService) RejectRefund(refundID int64, approverID int64, reason string) error {
-	record, err := s.payRepo.FindRefundByID(refundID)
+// The order status is restored to the status recorded before the refund request.
+func (s *RefundService) RejectRefund(ctx context.Context, tenantID, refundID, approverID int64, reason string) error {
+	record, err := s.payRepo.FindRefundByID(ctx, tenantID, refundID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrRefundNotFound
@@ -380,18 +425,22 @@ func (s *RefundService) RejectRefund(refundID int64, approverID int64, reason st
 		return fmt.Errorf("refund is not in pending status, current: %s", record.Status)
 	}
 
-	// Update refund status to failed
+	now := time.Now()
 	if err := s.payRepo.UpdateRefundStatus(refundID, paymentmodel.RefundStatusFailed, map[string]interface{}{
 		"approved_by": approverID,
-		"approved_at": time.Now(),
+		"approved_at": now,
 	}); err != nil {
 		return fmt.Errorf("update refund status: %w", err)
 	}
 
-	// Revert order status back to previous state
-	if err := s.orderRepo.UpdateStatus(record.OrderID,
+	previousStatus := record.PreviousOrderStatus
+	if previousStatus == "" {
+		previousStatus = ordermodel.OrderStatusPaidFull
+	}
+
+	if err := s.orderRepo.UpdateStatus(ctx, tenantID, record.OrderID,
 		ordermodel.OrderStatusRefunding,
-		ordermodel.OrderStatusPaidFull, // revert to paid_full
+		previousStatus,
 		"admin", &approverID,
 		fmt.Sprintf("refund rejected: %s", reason),
 	); err != nil {
@@ -410,24 +459,51 @@ func (s *RefundService) RejectRefund(refundID int64, approverID int64, reason st
 	return nil
 }
 
+// sumRefunded returns the total amount of non-failed refunds for an order.
+func sumRefunded(tx *gorm.DB, orderID int64) (int64, error) {
+	var total int64
+	err := tx.Model(&paymentmodel.RefundRecord{}).
+		Where("order_id = ? AND status NOT IN ?", orderID, []string{
+			paymentmodel.RefundStatusFailed,
+		}).
+		Select("COALESCE(SUM(refund_amount), 0)").
+		Scan(&total).Error
+	return total, err
+}
+
+// hasInFlightRefund returns true if the order has a refund that is already being
+// processed and has not reached a terminal state.
+func hasInFlightRefund(tx *gorm.DB, orderID int64) (bool, error) {
+	var count int64
+	err := tx.Model(&paymentmodel.RefundRecord{}).
+		Where("order_id = ? AND status IN ?", orderID, []string{
+			paymentmodel.RefundStatusPending,
+			paymentmodel.RefundStatusApproved,
+			paymentmodel.RefundStatusProcessing,
+		}).
+		Count(&count).Error
+	return count > 0, err
+}
+
 // hasExistingRefund checks if an order already has a pending or approved refund.
-func (s *RefundService) hasExistingRefund(orderID int64) (bool, error) {
-	record, err := s.payRepo.FindRefundByOrderID(orderID)
+// Kept for backward compatibility; CreateRefundRequest now uses the transactional
+// cumulative checks above.
+func (s *RefundService) hasExistingRefund(ctx context.Context, tenantID, orderID int64) (bool, error) {
+	record, err := s.payRepo.FindRefundByOrderID(ctx, tenantID, orderID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return false, nil
 		}
 		return false, err
 	}
-	// Consider pending and approved refunds as existing
 	return record.Status == paymentmodel.RefundStatusPending ||
 		record.Status == paymentmodel.RefundStatusApproved ||
 		record.Status == paymentmodel.RefundStatusProcessing, nil
 }
 
 // findRefundByOrderID finds the latest refund record for an order.
-func (s *RefundService) findRefundByOrderID(orderID int64) (*paymentmodel.RefundRecord, error) {
-	record, err := s.payRepo.FindRefundByOrderID(orderID)
+func (s *RefundService) findRefundByOrderID(ctx context.Context, tenantID, orderID int64) (*paymentmodel.RefundRecord, error) {
+	record, err := s.payRepo.FindRefundByOrderID(ctx, tenantID, orderID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil, ErrRefundNotFound

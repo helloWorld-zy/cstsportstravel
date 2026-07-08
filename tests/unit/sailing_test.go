@@ -39,10 +39,10 @@ func TestSailing_CanTransitionTo(t *testing.T) {
 
 func TestSailing_IsBookable(t *testing.T) {
 	tests := []struct {
-		name       string
-		status     string
-		sales      string
-		wantBook   bool
+		name     string
+		status   string
+		sales    string
+		wantBook bool
 	}{
 		{"on_sale + open", model.SailingStatusOnSale, model.SalesStatusOpen, true},
 		{"on_sale + closed", model.SailingStatusOnSale, model.SalesStatusClosed, false},

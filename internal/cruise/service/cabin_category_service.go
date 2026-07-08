@@ -30,45 +30,45 @@ func NewCabinCategoryService(
 
 // CreateCabinCategoryRequest holds the request body for creating a cabin category.
 type CreateCabinCategoryRequest struct {
-	CruiseShipID    int64            `json:"cruise_ship_id" binding:"required"`
-	Code            string           `json:"code" binding:"required,oneof=INT OCV BAL SUI"`
-	SubTypeCode     *string          `json:"sub_type_code" binding:"omitempty,max=5"`
-	SubTypeNameCN   *string          `json:"sub_type_name_cn" binding:"omitempty,max=50"`
-	SubTypeNameEN   *string          `json:"sub_type_name_en" binding:"omitempty,max=50"`
-	NameCN          string           `json:"name_cn" binding:"required,max=50"`
-	NameEN          string           `json:"name_en" binding:"required,max=50"`
-	MinAreaSQM      float64          `json:"min_area_sqm" binding:"required,gt=0"`
-	MaxAreaSQM      float64          `json:"max_area_sqm" binding:"required,gt=0"`
-	HasBalcony      bool             `json:"has_balcony"`
-	BalconyAreaSQM  *float64         `json:"balcony_area_sqm"`
-	HasObstruction  *bool            `json:"has_obstruction"`
-	ObstructionType *string          `json:"obstruction_type"`
-	MaxOccupancy    int              `json:"max_occupancy" binding:"required,min=1,max=4"`
-	BedConfig       json.RawMessage  `json:"bed_config" binding:"required"`
-	Facilities      json.RawMessage  `json:"facilities" binding:"required"`
-	ViewType        string           `json:"view_type" binding:"required,oneof=none window balcony panoramic"`
-	IsAccessible    *bool            `json:"is_accessible"`
-	PriceModifier   *float64         `json:"price_modifier" binding:"omitempty,gt=0,lt=2"`
+	CruiseShipID    int64           `json:"cruise_ship_id" binding:"required"`
+	Code            string          `json:"code" binding:"required,oneof=INT OCV BAL SUI"`
+	SubTypeCode     *string         `json:"sub_type_code" binding:"omitempty,max=5"`
+	SubTypeNameCN   *string         `json:"sub_type_name_cn" binding:"omitempty,max=50"`
+	SubTypeNameEN   *string         `json:"sub_type_name_en" binding:"omitempty,max=50"`
+	NameCN          string          `json:"name_cn" binding:"required,max=50"`
+	NameEN          string          `json:"name_en" binding:"required,max=50"`
+	MinAreaSQM      float64         `json:"min_area_sqm" binding:"required,gt=0"`
+	MaxAreaSQM      float64         `json:"max_area_sqm" binding:"required,gt=0"`
+	HasBalcony      bool            `json:"has_balcony"`
+	BalconyAreaSQM  *float64        `json:"balcony_area_sqm"`
+	HasObstruction  *bool           `json:"has_obstruction"`
+	ObstructionType *string         `json:"obstruction_type"`
+	MaxOccupancy    int             `json:"max_occupancy" binding:"required,min=1,max=4"`
+	BedConfig       json.RawMessage `json:"bed_config" binding:"required"`
+	Facilities      json.RawMessage `json:"facilities" binding:"required"`
+	ViewType        string          `json:"view_type" binding:"required,oneof=none window balcony panoramic"`
+	IsAccessible    *bool           `json:"is_accessible"`
+	PriceModifier   *float64        `json:"price_modifier" binding:"omitempty,gt=0,lt=2"`
 }
 
 // UpdateCabinCategoryRequest holds the request body for updating a cabin category.
 type UpdateCabinCategoryRequest struct {
-	NameCN          *string          `json:"name_cn" binding:"omitempty,max=50"`
-	NameEN          *string          `json:"name_en" binding:"omitempty,max=50"`
-	SubTypeNameCN   *string          `json:"sub_type_name_cn" binding:"omitempty,max=50"`
-	SubTypeNameEN   *string          `json:"sub_type_name_en" binding:"omitempty,max=50"`
-	MinAreaSQM      *float64         `json:"min_area_sqm" binding:"omitempty,gt=0"`
-	MaxAreaSQM      *float64         `json:"max_area_sqm" binding:"omitempty,gt=0"`
-	HasBalcony      *bool            `json:"has_balcony"`
-	BalconyAreaSQM  *float64         `json:"balcony_area_sqm"`
-	HasObstruction  *bool            `json:"has_obstruction"`
-	ObstructionType *string          `json:"obstruction_type"`
-	MaxOccupancy    *int             `json:"max_occupancy" binding:"omitempty,min=1,max=4"`
-	BedConfig       json.RawMessage  `json:"bed_config"`
-	Facilities      json.RawMessage  `json:"facilities"`
-	ViewType        *string          `json:"view_type" binding:"omitempty,oneof=none window balcony panoramic"`
-	IsAccessible    *bool            `json:"is_accessible"`
-	PriceModifier   *float64         `json:"price_modifier" binding:"omitempty,gt=0,lt=2"`
+	NameCN          *string         `json:"name_cn" binding:"omitempty,max=50"`
+	NameEN          *string         `json:"name_en" binding:"omitempty,max=50"`
+	SubTypeNameCN   *string         `json:"sub_type_name_cn" binding:"omitempty,max=50"`
+	SubTypeNameEN   *string         `json:"sub_type_name_en" binding:"omitempty,max=50"`
+	MinAreaSQM      *float64        `json:"min_area_sqm" binding:"omitempty,gt=0"`
+	MaxAreaSQM      *float64        `json:"max_area_sqm" binding:"omitempty,gt=0"`
+	HasBalcony      *bool           `json:"has_balcony"`
+	BalconyAreaSQM  *float64        `json:"balcony_area_sqm"`
+	HasObstruction  *bool           `json:"has_obstruction"`
+	ObstructionType *string         `json:"obstruction_type"`
+	MaxOccupancy    *int            `json:"max_occupancy" binding:"omitempty,min=1,max=4"`
+	BedConfig       json.RawMessage `json:"bed_config"`
+	Facilities      json.RawMessage `json:"facilities"`
+	ViewType        *string         `json:"view_type" binding:"omitempty,oneof=none window balcony panoramic"`
+	IsAccessible    *bool           `json:"is_accessible"`
+	PriceModifier   *float64        `json:"price_modifier" binding:"omitempty,gt=0,lt=2"`
 }
 
 // Create creates a new cabin category.

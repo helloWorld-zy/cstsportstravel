@@ -15,14 +15,14 @@ import (
 
 // CruiseSearchService provides C端 search and browsing logic.
 type CruiseSearchService struct {
-	db         *gorm.DB
-	sailRepo   *repository.SailingRepository
-	shipRepo   *repository.CruiseShipRepository
-	catRepo    *repository.CabinCategoryRepository
-	priceRepo  *repository.CabinPriceRepository
-	invRepo    *repository.CabinInventoryRepository
+	db           *gorm.DB
+	sailRepo     *repository.SailingRepository
+	shipRepo     *repository.CruiseShipRepository
+	catRepo      *repository.CabinCategoryRepository
+	priceRepo    *repository.CabinPriceRepository
+	invRepo      *repository.CabinInventoryRepository
 	facilityRepo *repository.CruiseFacilityRepository
-	logger     *zap.Logger
+	logger       *zap.Logger
 }
 
 // NewCruiseSearchService creates a new CruiseSearchService.
@@ -75,19 +75,19 @@ func (f *SearchFilter) SetDefaults() {
 
 // SearchResultItem represents a single sailing in search results.
 type SearchResultItem struct {
-	SailingID      int64   `json:"sailing_id"`
-	SailingNumber  string  `json:"sailing_number"`
-	RouteName      string  `json:"route_name"`
-	ShipNameCN     string  `json:"ship_name_cn"`
-	ShipNameEN     string  `json:"ship_name_en"`
-	DepartureDate  string  `json:"departure_date"`
-	ReturnDate     string  `json:"return_date"`
-	DurationDays   int     `json:"duration_days"`
-	DeparturePort  string  `json:"departure_port"`
-	MinPriceCents  int64   `json:"min_price_cents"`
-	MinPriceDisplay string `json:"min_price_display"`
-	RouteMapURL    *string `json:"route_map_url,omitempty"`
-	PromoTag       *string `json:"promo_tag,omitempty"`
+	SailingID       int64   `json:"sailing_id"`
+	SailingNumber   string  `json:"sailing_number"`
+	RouteName       string  `json:"route_name"`
+	ShipNameCN      string  `json:"ship_name_cn"`
+	ShipNameEN      string  `json:"ship_name_en"`
+	DepartureDate   string  `json:"departure_date"`
+	ReturnDate      string  `json:"return_date"`
+	DurationDays    int     `json:"duration_days"`
+	DeparturePort   string  `json:"departure_port"`
+	MinPriceCents   int64   `json:"min_price_cents"`
+	MinPriceDisplay string  `json:"min_price_display"`
+	RouteMapURL     *string `json:"route_map_url,omitempty"`
+	PromoTag        *string `json:"promo_tag,omitempty"`
 }
 
 // SearchResponse is the paginated search result.
@@ -186,11 +186,11 @@ func (s *CruiseSearchService) Search(tenantID int64, filter SearchFilter) (*Sear
 
 // CalendarEntry represents one day in the sailing calendar.
 type CalendarEntry struct {
-	Date          string `json:"date"`
-	MinPriceCents int64  `json:"min_price_cents"`
+	Date            string `json:"date"`
+	MinPriceCents   int64  `json:"min_price_cents"`
 	MinPriceDisplay string `json:"min_price_display"`
-	StockStatus   string `json:"stock_status"` // sufficient, tight, sold_out
-	SailingID     int64  `json:"sailing_id"`
+	StockStatus     string `json:"stock_status"` // sufficient, tight, sold_out
+	SailingID       int64  `json:"sailing_id"`
 }
 
 // GetCalendar returns calendar view data for a cruise ship's upcoming sailings.
@@ -231,31 +231,31 @@ func (s *CruiseSearchService) GetCalendar(tenantID, cruiseShipID int64) ([]Calen
 
 // ShipDetailResponse is the C端 ship detail response.
 type ShipDetailResponse struct {
-	ID                int64                   `json:"id"`
-	NameCN            string                  `json:"name_cn"`
-	NameEN            string                  `json:"name_en"`
-	GrossTonnage      int                     `json:"gross_tonnage"`
-	PassengerCapacity int                     `json:"passenger_capacity"`
-	CrewCount         int                     `json:"crew_count"`
-	CabinCount        int                     `json:"cabin_count"`
-	MaidenYear        int                     `json:"maiden_year"`
-	DeckCount         int                     `json:"deck_count"`
-	LengthMeters      *float64                `json:"length_meters,omitempty"`
-	SpeedKnots        *float64                `json:"speed_knots,omitempty"`
-	HeroMedia         json.RawMessage         `json:"hero_media,omitempty"`
-	PromoHeadline     *string                 `json:"promo_headline,omitempty"`
-	PromoSubheadline  *string                 `json:"promo_subheadline,omitempty"`
-	CompanyBackground *string                 `json:"company_background,omitempty"`
-	Highlights        json.RawMessage         `json:"highlights,omitempty"`
-	DeckPlanURL       *string                 `json:"deck_plan_url,omitempty"`
-	Facilities        []FacilityByCategory    `json:"facilities"`
-	UpcomingSailings  []SearchResultItem      `json:"upcoming_sailings"`
+	ID                int64                `json:"id"`
+	NameCN            string               `json:"name_cn"`
+	NameEN            string               `json:"name_en"`
+	GrossTonnage      int                  `json:"gross_tonnage"`
+	PassengerCapacity int                  `json:"passenger_capacity"`
+	CrewCount         int                  `json:"crew_count"`
+	CabinCount        int                  `json:"cabin_count"`
+	MaidenYear        int                  `json:"maiden_year"`
+	DeckCount         int                  `json:"deck_count"`
+	LengthMeters      *float64             `json:"length_meters,omitempty"`
+	SpeedKnots        *float64             `json:"speed_knots,omitempty"`
+	HeroMedia         json.RawMessage      `json:"hero_media,omitempty"`
+	PromoHeadline     *string              `json:"promo_headline,omitempty"`
+	PromoSubheadline  *string              `json:"promo_subheadline,omitempty"`
+	CompanyBackground *string              `json:"company_background,omitempty"`
+	Highlights        json.RawMessage      `json:"highlights,omitempty"`
+	DeckPlanURL       *string              `json:"deck_plan_url,omitempty"`
+	Facilities        []FacilityByCategory `json:"facilities"`
+	UpcomingSailings  []SearchResultItem   `json:"upcoming_sailings"`
 }
 
 // FacilityByCategory groups facilities by category.
 type FacilityByCategory struct {
-	CategoryCode string              `json:"category_code"`
-	CategoryName string              `json:"category_name"`
+	CategoryCode string                 `json:"category_code"`
+	CategoryName string                 `json:"category_name"`
 	Facilities   []model.CruiseFacility `json:"facilities"`
 }
 
@@ -323,26 +323,26 @@ func (s *CruiseSearchService) GetShipDetail(tenantID, shipID int64) (*ShipDetail
 
 // CabinComparisonCategory represents a main cabin type with sub-types for comparison.
 type CabinComparisonCategory struct {
-	Code     string                       `json:"code"`
-	NameCN   string                       `json:"name_cn"`
-	NameEN   string                       `json:"name_en"`
-	SubTypes []CabinComparisonSubType     `json:"sub_types"`
+	Code     string                   `json:"code"`
+	NameCN   string                   `json:"name_cn"`
+	NameEN   string                   `json:"name_en"`
+	SubTypes []CabinComparisonSubType `json:"sub_types"`
 }
 
 // CabinComparisonSubType is a single cabin sub-type in comparison.
 type CabinComparisonSubType struct {
-	SubTypeCode     string          `json:"sub_type_code"`
-	SubTypeNameCN   string          `json:"sub_type_name_cn"`
-	SubTypeNameEN   string          `json:"sub_type_name_en"`
-	AreaSQM         float64         `json:"area_sqm"`
-	HasBalcony      bool            `json:"has_balcony"`
-	BalconyAreaSQM  *float64        `json:"balcony_area_sqm,omitempty"`
-	ViewType        string          `json:"view_type"`
-	MaxOccupancy    int             `json:"max_occupancy"`
-	BedConfig       json.RawMessage `json:"bed_config"`
-	Facilities      json.RawMessage `json:"facilities"`
-	PriceFromCents  int64           `json:"price_from_cents"`
-	PriceFromDisplay string         `json:"price_from_display"`
+	SubTypeCode      string          `json:"sub_type_code"`
+	SubTypeNameCN    string          `json:"sub_type_name_cn"`
+	SubTypeNameEN    string          `json:"sub_type_name_en"`
+	AreaSQM          float64         `json:"area_sqm"`
+	HasBalcony       bool            `json:"has_balcony"`
+	BalconyAreaSQM   *float64        `json:"balcony_area_sqm,omitempty"`
+	ViewType         string          `json:"view_type"`
+	MaxOccupancy     int             `json:"max_occupancy"`
+	BedConfig        json.RawMessage `json:"bed_config"`
+	Facilities       json.RawMessage `json:"facilities"`
+	PriceFromCents   int64           `json:"price_from_cents"`
+	PriceFromDisplay string          `json:"price_from_display"`
 }
 
 // GetCabinComparison returns cabin categories grouped by main type for comparison.

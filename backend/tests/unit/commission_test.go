@@ -12,12 +12,13 @@
 package unit
 
 import (
+	"fmt"
 	"math"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/suite"
-	"github.com/travel-booking/server/internal/distribution/domain"
+	"github.com/travel-booking/server/backend/internal/distribution/domain"
 )
 
 type CommissionCalculationTestSuite struct {

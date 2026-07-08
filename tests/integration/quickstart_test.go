@@ -288,7 +288,7 @@ func TestQuickstartVS1_VS8(t *testing.T) {
 				"product_name":       "云南丽江大理5日游",
 				"category_id":        1,
 				"origin_city":        "上海",
-				"destination_cities":  []string{"丽江", "大理"},
+				"destination_cities": []string{"丽江", "大理"},
 				"days":               5,
 				"nights":             4,
 				"transport_mode":     "flight",

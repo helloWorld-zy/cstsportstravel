@@ -91,7 +91,7 @@ func (s *SMSService) SendCode(ctx context.Context, phone string) (int, error) {
 		s.rdb.Expire(ctx, dailyKey, smsDailyTTL)
 	}
 	if count > smsDailyMax {
-		return 0, ErrDailyLimitExceeded
+		return 0, ErrDailySMSLimitExceeded
 	}
 
 	// Generate code
@@ -249,7 +249,7 @@ func (s *SMSService) sendViaProvider(ctx context.Context, phone, code string) er
 // Domain errors for SMS operations.
 var (
 	ErrRateLimited      = fmt.Errorf("please wait 60 seconds before requesting another code")
-	ErrDailyLimitExceeded = fmt.Errorf("daily SMS limit exceeded (max %d per day)", smsDailyMax)
+	ErrDailySMSLimitExceeded = fmt.Errorf("daily SMS limit exceeded (max %d per day)", smsDailyMax)
 	ErrPhoneLocked      = fmt.Errorf("phone number locked due to too many failed attempts, try again in 15 minutes")
 	ErrCodeExpired      = fmt.Errorf("verification code has expired")
 	ErrCodeInvalid      = fmt.Errorf("invalid verification code")

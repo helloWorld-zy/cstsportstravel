@@ -7,28 +7,43 @@ import (
 	"go.uber.org/zap"
 
 	adminmodel "github.com/travel-booking/server/internal/admin/model"
-	adminrepo "github.com/travel-booking/server/internal/admin/repository"
+	"github.com/travel-booking/server/internal/common/middleware"
 	"github.com/travel-booking/server/internal/common/response"
 	"github.com/travel-booking/server/internal/product/model"
 	"github.com/travel-booking/server/internal/product/repository"
 	"github.com/travel-booking/server/internal/product/service"
 )
 
+// BannerRepository is the minimal interface needed for homepage banners (R158).
+type BannerRepository interface {
+	FindActiveBanners(position string) ([]adminmodel.HomepageBanner, error)
+}
+
+// CategoryRepository is the minimal interface needed for homepage categories.
+type CategoryRepository interface {
+	FindAll() ([]model.Category, error)
+}
+
+// DestinationRepository is the minimal interface needed for homepage destinations.
+type DestinationRepository interface {
+	FindPopularWithStats(limit int) ([]repository.DestinationWithStats, error)
+}
+
 // HomepageHandler handles HTTP requests for homepage data.
 type HomepageHandler struct {
 	productRepo  *repository.ProductRepository
-	categoryRepo *repository.CategoryRepository
-	destRepo     *repository.DestinationRepository
-	bannerRepo   *adminrepo.BannerRepository
+	categoryRepo CategoryRepository
+	destRepo     DestinationRepository
+	bannerRepo   BannerRepository
 	logger       *zap.Logger
 }
 
 // NewHomepageHandler creates a new HomepageHandler.
 func NewHomepageHandler(
 	productRepo *repository.ProductRepository,
-	categoryRepo *repository.CategoryRepository,
-	destRepo *repository.DestinationRepository,
-	bannerRepo *adminrepo.BannerRepository,
+	categoryRepo CategoryRepository,
+	destRepo DestinationRepository,
+	bannerRepo BannerRepository,
 	logger *zap.Logger,
 ) *HomepageHandler {
 	return &HomepageHandler{
@@ -99,7 +114,9 @@ func (h *HomepageHandler) GetHomepageData(c *gin.Context) {
 	popular := h.getPopularDestinations()
 
 	// Recommended products
-	products, err := h.productRepo.FindRecommended(10)
+	ctx := c.Request.Context()
+	tenantID := middleware.GetTenantID(c)
+	products, err := h.productRepo.FindRecommended(ctx, tenantID, 10)
 	if err != nil {
 		h.logger.Error("failed to get recommended products", zap.Error(err))
 		products = []model.Product{}

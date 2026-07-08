@@ -2,6 +2,7 @@
 package service
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -109,7 +110,7 @@ var OccupationNameMap = map[string]string{
 }
 
 // ListOutboundProducts returns a paginated list of outbound products with filters.
-func (s *OutboundProductService) ListOutboundProducts(req ListOutboundProductsRequest) (interface{}, error) {
+func (s *OutboundProductService) ListOutboundProducts(ctx context.Context, tenantID int64, req ListOutboundProductsRequest) (interface{}, error) {
 	filter := repository.ProductFilter{
 		Status: model.ProductStatusApproved,
 	}
@@ -148,7 +149,7 @@ func (s *OutboundProductService) ListOutboundProducts(req ListOutboundProductsRe
 	}
 
 	// Use the product repo with outbound type filter
-	products, total, err := s.productRepo.FindOutboundWithFilters(filter, req.Continent, req.CountryID, req.VisaType, sort, page, pageSize)
+	products, total, err := s.productRepo.FindOutboundWithFilters(ctx, tenantID, filter, req.Continent, req.CountryID, req.VisaType, sort, page, pageSize)
 	if err != nil {
 		return nil, fmt.Errorf("list outbound products: %w", err)
 	}
@@ -187,8 +188,8 @@ func (s *OutboundProductService) GetContinentTree() ([]ContinentTreeResponse, er
 }
 
 // GetOutboundProductDetail returns detailed outbound product info including visa card.
-func (s *OutboundProductService) GetOutboundProductDetail(productID int64) (*OutboundProductDetail, error) {
-	product, err := s.productRepo.FindByID(productID)
+func (s *OutboundProductService) GetOutboundProductDetail(ctx context.Context, tenantID, productID int64) (*OutboundProductDetail, error) {
+	product, err := s.productRepo.FindByID(ctx, tenantID, productID)
 	if err != nil {
 		return nil, fmt.Errorf("get product: %w", err)
 	}
@@ -301,10 +302,14 @@ func groupByOccupation(templates []model.VisaMaterialTemplate) []MaterialPreview
 	return result
 }
 
-// ValidatePassportExpiry checks if passport validity covers return date + 6 months.
-// Returns true if valid, false if insufficient.
-func ValidatePassportExpiry(passportExpiry, returnDate time.Time) bool {
-	// Passport must be valid for at least 6 months after return date
-	minValidity := returnDate.AddDate(0, 6, 0)
+// ValidatePassportExpiry checks if passport validity covers return date + requiredMonths.
+// requiredMonths should come from the destination Country's configured
+// PassportValidityMonths (see internal/product/model/country.go); callers that
+// don't have a country context may pass 6 as the conservative default (R076).
+func ValidatePassportExpiry(passportExpiry, returnDate time.Time, requiredMonths int) bool {
+	if requiredMonths <= 0 {
+		requiredMonths = 6
+	}
+	minValidity := returnDate.AddDate(0, requiredMonths, 0)
 	return passportExpiry.After(minValidity) || passportExpiry.Equal(minValidity)
 }

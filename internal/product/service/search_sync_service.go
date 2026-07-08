@@ -6,10 +6,12 @@ import (
 	"encoding/json"
 	"fmt"
 
+	"github.com/hibiken/asynq"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
 	"github.com/travel-booking/server/internal/shared/meili"
+	"github.com/travel-booking/server/internal/shared/search"
 )
 
 // Asynq task type constants for Meilisearch sync operations.
@@ -23,21 +25,30 @@ const (
 type SearchSyncService struct {
 	meiliClient *meili.Client
 	db          *gorm.DB
+	asynqCli    *asynq.Client
 	logger      *zap.Logger
+	ts          *search.TenantSearch
 }
 
 // NewSearchSyncService creates a new SearchSyncService.
-func NewSearchSyncService(meiliClient *meili.Client, db *gorm.DB, logger *zap.Logger) *SearchSyncService {
+func NewSearchSyncService(meiliClient *meili.Client, db *gorm.DB, logger *zap.Logger, asynqCli ...*asynq.Client) *SearchSyncService {
+	var cli *asynq.Client
+	if len(asynqCli) > 0 {
+		cli = asynqCli[0]
+	}
 	return &SearchSyncService{
 		meiliClient: meiliClient,
 		db:          db,
+		asynqCli:    cli,
 		logger:      logger,
+		ts:          search.NewTenantSearch(),
 	}
 }
 
 // ProductIndexRow represents a product row fetched from DB for indexing.
 type ProductIndexRow struct {
 	ID                   int64    `json:"id"`
+	TenantID             int64    `json:"tenant_id"`
 	ProductNo            string   `json:"product_no"`
 	ProductName          string   `json:"product_name"`
 	CategoryID           int64    `json:"category_id"`
@@ -62,19 +73,27 @@ type ProductIndexRow struct {
 	ProductGrade         string   `json:"product_grade"`
 }
 
-// SyncProduct fetches a product by ID and syncs it to Meilisearch.
+// SyncProductIndexPayload is the Asynq task payload for syncing a product.
+type SyncProductIndexPayload struct {
+	TenantID  int64 `json:"tenant_id"`
+	ProductID int64 `json:"product_id"`
+}
+
+// SyncProduct fetches a product by ID and syncs it to the tenant's Meilisearch index.
 // This is the handler for Asynq TaskTypeSyncProduct tasks.
-func (s *SearchSyncService) SyncProduct(productID int64) error {
+func (s *SearchSyncService) SyncProduct(tenantID, productID int64) error {
+	indexUID := s.ts.ProductIndexName(tenantID)
+
 	var row ProductIndexRow
 	err := s.db.Table("product").
 		Select(`
 			id, product_no, product_name, category_id, product_type,
-			destination_country_id, origin_city, destination_cities, destination_tags,
+			destination_country_id, tenant_id, origin_city, destination_cities, destination_tags,
 			days, nights, transport_mode, cover_image, summary, status,
 			supplier_id, commission_rate, order_count, view_count, satisfaction_rate, product_grade
 		`).
 		Joins("LEFT JOIN country ON country.id = product.destination_country_id").
-		Where("product.id = ? AND product.status = ?", productID, "approved").
+		Where("product.id = ? AND product.tenant_id = ? AND product.status = ?", productID, tenantID, "approved").
 		Scan(&row).Error
 	if err != nil {
 		return fmt.Errorf("fetch product %d: %w", productID, err)
@@ -82,7 +101,7 @@ func (s *SearchSyncService) SyncProduct(productID int64) error {
 
 	if row.ID == 0 {
 		// Product not found or not approved — delete from index if present
-		return s.DeleteProduct(productID)
+		return s.DeleteProduct(tenantID, productID)
 	}
 
 	// Fetch continent and visa_type from country table
@@ -113,31 +132,83 @@ func (s *SearchSyncService) SyncProduct(productID int64) error {
 	}
 
 	doc := s.buildProductDocument(row)
-	if err := s.meiliClient.AddDocuments("products", []map[string]interface{}{doc}); err != nil {
-		return fmt.Errorf("index product %d: %w", productID, err)
+	doc["tenant_id"] = tenantID
+	if err := s.meiliClient.AddDocuments(indexUID, []map[string]interface{}{doc}); err != nil {
+		return fmt.Errorf("index product %d to %s: %w", productID, indexUID, err)
 	}
 
-	s.logger.Debug("synced product to Meilisearch", zap.Int64("product_id", productID))
+	s.logger.Debug("synced product to Meilisearch", zap.Int64("product_id", productID), zap.Int64("tenant_id", tenantID), zap.String("index", indexUID))
 	return nil
 }
 
-// DeleteProduct removes a product from the Meilisearch index.
+// DeleteProduct removes a product from the tenant's Meilisearch index.
 // This is the handler for Asynq TaskTypeDeleteProduct tasks.
-func (s *SearchSyncService) DeleteProduct(productID int64) error {
-	if err := s.meiliClient.DeleteDocument("products", fmt.Sprintf("%d", productID)); err != nil {
-		return fmt.Errorf("delete product %d from index: %w", productID, err)
+func (s *SearchSyncService) DeleteProduct(tenantID, productID int64) error {
+	indexUID := s.ts.ProductIndexName(tenantID)
+	if err := s.meiliClient.DeleteDocument(indexUID, fmt.Sprintf("%d", productID)); err != nil {
+		return fmt.Errorf("delete product %d from %s: %w", productID, indexUID, err)
 	}
-	s.logger.Debug("deleted product from Meilisearch", zap.Int64("product_id", productID))
+	s.logger.Debug("deleted product from Meilisearch", zap.Int64("product_id", productID), zap.Int64("tenant_id", tenantID), zap.String("index", indexUID))
 	return nil
 }
 
-// SyncAllProducts performs a full re-index of all approved products.
+// SyncProductFromPayload parses an Asynq payload and syncs the product.
+func (s *SearchSyncService) SyncProductFromPayload(payload []byte) error {
+	var p SyncProductIndexPayload
+	if err := json.Unmarshal(payload, &p); err != nil {
+		return fmt.Errorf("unmarshal sync payload: %w", err)
+	}
+	return s.SyncProduct(p.TenantID, p.ProductID)
+}
+
+// DeleteProductFromPayload parses an Asynq payload and deletes the product.
+func (s *SearchSyncService) DeleteProductFromPayload(payload []byte) error {
+	var p SyncProductIndexPayload
+	if err := json.Unmarshal(payload, &p); err != nil {
+		return fmt.Errorf("unmarshal delete payload: %w", err)
+	}
+	return s.DeleteProduct(p.TenantID, p.ProductID)
+}
+
+// EnqueueSyncProduct enqueues an Asynq task to sync a product to Meilisearch.
+func (s *SearchSyncService) EnqueueSyncProduct(tenantID, productID int64) error {
+	if s.asynqCli == nil {
+		return nil // best-effort: no async client configured
+	}
+	payload := SyncProductIndexPayload{TenantID: tenantID, ProductID: productID}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("marshal sync payload: %w", err)
+	}
+	if _, err := s.asynqCli.Enqueue(asynq.NewTask(TaskTypeSyncProduct, data)); err != nil {
+		return fmt.Errorf("enqueue sync product: %w", err)
+	}
+	return nil
+}
+
+// EnqueueDeleteProduct enqueues an Asynq task to delete a product from Meilisearch.
+func (s *SearchSyncService) EnqueueDeleteProduct(tenantID, productID int64) error {
+	if s.asynqCli == nil {
+		return nil
+	}
+	payload := SyncProductIndexPayload{TenantID: tenantID, ProductID: productID}
+	data, err := json.Marshal(payload)
+	if err != nil {
+		return fmt.Errorf("marshal delete payload: %w", err)
+	}
+	if _, err := s.asynqCli.Enqueue(asynq.NewTask(TaskTypeDeleteProduct, data)); err != nil {
+		return fmt.Errorf("enqueue delete product: %w", err)
+	}
+	return nil
+}
+
+// SyncAllProducts performs a full re-index of all approved products, grouped by tenant.
 // Used during initial setup or re-index scenarios.
 func (s *SearchSyncService) SyncAllProducts() error {
 	var rows []ProductIndexRow
 	err := s.db.Table("product").
 		Select(`
-			product.id, product_no, product_name, category_id, product_type,
+			product.id, product.tenant_id, product_no, product_name, category_id, product_type,
 			destination_country_id, origin_city, destination_cities, destination_tags,
 			days, nights, transport_mode, cover_image, summary, status,
 			supplier_id, order_count, view_count, satisfaction_rate, product_grade,
@@ -150,7 +221,8 @@ func (s *SearchSyncService) SyncAllProducts() error {
 		return fmt.Errorf("fetch all products: %w", err)
 	}
 
-	docs := make([]map[string]interface{}, 0, len(rows))
+	// Group by tenant index
+	docsByTenant := make(map[int64][]map[string]interface{})
 	for _, row := range rows {
 		// Fetch adult_price for each product
 		var adultPrice int
@@ -162,16 +234,21 @@ func (s *SearchSyncService) SyncAllProducts() error {
 			Scan(&adultPrice)
 		row.AdultPrice = adultPrice
 
-		docs = append(docs, s.buildProductDocument(row))
+		doc := s.buildProductDocument(row)
+		doc["tenant_id"] = row.TenantID
+		docsByTenant[row.TenantID] = append(docsByTenant[row.TenantID], doc)
 	}
 
-	if len(docs) > 0 {
-		if err := s.meiliClient.AddDocuments("products", docs); err != nil {
-			return fmt.Errorf("bulk index products: %w", err)
+	for tenantID, docs := range docsByTenant {
+		indexUID := s.ts.ProductIndexName(tenantID)
+		if len(docs) > 0 {
+			if err := s.meiliClient.AddDocuments(indexUID, docs); err != nil {
+				return fmt.Errorf("bulk index products to %s: %w", indexUID, err)
+			}
 		}
 	}
 
-	s.logger.Info("full product re-index completed", zap.Int("count", len(docs)))
+	s.logger.Info("full product re-index completed", zap.Int("count", len(rows)))
 	return nil
 }
 

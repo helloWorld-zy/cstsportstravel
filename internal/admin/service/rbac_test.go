@@ -6,7 +6,7 @@ import (
 
 func TestHashPassword(t *testing.T) {
 	t.Run("generates argon2id hash with correct format", func(t *testing.T) {
-		hash := hashPassword("testpassword123")
+		hash := HashPassword("testpassword123")
 		if hash == "" {
 			t.Fatal("hash should not be empty")
 		}
@@ -17,16 +17,16 @@ func TestHashPassword(t *testing.T) {
 	})
 
 	t.Run("different passwords produce different hashes", func(t *testing.T) {
-		hash1 := hashPassword("password1")
-		hash2 := hashPassword("password2")
+		hash1 := HashPassword("password1")
+		hash2 := HashPassword("password2")
 		if hash1 == hash2 {
 			t.Error("different passwords should produce different hashes")
 		}
 	})
 
 	t.Run("same password produces different hashes (random salt)", func(t *testing.T) {
-		hash1 := hashPassword("samepassword")
-		hash2 := hashPassword("samepassword")
+		hash1 := HashPassword("samepassword")
+		hash2 := HashPassword("samepassword")
 		if hash1 == hash2 {
 			t.Error("same password with random salt should produce different hashes")
 		}

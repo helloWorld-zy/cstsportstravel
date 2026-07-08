@@ -3,6 +3,7 @@ package handler
 import (
 	"github.com/gin-gonic/gin"
 	"github.com/hibiken/asynq"
+	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
@@ -17,6 +18,7 @@ func RegisterMarketingRoutes(
 	db *gorm.DB,
 	jwtValidator middleware.JWTValidator,
 	logger *zap.Logger,
+	redis *redis.Client,
 	asynqClient *asynq.Client,
 	baseURL string,
 ) {
@@ -33,7 +35,7 @@ func RegisterMarketingRoutes(
 
 	// Initialize handlers
 	couponHandler := NewCouponHandler(couponRepo, db, logger)
-	distributionHandler := NewCouponDistributionHandler(couponRepo, claimRepo, db, logger)
+	distributionHandler := NewCouponDistributionHandler(couponRepo, claimRepo, db, redis, logger)
 	usageHandler := NewCouponUsageHandler(couponRepo, claimRepo, db, logger)
 	analyticsHandler := NewCouponAnalyticsHandler(db, logger)
 	activityHandler := NewActivityHandler(activityRepo, db, logger)
@@ -107,6 +109,7 @@ func RegisterMarketingRoutes(
 
 	// ── Public Marketing Routes (no auth required) ───────────────────────
 	publicMarketing := rg.Group("/marketing/public")
+	publicMarketing.Use(TenantResolutionMiddleware(NewTenantResolver(db), logger))
 	{
 		publicMarketing.GET("/banners", publicHandler.GetPublicBanners)
 		publicMarketing.GET("/recommendations", publicHandler.GetPublicRecommendations)

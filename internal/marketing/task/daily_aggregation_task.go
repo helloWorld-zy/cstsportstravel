@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/hibiken/asynq"
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
@@ -38,7 +39,7 @@ func NewDailyAggregationTask(db *gorm.DB, logger *zap.Logger) *DailyAggregationT
 }
 
 // ProcessTask implements the Asynq task handler interface.
-func (t *DailyAggregationTask) ProcessTask(ctx context.Context, task *asynqTask) error {
+func (t *DailyAggregationTask) ProcessTask(ctx context.Context, task *asynq.Task) error {
 	var payload DailyAggregationPayload
 	if err := json.Unmarshal(task.Payload(), &payload); err != nil {
 		return fmt.Errorf("unmarshal payload: %w", err)
@@ -81,6 +82,7 @@ func (t *DailyAggregationTask) ProcessTask(ctx context.Context, task *asynqTask)
 
 // aggregateByProductType aggregates sales data grouped by product type.
 func (t *DailyAggregationTask) aggregateByProductType(ctx context.Context, tenantID int64, date time.Time) error {
+	dateStr := date.Format("2006-01-02")
 	type AggResult struct {
 		ProductType       string
 		OrderCount        int
@@ -98,7 +100,7 @@ func (t *DailyAggregationTask) aggregateByProductType(ctx context.Context, tenan
 			COALESCE(SUM(CASE WHEN status = 'paid' OR status = 'completed' THEN paid_amount_cents ELSE 0 END), 0) as paid_gmv_cents,
 			COALESCE(SUM(CASE WHEN status = 'refunded' THEN refund_amount_cents ELSE 0 END), 0) as refund_amount_cents
 		`).
-		Where("tenant_id = ? AND DATE(created_at) = ? AND deleted_at IS NULL", tenantID, date).
+		Where("tenant_id = ? AND DATE(created_at) = ? AND deleted_at IS NULL", tenantID, dateStr).
 		Group("product_type").
 		Scan(&results).Error
 	if err != nil {
@@ -147,6 +149,7 @@ func (t *DailyAggregationTask) aggregateByProductType(ctx context.Context, tenan
 
 // aggregateByDestination aggregates sales data grouped by destination.
 func (t *DailyAggregationTask) aggregateByDestination(ctx context.Context, tenantID int64, date time.Time) error {
+	dateStr := date.Format("2006-01-02")
 	type AggResult struct {
 		DestinationID     int64
 		OrderCount        int
@@ -164,7 +167,7 @@ func (t *DailyAggregationTask) aggregateByDestination(ctx context.Context, tenan
 			COALESCE(SUM(CASE WHEN status = 'paid' OR status = 'completed' THEN paid_amount_cents ELSE 0 END), 0) as paid_gmv_cents,
 			COALESCE(SUM(CASE WHEN status = 'refunded' THEN refund_amount_cents ELSE 0 END), 0) as refund_amount_cents
 		`).
-		Where("tenant_id = ? AND DATE(created_at) = ? AND destination_id IS NOT NULL AND deleted_at IS NULL", tenantID, date).
+		Where("tenant_id = ? AND DATE(created_at) = ? AND destination_id IS NOT NULL AND deleted_at IS NULL", tenantID, dateStr).
 		Group("destination_id").
 		Scan(&results).Error
 	if err != nil {
@@ -213,6 +216,7 @@ func (t *DailyAggregationTask) aggregateByDestination(ctx context.Context, tenan
 
 // aggregateBySupplier aggregates sales data grouped by supplier.
 func (t *DailyAggregationTask) aggregateBySupplier(ctx context.Context, tenantID int64, date time.Time) error {
+	dateStr := date.Format("2006-01-02")
 	type AggResult struct {
 		SupplierID        int64
 		OrderCount        int
@@ -230,7 +234,7 @@ func (t *DailyAggregationTask) aggregateBySupplier(ctx context.Context, tenantID
 			COALESCE(SUM(CASE WHEN status = 'paid' OR status = 'completed' THEN paid_amount_cents ELSE 0 END), 0) as paid_gmv_cents,
 			COALESCE(SUM(CASE WHEN status = 'refunded' THEN refund_amount_cents ELSE 0 END), 0) as refund_amount_cents
 		`).
-		Where("tenant_id = ? AND DATE(created_at) = ? AND supplier_id IS NOT NULL AND deleted_at IS NULL", tenantID, date).
+		Where("tenant_id = ? AND DATE(created_at) = ? AND supplier_id IS NOT NULL AND deleted_at IS NULL", tenantID, dateStr).
 		Group("supplier_id").
 		Scan(&results).Error
 	if err != nil {
@@ -276,11 +280,3 @@ func (t *DailyAggregationTask) aggregateBySupplier(ctx context.Context, tenantID
 
 	return nil
 }
-
-// asynqTask is a minimal interface matching asynq.Task for compilation.
-// The actual asynq.Task will be used at runtime.
-type asynqTask struct {
-	payload []byte
-}
-
-func (t *asynqTask) Payload() []byte { return t.payload }

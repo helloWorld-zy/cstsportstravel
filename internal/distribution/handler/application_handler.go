@@ -11,6 +11,7 @@ import (
 
 	"github.com/travel-booking/server/internal/distribution/domain"
 	"github.com/travel-booking/server/internal/distribution/repository"
+	"github.com/travel-booking/server/internal/shared/encryption"
 )
 
 // ApplicationHandler handles distributor application requests.
@@ -18,20 +19,23 @@ type ApplicationHandler struct {
 	distributorRepo *repository.DistributorRepository
 	relationRepo    *repository.DistributorRelationRepository
 	db              *gorm.DB
+	encryptor       *encryption.Encryptor
 	logger          *zap.Logger
 }
 
 // NewApplicationHandler creates a new ApplicationHandler.
 func NewApplicationHandler(
 	distributorRepo *repository.DistributorRepository,
-	relationRepo *repository.DistributorRelationRepository,
-	db *gorm.DB,
-	logger *zap.Logger,
+	relationRepo    *repository.DistributorRelationRepository,
+	db              *gorm.DB,
+	encryptor       *encryption.Encryptor,
+	logger          *zap.Logger,
 ) *ApplicationHandler {
 	return &ApplicationHandler{
 		distributorRepo: distributorRepo,
 		relationRepo:    relationRepo,
 		db:              db,
+		encryptor:       encryptor,
 		logger:          logger,
 	}
 }
@@ -108,6 +112,22 @@ func (h *ApplicationHandler) SubmitApplication(c *gin.Context) {
 	userID, _ := c.Get("user_id")
 	uid, _ := userID.(int64)
 
+	// Encrypt sensitive fields before storage (Constitution §III).
+	encryptedIDCard, err := h.encryptor.Encrypt(req.IDCardNumber)
+	if err != nil {
+		h.logger.Error("failed to encrypt id card number", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Internal server error"})
+		return
+	}
+	encryptedBankAccount, err := h.encryptor.Encrypt(req.BankAccountNumber)
+	if err != nil {
+		h.logger.Error("failed to encrypt bank account number", zap.Error(err))
+		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Internal server error"})
+		return
+	}
+
+	now := time.Now()
+	auditDeadline := now.Add(7 * 24 * time.Hour)
 	distributor := &domain.Distributor{
 		TenantID:           tid,
 		UserID:             uid,
@@ -116,13 +136,14 @@ func (h *ApplicationHandler) SubmitApplication(c *gin.Context) {
 		Level:              domain.DistributorLevel1,
 		Grade:              domain.DistributorGradeNormal,
 		Status:             domain.DistributorStatusPending,
+		AuditDeadline:      &auditDeadline,
 		RealName:           req.RealName,
-		IDCardNumber:       req.IDCardNumber, // TODO: Encrypt with AES-256-GCM
+		IDCardNumber:       encryptedIDCard,
 		EnterpriseName:     req.EnterpriseName,
 		CreditCode:         req.CreditCode,
 		BankName:           req.BankName,
 		BankAccountName:    req.BankAccountName,
-		BankAccountNumber:  req.BankAccountNumber, // TODO: Encrypt with AES-256-GCM
+		BankAccountNumber:  encryptedBankAccount,
 		Phone:              req.Phone,
 		Email:              req.Email,
 		PromotionChannel:   req.PromotionChannel,
@@ -130,8 +151,8 @@ func (h *ApplicationHandler) SubmitApplication(c *gin.Context) {
 		TotalCommission:    0,
 		WithdrawableAmount: 0,
 		FrozenAmount:       0,
-		CreatedAt:          time.Now(),
-		UpdatedAt:          time.Now(),
+		CreatedAt:          now,
+		UpdatedAt:          now,
 	}
 
 	err = h.db.Transaction(func(tx *gorm.DB) error {

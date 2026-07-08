@@ -32,25 +32,25 @@ const (
 	VisaMaterialStatusSubmitted  = "submitted"  // 已上传
 	VisaMaterialStatusApproved   = "approved"   // 审核通过
 	VisaMaterialStatusRejected   = "rejected"   // 审核不通过
-	VisaMaterialStatusSupplement = "supplement"  // 需补充
+	VisaMaterialStatusSupplement = "supplement" // 需补充
 )
 
 // Material type constants for common visa materials.
 const (
-	MaterialTypePassportScan  = "passport_scan"
-	MaterialTypePhoto         = "photo"
-	MaterialTypeIDCard        = "id_card"
-	MaterialTypeIncomeProof   = "income_proof"
-	MaterialTypeBankStatement = "bank_statement"
-	MaterialTypeEmployment    = "employment_certificate"
-	MaterialTypeRetirement    = "retirement_certificate"
-	MaterialTypeStudent       = "student_certificate"
-	MaterialTypeBirth         = "birth_certificate"
+	MaterialTypePassportScan   = "passport_scan"
+	MaterialTypePhoto          = "photo"
+	MaterialTypeIDCard         = "id_card"
+	MaterialTypeIncomeProof    = "income_proof"
+	MaterialTypeBankStatement  = "bank_statement"
+	MaterialTypeEmployment     = "employment_certificate"
+	MaterialTypeRetirement     = "retirement_certificate"
+	MaterialTypeStudent        = "student_certificate"
+	MaterialTypeBirth          = "birth_certificate"
 	MaterialTypeFamilyRelation = "family_relation_certificate"
-	MaterialTypeInsurance     = "insurance"
-	MaterialTypeFlightBooking = "flight_booking"
-	MaterialTypeHotelBooking  = "hotel_booking"
-	MaterialTypeItinerary     = "itinerary"
+	MaterialTypeInsurance      = "insurance"
+	MaterialTypeFlightBooking  = "flight_booking"
+	MaterialTypeHotelBooking   = "hotel_booking"
+	MaterialTypeItinerary      = "itinerary"
 )
 
 // VisaMaterialStatusName returns the Chinese name for a material status.

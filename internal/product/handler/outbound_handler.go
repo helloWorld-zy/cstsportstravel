@@ -5,6 +5,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"github.com/travel-booking/server/internal/common/middleware"
 	"github.com/travel-booking/server/internal/common/response"
 	"github.com/travel-booking/server/internal/product/service"
 )
@@ -32,7 +33,7 @@ func (h *OutboundHandler) ListOutboundProducts(c *gin.Context) {
 		return
 	}
 
-	result, err := h.outboundSvc.ListOutboundProducts(req)
+	result, err := h.outboundSvc.ListOutboundProducts(c.Request.Context(), middleware.GetTenantID(c), req)
 	if err != nil {
 		h.logger.Error("failed to list outbound products", zap.Error(err))
 		response.ServerError(c, "failed to list outbound products")
@@ -64,7 +65,7 @@ func (h *OutboundHandler) GetOutboundProductDetail(c *gin.Context) {
 		return
 	}
 
-	detail, err := h.outboundSvc.GetOutboundProductDetail(id)
+	detail, err := h.outboundSvc.GetOutboundProductDetail(c.Request.Context(), middleware.GetTenantID(c), id)
 	if err != nil {
 		h.logger.Error("failed to get outbound product detail", zap.Int64("id", id), zap.Error(err))
 		response.NotFound(c, "product not found")

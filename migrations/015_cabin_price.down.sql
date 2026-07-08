@@ -1,0 +1,2 @@
+DROP TABLE IF EXISTS cabin_price_age_range CASCADE;
+DROP TABLE IF EXISTS cabin_price CASCADE;

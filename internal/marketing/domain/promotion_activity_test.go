@@ -149,12 +149,12 @@ func TestPromotionActivity_HasStock(t *testing.T) {
 
 func TestFlashSaleRule_Structure(t *testing.T) {
 	r := FlashSaleRule{
-		FlashPrice:    99.9,
-		ActivityStock: 50,
-		PerUserLimit:  2,
+		FlashPriceCents: 9990,
+		ActivityStock:   50,
+		PerUserLimit:    2,
 	}
-	if r.FlashPrice != 99.9 {
-		t.Errorf("Expected FlashPrice 99.9, got %f", r.FlashPrice)
+	if r.FlashPriceCents != 9990 {
+		t.Errorf("Expected FlashPriceCents 9990, got %d", r.FlashPriceCents)
 	}
 	if r.ActivityStock != 50 {
 		t.Errorf("Expected ActivityStock 50, got %d", r.ActivityStock)
@@ -167,17 +167,17 @@ func TestFlashSaleRule_Structure(t *testing.T) {
 func TestFullReductionRule_Structure(t *testing.T) {
 	r := FullReductionRule{
 		Tiers: []ReductionTier{
-			{Threshold: 200, Discount: 20},
-			{Threshold: 500, Discount: 60},
+			{ThresholdCents: 20000, DiscountCents: 2000},
+			{ThresholdCents: 50000, DiscountCents: 6000},
 		},
 	}
 	if len(r.Tiers) != 2 {
 		t.Fatalf("Expected 2 tiers, got %d", len(r.Tiers))
 	}
-	if r.Tiers[0].Threshold != 200 || r.Tiers[0].Discount != 20 {
+	if r.Tiers[0].ThresholdCents != 20000 || r.Tiers[0].DiscountCents != 2000 {
 		t.Error("First tier mismatch")
 	}
-	if r.Tiers[1].Threshold != 500 || r.Tiers[1].Discount != 60 {
+	if r.Tiers[1].ThresholdCents != 50000 || r.Tiers[1].DiscountCents != 6000 {
 		t.Error("Second tier mismatch")
 	}
 }

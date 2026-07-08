@@ -152,6 +152,17 @@ func (r *PromotionClickRepository) CountByIPAndLink(ipAddress string, promotionL
 	return count, err
 }
 
+// CountDistinctDistributorsByDevice counts how many distinct distributors other than
+// the given distributor have been associated with the same device fingerprint within a time window.
+func (r *PromotionClickRepository) CountDistinctDistributorsByDevice(deviceFingerprint string, distributorID int64, since time.Time) (int64, error) {
+	var count int64
+	err := r.db.Model(&domain.PromotionClick{}).
+		Where("device_fingerprint = ? AND distributor_id != ? AND created_at >= ?", deviceFingerprint, distributorID, since).
+		Distinct("distributor_id").
+		Count(&count).Error
+	return count, err
+}
+
 // CountByDeviceAndDistributor counts clicks from the same device for a distributor within a time window.
 func (r *PromotionClickRepository) CountByDeviceAndDistributor(deviceFingerprint string, distributorID int64, since time.Time) (int64, error) {
 	var count int64
