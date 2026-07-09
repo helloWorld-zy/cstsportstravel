@@ -290,3 +290,40 @@ func (s *SettlementService) ExecutePayment(tenantID, settlementID int64, voucher
 func (s *SettlementService) ArchiveSettlement(tenantID, settlementID int64) error {
 	return s.settlementRepo.UpdateStatus(tenantID, settlementID, model.SettlementStatusArchived)
 }
+
+// ListSettlements returns paginated settlement statements for admin management.
+func (s *SettlementService) ListSettlements(tenantID int64, status string, supplierID int64, page, pageSize int) ([]model.SettlementStatement, int64, error) {
+	return s.settlementRepo.ListByTenant(tenantID, status, supplierID, page, pageSize)
+}
+
+// GenerateSettlementsForPeriod generates settlement statements for all active
+// suppliers in a tenant for the given period. If tenantID is 0, all tenants are
+// processed.
+func (s *SettlementService) GenerateSettlementsForPeriod(tenantID int64, periodStart, periodEnd time.Time) (int, error) {
+	suppliers, err := s.supplierRepo.ListActive(tenantID)
+	if err != nil {
+		return 0, fmt.Errorf("list active suppliers: %w", err)
+	}
+
+	generated := 0
+	var lastErr error
+	for _, supplier := range suppliers {
+		_, err := s.GenerateSettlement(GenerateSettlementRequest{
+			TenantID:    supplier.TenantID,
+			SupplierID:  supplier.ID,
+			PeriodStart: periodStart,
+			PeriodEnd:   periodEnd,
+		})
+		if err != nil {
+			lastErr = err
+			s.logger.Error("failed to generate settlement",
+				zap.Int64("tenant_id", supplier.TenantID),
+				zap.Int64("supplier_id", supplier.ID),
+				zap.Error(err),
+			)
+			continue
+		}
+		generated++
+	}
+	return generated, lastErr
+}

@@ -50,7 +50,9 @@ func (c *RLSConnector) Driver() driver.Driver {
 // SetTenantOnConnection executes SET LOCAL app.current_tenant on the given connection.
 // This should be called after acquiring a connection from the pool for a tenant-scoped request.
 func SetTenantOnConnection(ctx context.Context, conn *sql.Conn, tenantID int64) error {
-	_, err := conn.ExecContext(ctx, "SET LOCAL app.current_tenant = $1", tenantID)
+	// SET/SET LOCAL does not support bind parameters in PostgreSQL, so we use a
+	// safe integer literal interpolation (tenantID is an int64, no SQL injection risk).
+	_, err := conn.ExecContext(ctx, fmt.Sprintf("SET LOCAL app.current_tenant = %d", tenantID))
 	if err != nil {
 		return fmt.Errorf("set app.current_tenant: %w", err)
 	}
@@ -90,14 +92,33 @@ func SetTenantOnGormDB(ctx context.Context, db *gorm.DB, tenantID int64, logger 
 		return db.WithContext(ctx), func() error { return nil }, nil
 	}
 
-	sessionDB := db.Session(&gorm.Session{
-		NewDB:   true,
-		Context: ctx,
-	}).Exec("SET LOCAL app.current_tenant = ?", tenantID)
-	if err := sessionDB.Error; err != nil {
+	// PostgreSQL SET/SET LOCAL only affects the current connection. GORM's
+	// connection pool may execute subsequent statements on a different connection,
+	// which would leave app.current_tenant unset for those statements. To guarantee
+	// that SET LOCAL and all tenant-scoped queries run on the same connection, we
+	// bind them inside a single transaction.
+	tx := db.WithContext(ctx).Begin()
+	if err := tx.Error; err != nil {
+		return nil, nil, fmt.Errorf("begin tenant session transaction: %w", err)
+	}
+
+	// PostgreSQL SET/SET LOCAL does not accept bind parameters; interpolate the
+	// int64 tenant ID safely as a literal.
+	if err := tx.Exec(fmt.Sprintf("SET LOCAL app.current_tenant = %d", tenantID)).Error; err != nil {
+		tx.Rollback()
 		return nil, nil, fmt.Errorf("set tenant on gorm session: %w", err)
 	}
-	return sessionDB, func() error { return nil }, nil
+
+	cleanup := func() error {
+		if err := tx.Commit().Error; err != nil {
+			// Commit may fail if the transaction is in an error state; rollback to
+			// avoid leaking the connection.
+			tx.Rollback()
+			return err
+		}
+		return nil
+	}
+	return tx, cleanup, nil
 }
 
 // WithTenantSession is an alias for SetTenantOnGormDB with a shorter name.
@@ -112,11 +133,26 @@ func WithTenantSession(ctx context.Context, db *gorm.DB, tenantID int64, logger 
 // that the setting is reset on commit/rollback.
 func WithTenantTransaction(ctx context.Context, db *gorm.DB, tenantID int64, logger *zap.Logger, fn func(*gorm.DB) error) error {
 	return db.WithContext(ctx).Transaction(func(tx *gorm.DB) error {
-		if err := tx.Exec("SET LOCAL app.current_tenant = ?", tenantID).Error; err != nil {
-			return fmt.Errorf("set tenant in transaction: %w", err)
+		if err := SetTenantOnTx(tx, tenantID); err != nil {
+			return err
 		}
 		return fn(tx)
 	})
+}
+
+// SetTenantOnTx sets the PostgreSQL session variable app.current_tenant on an
+// existing GORM transaction. Use this when a service opens its own transaction
+// and then calls repositories that expect the RLS tenant context to be present.
+// PostgreSQL SET/SET LOCAL does not accept bind parameters, so the int64 tenant
+// ID is interpolated safely as a literal. SQLite tests bypass this setting.
+func SetTenantOnTx(tx *gorm.DB, tenantID int64) error {
+	if tx.Dialector != nil && tx.Dialector.Name() == "sqlite" {
+		return nil
+	}
+	if err := tx.Exec(fmt.Sprintf("SET LOCAL app.current_tenant = %d", tenantID)).Error; err != nil {
+		return fmt.Errorf("set tenant on transaction: %w", err)
+	}
+	return nil
 }
 
 // RLSConnectionWrapper wraps a sql.Conn to automatically reset tenant context on Close.

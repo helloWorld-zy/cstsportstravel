@@ -33,6 +33,16 @@ func (r *TenantRepository) Create(t *model.Tenant) error {
 	return r.db.Create(t).Error
 }
 
+// CreateWithTx inserts a new tenant within the given transaction.
+func (r *TenantRepository) CreateWithTx(tx *gorm.DB, t *model.Tenant) error {
+	return tx.Create(t).Error
+}
+
+// UpdateWithTx updates a tenant within the given transaction.
+func (r *TenantRepository) UpdateWithTx(tx *gorm.DB, t *model.Tenant) error {
+	return tx.Save(t).Error
+}
+
 // FindByID returns a tenant by ID.
 func (r *TenantRepository) FindByID(id int64) (*model.Tenant, error) {
 	var t model.Tenant
@@ -92,6 +102,19 @@ func (r *TenantRepository) GetJWTKeysByID(tenantID int64) (privateKeyPEM, public
 		return "", "", fmt.Errorf("JWT keys not configured for tenant %d", tenantID)
 	}
 	return *t.JWTPrivateKeyPEM, *t.JWTPublicKeyPEM, nil
+}
+
+// ListIDs returns the IDs of all tenants optionally filtered by status.
+func (r *TenantRepository) ListIDs(status string) ([]int64, error) {
+	var ids []int64
+	query := r.db.Model(&model.Tenant{})
+	if status != "" {
+		query = query.Where("status = ?", status)
+	}
+	if err := query.Pluck("id", &ids).Error; err != nil {
+		return nil, err
+	}
+	return ids, nil
 }
 
 // List returns a paginated list of tenants with optional filters.

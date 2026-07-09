@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 
 	"github.com/travel-booking/server/internal/distribution/domain"
 	"github.com/travel-booking/server/internal/distribution/repository"
+	sharedmw "github.com/travel-booking/server/internal/shared/middleware"
 )
 
 // Violation type constants.
@@ -168,9 +170,15 @@ func (s *AntiFraudService) CheckIdentityIsolation(tenantID, distributorID, buyer
 		return false, fmt.Errorf("failed to check buyer: %w", err)
 	}
 
+	db, cleanup, err := sharedmw.WithTenantSession(context.Background(), s.db, tenantID, s.logger)
+	if err != nil {
+		return false, fmt.Errorf("tenant session: %w", err)
+	}
+	defer cleanup()
+
 	// Check if the buyer is a sub-distributor of the promotion owner
 	var rel domain.DistributorRelation
-	err = s.db.Where("tenant_id = ? AND distributor_id = ? AND parent_id = ?", tenantID, buyerDistributor.ID, distributorID).First(&rel).Error
+	err = db.Where("distributor_id = ? AND parent_id = ?", buyerDistributor.ID, distributorID).First(&rel).Error
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {
 			return false, nil
@@ -187,13 +195,13 @@ func (s *AntiFraudService) CheckIdentityIsolation(tenantID, distributorID, buyer
 
 // CheckDeviceAssociation checks if the same device is associated with multiple accounts.
 // PRD §8.7.2: 设备关联规则 - 同一设备30天内关联多账号检测
-func (s *AntiFraudService) CheckDeviceAssociation(deviceFingerprint string, distributorID int64) (bool, error) {
+func (s *AntiFraudService) CheckDeviceAssociation(tenantID int64, deviceFingerprint string, distributorID int64) (bool, error) {
 	if deviceFingerprint == "" {
 		return false, nil
 	}
 
 	since := time.Now().AddDate(0, 0, -s.config.DeviceAssociateDays)
-	count, err := s.clickRepo.CountDistinctDistributorsByDevice(deviceFingerprint, distributorID, since)
+	count, err := s.clickRepo.CountDistinctDistributorsByDevice(tenantID, deviceFingerprint, distributorID, since)
 	if err != nil {
 		return false, fmt.Errorf("failed to check device association: %w", err)
 	}
@@ -213,9 +221,9 @@ func (s *AntiFraudService) CheckDeviceAssociation(deviceFingerprint string, dist
 
 // CheckIPFrequency checks if the same IP has exceeded the click limit on the same link.
 // PRD §8.7.2: IP频率限制规则 - 同IP同链接1小时>10次点击触发反作弊
-func (s *AntiFraudService) CheckIPFrequency(ipAddress string, promotionLinkID int64) (bool, error) {
+func (s *AntiFraudService) CheckIPFrequency(tenantID int64, ipAddress string, promotionLinkID int64) (bool, error) {
 	since := time.Now().Add(-s.config.ClickWindowDuration)
-	count, err := s.clickRepo.CountByIPAndLink(ipAddress, promotionLinkID, since)
+	count, err := s.clickRepo.CountByIPAndLink(tenantID, ipAddress, promotionLinkID, since)
 	if err != nil {
 		return false, fmt.Errorf("failed to check IP frequency: %w", err)
 	}
@@ -267,14 +275,14 @@ func (s *AntiFraudService) RunAllChecks(
 	result.IsIdentityViolate = isIdentity
 
 	// Check device association
-	isDevice, err := s.CheckDeviceAssociation(deviceFingerprint, distributorID)
+	isDevice, err := s.CheckDeviceAssociation(tenantID, deviceFingerprint, distributorID)
 	if err != nil {
 		return nil, err
 	}
 	result.IsDeviceAbuse = isDevice
 
 	// Check IP frequency
-	isIP, err := s.CheckIPFrequency(ipAddress, promotionLinkID)
+	isIP, err := s.CheckIPFrequency(tenantID, ipAddress, promotionLinkID)
 	if err != nil {
 		return nil, err
 	}
@@ -293,20 +301,25 @@ func (s *AntiFraudService) RunAllChecks(
 // appropriate frozen_until timestamp; deactivate sets the status to deactivated.
 func (s *AntiFraudService) ApplyPunishment(tenantID, distributorID int64, violationType, evidence string) (string, error) {
 	severity := severityForViolation(violationType)
-
-	var count int64
-	if err := s.db.Model(&domain.DistributorViolationRecord{}).
-		Where("tenant_id = ? AND distributor_id = ?", tenantID, distributorID).
-		Count(&count).Error; err != nil {
-		return "", fmt.Errorf("failed to count violations: %w", err)
-	}
-
-	count++ // include the current violation being recorded
-
-	punishment := punishmentForCountAndSeverity(count, severity)
+	punishment := punishmentForCountAndSeverity(0, severity)
 	freezeUntil := s.freezeUntilForPunishment(punishment)
 
+	var count int64
 	err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := sharedmw.SetTenantOnTx(tx, tenantID); err != nil {
+			return err
+		}
+
+		// Count existing violations within the tenant-scoped transaction.
+		if err := tx.Model(&domain.DistributorViolationRecord{}).
+			Where("distributor_id = ?", distributorID).
+			Count(&count).Error; err != nil {
+			return fmt.Errorf("failed to count violations: %w", err)
+		}
+		count++ // include the current violation being recorded
+		punishment = punishmentForCountAndSeverity(count, severity)
+		freezeUntil = s.freezeUntilForPunishment(punishment)
+
 		// Record the violation
 		record := &domain.DistributorViolationRecord{
 			TenantID:      tenantID,
@@ -323,7 +336,7 @@ func (s *AntiFraudService) ApplyPunishment(tenantID, distributorID int64, violat
 
 		// Apply state changes within the same transaction.
 		var distributor domain.Distributor
-		if err := tx.Where("tenant_id = ? AND id = ?", tenantID, distributorID).First(&distributor).Error; err != nil {
+		if err := tx.Where("id = ?", distributorID).First(&distributor).Error; err != nil {
 			return fmt.Errorf("find distributor: %w", err)
 		}
 

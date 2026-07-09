@@ -32,6 +32,20 @@ func setupTenantPaymentTestDB(t *testing.T) (*gorm.DB, *repository.TenantPayment
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	)`).Error
 	require.NoError(t, err)
+	err = db.Exec(`CREATE TABLE tenant_audit_log (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		tenant_id INTEGER NOT NULL,
+		action_type TEXT NOT NULL,
+		resource_type TEXT NOT NULL,
+		resource_id INTEGER,
+		before_state TEXT,
+		after_state TEXT,
+		operator_id INTEGER NOT NULL,
+		operator_name TEXT,
+		reason TEXT,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	)`).Error
+	require.NoError(t, err)
 	paymentRepo := repository.NewTenantPaymentConfigRepository(db)
 	auditRepo := repository.NewAuditLogRepository(db)
 	auditSvc := NewAuditLogService(auditRepo, zap.NewNop())
@@ -43,8 +57,8 @@ func setupTenantPaymentTestDB(t *testing.T) (*gorm.DB, *repository.TenantPayment
 }
 
 func TestTenantPaymentConfigService_MaskDecryptsAPIKey(t *testing.T) {
-	_, paymentRepo, enc, auditSvc := setupTenantPaymentTestDB(t)
-	svc := NewTenantPaymentConfigService(paymentRepo, auditSvc, enc, zap.NewNop())
+	db, paymentRepo, enc, auditSvc := setupTenantPaymentTestDB(t)
+	svc := NewTenantPaymentConfigService(db, paymentRepo, auditSvc, enc, zap.NewNop())
 
 	apiKey := "sk-12345678901234567890"
 	require.NoError(t, svc.Update(1, "alipay", UpdatePaymentConfigRequest{

@@ -165,6 +165,7 @@ const (
 	PermTypeButton = "button"
 	PermTypeAPI    = "api"
 	PermTypeData   = "data"
+	PermTypeField  = "field"
 )
 
 // Menu status constants.

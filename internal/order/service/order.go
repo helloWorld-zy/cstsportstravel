@@ -18,7 +18,10 @@ import (
 	productrepo "github.com/travel-booking/server/internal/product/repository"
 	productsvc "github.com/travel-booking/server/internal/product/service"
 	"github.com/travel-booking/server/internal/shared/encryption"
+	marketingservice "github.com/travel-booking/server/internal/marketing/service"
 	"github.com/travel-booking/server/internal/shared/validation"
+	"github.com/travel-booking/server/internal/tenant/model"
+	tenantservice "github.com/travel-booking/server/internal/tenant/service"
 	userrepo "github.com/travel-booking/server/internal/user/repository"
 )
 
@@ -34,14 +37,16 @@ var (
 
 // OrderService provides business logic for order creation, cancellation, and queries.
 type OrderService struct {
-	orderRepo        *orderrepo.OrderRepository
-	productRepo      *productrepo.ProductRepository
-	userRepo         *userrepo.UserRepository
-	inventorySvc     *productsvc.InventoryService
-	antiFraudSvc     *distributionservice.AntiFraudService
+	orderRepo         *orderrepo.OrderRepository
+	productRepo       *productrepo.ProductRepository
+	userRepo          *userrepo.UserRepository
+	inventorySvc      *productsvc.InventoryService
+	antiFraudSvc      *distributionservice.AntiFraudService
 	promotionLinkRepo *distributionrepo.PromotionLinkRepository
-	encryptor        *encryption.Encryptor
-	logger           *zap.Logger
+	activityEngine    *marketingservice.ActivityEngine
+	auditSvc          *tenantservice.AuditLogService
+	encryptor         *encryption.Encryptor
+	logger            *zap.Logger
 }
 
 // NewOrderService creates a new OrderService.
@@ -52,18 +57,22 @@ func NewOrderService(
 	inventorySvc *productsvc.InventoryService,
 	antiFraudSvc *distributionservice.AntiFraudService,
 	promotionLinkRepo *distributionrepo.PromotionLinkRepository,
+	activityEngine *marketingservice.ActivityEngine,
+	auditSvc *tenantservice.AuditLogService,
 	encryptor *encryption.Encryptor,
 	logger *zap.Logger,
 ) *OrderService {
 	return &OrderService{
-		orderRepo:        orderRepo,
-		productRepo:      productRepo,
-		userRepo:         userRepo,
-		inventorySvc:     inventorySvc,
-		antiFraudSvc:     antiFraudSvc,
+		orderRepo:         orderRepo,
+		productRepo:       productRepo,
+		userRepo:          userRepo,
+		inventorySvc:      inventorySvc,
+		antiFraudSvc:      antiFraudSvc,
 		promotionLinkRepo: promotionLinkRepo,
-		encryptor:        encryptor,
-		logger:           logger,
+		activityEngine:    activityEngine,
+		auditSvc:          auditSvc,
+		encryptor:         encryptor,
+		logger:            logger,
 	}
 }
 
@@ -166,10 +175,25 @@ func (s *OrderService) CreateOrder(ctx context.Context, userID, tenantID int64, 
 		addonAmount,
 	)
 
+	// 6a. Apply best promotion activity discount (R148).
+	var activityID *int64
+	var activityDiscount int64
+	if s.activityEngine != nil {
+		if best, err := s.activityEngine.CalculateBestDiscount(tenantID, req.ProductID, priceBreakdown.PayableAmount, &dep.DepartureDate); err == nil && best != nil && best.DiscountAmount > 0 {
+			activityDiscount = best.DiscountAmount
+			id := best.ActivityID
+			activityID = &id
+		}
+	}
+
 	// 7. Generate order number
 	orderNo := GenerateOrderNo()
 
 	// 8. Build order model
+	finalPayable := priceBreakdown.PayableAmount - activityDiscount
+	if finalPayable < 0 {
+		finalPayable = 0
+	}
 	order := &ordermodel.MainOrder{
 		TenantID:               tenantID,
 		OrderNo:                orderNo,
@@ -179,8 +203,8 @@ func (s *OrderService) CreateOrder(ctx context.Context, userID, tenantID int64, 
 		OrderStatus:            ordermodel.OrderStatusPendingPay,
 		PaymentStatus:          ordermodel.PaymentStatusUnpaid,
 		TotalAmount:            priceBreakdown.TotalAmount,
-		DiscountAmount:         priceBreakdown.DiscountAmount,
-		PayableAmount:          priceBreakdown.PayableAmount,
+		DiscountAmount:         priceBreakdown.DiscountAmount + activityDiscount,
+		PayableAmount:          finalPayable,
 		AdultCount:             req.AdultCount,
 		ChildCount:             req.ChildCount,
 		InfantCount:            req.InfantCount,
@@ -190,6 +214,8 @@ func (s *OrderService) CreateOrder(ctx context.Context, userID, tenantID int64, 
 		ContactPhone:           req.ContactPhone,
 		Channel:                channel,
 		Remark:                 req.Remark,
+		ActivityID:             activityID,
+		ActivityDiscount:       activityDiscount,
 	}
 
 	// 8a. Resolve distributor attribution from promotion code.
@@ -244,10 +270,34 @@ func (s *OrderService) CreateOrder(ctx context.Context, userID, tenantID int64, 
 		Reason:       "order created",
 	}
 
-	// 11. Persist order
-	if err := s.orderRepo.Create(order, travellers, statusLog); err != nil {
+	// 10a. Deduct promotion activity stock before persisting the order (R148).
+	if activityID != nil && activityDiscount > 0 {
+		if err := s.activityEngine.DeductActivityStock(ctx, *activityID, 1); err != nil {
+			s.inventorySvc.ReleaseStock(ctx, req.DepartureID, totalSeats)
+			return nil, fmt.Errorf("deduct activity stock: %w", err)
+		}
+	}
+
+	// 11. Persist order and audit log in a single transaction (R147).
+	if err := s.orderRepo.DB().Transaction(func(tx *gorm.DB) error {
+		if err := s.orderRepo.CreateWithTx(tx, order, travellers, statusLog); err != nil {
+			return err
+		}
+		if s.auditSvc != nil {
+			if err := s.auditSvc.LogWithTx(tx, tenantID, model.AuditActionCreate, "main_order", &order.ID,
+				nil, order, userID, nil, nil); err != nil {
+				return fmt.Errorf("audit log: %w", err)
+			}
+		}
+		return nil
+	}); err != nil {
 		// Release stock on failure
 		s.inventorySvc.ReleaseStock(ctx, req.DepartureID, totalSeats)
+		if activityID != nil && activityDiscount > 0 {
+			if rerr := s.activityEngine.ReturnActivityStock(ctx, *activityID, 1); rerr != nil {
+				s.logger.Warn("failed to return activity stock after order creation failure", zap.Int64("activity_id", *activityID), zap.Error(rerr))
+			}
+		}
 		return nil, fmt.Errorf("create order: %w", err)
 	}
 
@@ -350,12 +400,17 @@ func (s *OrderService) resolvePromotionLink(order *ordermodel.MainOrder, promoti
 		return nil
 	}
 
-	link, err := s.promotionLinkRepo.FindByShortLink(promotionCode)
+	link, err := s.promotionLinkRepo.FindByShortLink(order.TenantID, promotionCode)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil // invalid code ignored; order is not attributed
 		}
 		return fmt.Errorf("resolve promotion link: %w", err)
+	}
+
+	// N008: verify the promotion link belongs to the same tenant as the order.
+	if link.TenantID != order.TenantID {
+		return nil
 	}
 
 	order.DistributorIDL1 = &link.DistributorID
@@ -369,7 +424,7 @@ func (s *OrderService) runAntiFraudChecks(tenantID, buyerUserID int64, req Creat
 		return nil
 	}
 
-	link, err := s.promotionLinkRepo.FindByShortLink(req.PromotionCode)
+	link, err := s.promotionLinkRepo.FindByShortLink(tenantID, req.PromotionCode)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return nil

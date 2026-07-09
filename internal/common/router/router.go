@@ -41,6 +41,7 @@ import (
 	distributiontask "github.com/travel-booking/server/internal/distribution/task"
 	marketingevent "github.com/travel-booking/server/internal/marketing/event"
 	marketinghandler "github.com/travel-booking/server/internal/marketing/handler"
+	marketingrepo "github.com/travel-booking/server/internal/marketing/repository"
 	marketingservice "github.com/travel-booking/server/internal/marketing/service"
 	marketingtask "github.com/travel-booking/server/internal/marketing/task"
 	orderhandler "github.com/travel-booking/server/internal/order/handler"
@@ -54,12 +55,19 @@ import (
 	producthandler "github.com/travel-booking/server/internal/product/handler"
 	productrepo "github.com/travel-booking/server/internal/product/repository"
 	productservice "github.com/travel-booking/server/internal/product/service"
+	producttask "github.com/travel-booking/server/internal/product/task"
+	sharedauth "github.com/travel-booking/server/internal/shared/auth"
 	"github.com/travel-booking/server/internal/shared/encryption"
+	"github.com/travel-booking/server/internal/shared/meili"
 	sharedmw "github.com/travel-booking/server/internal/shared/middleware"
 	sharednats "github.com/travel-booking/server/internal/shared/nats"
 	supplierhandler "github.com/travel-booking/server/internal/supplier/handler"
+	supplierrepo "github.com/travel-booking/server/internal/supplier/repository"
+	supplierservice "github.com/travel-booking/server/internal/supplier/service"
 	suppliertask "github.com/travel-booking/server/internal/supplier/task"
 	tenanthandler "github.com/travel-booking/server/internal/tenant/handler"
+	tenantrepo "github.com/travel-booking/server/internal/tenant/repository"
+	tenantservice "github.com/travel-booking/server/internal/tenant/service"
 	userhandler "github.com/travel-booking/server/internal/user/handler"
 	userrepo "github.com/travel-booking/server/internal/user/repository"
 	userservice "github.com/travel-booking/server/internal/user/service"
@@ -79,6 +87,7 @@ type Router struct {
 	CabinInventoryService  *cruiseservice.CabinInventoryService
 	CheckInReminderService *cruiseservice.CheckInReminderService
 	RefundService          *orderservice.RefundService
+	SearchSyncService      *productservice.SearchSyncService
 	NATSClient             *sharednats.Client
 	FunnelTracker          *marketingevent.FunnelTracker
 	asynqClient            *asynq.Client
@@ -91,8 +100,8 @@ type adminBannerAdapter struct {
 	repo *adminrepo.BannerRepository
 }
 
-func (a *adminBannerAdapter) FindActiveHomepageBanners(position string) ([]producthandler.HomepageBanner, error) {
-	banners, err := a.repo.FindActiveBanners(position)
+func (a *adminBannerAdapter) FindActiveHomepageBanners(tenantID int64, position string) ([]producthandler.HomepageBanner, error) {
+	banners, err := a.repo.FindActiveBanners(tenantID, position)
 	if err != nil {
 		return nil, err
 	}
@@ -242,8 +251,14 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 	// CHK041: Initialize TOTP service early so it can be shared by RBAC and MFA middleware.
 	totpSvc := auth.NewTOTPService(r.Config.MFA.Issuer)
 
+	// Audit log service shared by admin domain services.
+	auditSvc := adminservice.NewAuditLogService(r.DB, r.Logger)
+
+	// Tenant audit log service used by cross-domain write paths (R147).
+	tenantAuditSvc := tenantservice.NewAuditLogService(tenantrepo.NewAuditLogRepository(r.DB), r.Logger)
+
 	// RBAC service and handler (US7 - Phase 9)
-	rbacSvc := adminservice.NewRBACService(adminUserRepo, adminRoleRepo, adminPermRepo, r.DB, enc, totpSvc, r.Logger)
+	rbacSvc := adminservice.NewRBACService(adminUserRepo, adminRoleRepo, adminPermRepo, r.DB, enc, totpSvc, auditSvc, r.Logger)
 	rbacH := adminhandler.NewRBACHandler(rbacSvc, r.Logger)
 
 	// Admin product management services
@@ -254,8 +269,9 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 
 	// Admin order/refund management services and handler (US6 - Phase 8)
 	ordRepo := orderrepo.NewOrderRepository(r.DB)
-	adminOrdSvc := adminservice.NewAdminOrderService(r.DB, r.Logger)
-	adminRefundSvc := adminservice.NewAdminRefundReviewService(r.DB, ordRepo, r.Logger)
+	fieldPermCheck := sharedauth.NewFieldPermissionChecker()
+	adminOrdSvc := adminservice.NewAdminOrderService(r.DB, r.Logger, fieldPermCheck)
+	adminRefundSvc := adminservice.NewAdminRefundReviewService(r.DB, ordRepo, r.Logger, fieldPermCheck)
 	adminCancelSvc := adminservice.NewCancellationRuleService(r.DB, r.Logger)
 	adminOrdH := adminhandler.NewAdminOrderHandler(adminOrdSvc, adminRefundSvc, adminCancelSvc, r.Logger)
 
@@ -297,7 +313,11 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 	promotionLinkRepoForOrder := distributionrepo.NewPromotionLinkRepository(r.DB)
 	antiFraudSvcForOrder := distributionservice.NewAntiFraudService(distributorRepoForOrder, clickRepoForOrder, promotionLinkRepoForOrder, r.DB, r.Logger)
 
-	ordSvc := orderservice.NewOrderService(ordRepo, prodRepo, userRepo, inventorySvc, antiFraudSvcForOrder, promotionLinkRepoForOrder, enc, r.Logger)
+	// Promotion activity engine for order-level discounts (R148).
+	activityRepoForOrder := marketingrepo.NewPromotionActivityRepository(r.DB)
+	activityEngineForOrder := marketingservice.NewActivityEngine(activityRepoForOrder, r.DB, r.Logger)
+
+	ordSvc := orderservice.NewOrderService(ordRepo, prodRepo, userRepo, inventorySvc, antiFraudSvcForOrder, promotionLinkRepoForOrder, activityEngineForOrder, tenantAuditSvc, enc, r.Logger)
 	ordH := orderhandler.NewOrderHandler(ordSvc, r.Logger)
 
 	// Payment domain services and handlers
@@ -307,6 +327,19 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 	unionPayGW := paymentgateway.NewUnionPayGateway(r.Config.Payment.UnionPay, r.Logger)
 	callbackBaseURL := fmt.Sprintf("https://localhost:%d", r.Config.Server.Port)
 	paySvc := paymentservice.NewPaymentService(payRepo, ordRepo, inventorySvc, alipayPaySvc, wechatPaySvc, r.Redis.Client(), r.Logger, callbackBaseURL)
+
+	// R031: wire deposit and balance payment services into the payment service.
+	depositSvc := paymentservice.NewDepositService(
+		r.Config.Deposit.DefaultRatio,
+		r.Config.Deposit.BalanceDeadlineDays,
+		r.Config.Deposit.GracePeriodHours,
+		ordRepo,
+		r.Logger,
+	)
+	balanceSvc := paymentservice.NewBalanceService(r.Config.Deposit.ReminderDaysBefore, ordRepo, r.Logger)
+	paySvc.SetDepositService(depositSvc)
+	paySvc.SetBalanceService(balanceSvc)
+
 	payH := paymenthandler.NewPaymentHandler(paySvc, alipayPaySvc, wechatPaySvc, r.Logger)
 
 	// Refund gateway dispatches Alipay/WeChat/UnionPay refund APIs (R026).
@@ -316,6 +349,12 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 	refundSvc := orderservice.NewRefundService(ordRepo, payRepo, prodRepo, refundGateway, r.Logger)
 	r.RefundService = refundSvc
 	refundH := orderhandler.NewRefundHandler(refundSvc, r.Logger)
+
+	// N014: wire commission recovery into refund completion path.
+	commissionRepoForRecovery := distributionrepo.NewCommissionRepository(r.DB)
+	distributorRepoForRecovery := distributionrepo.NewDistributorRepository(r.DB)
+	recoverySvc := distributionservice.NewRecoveryService(commissionRepoForRecovery, distributorRepoForRecovery, payRepo, r.DB, r.Logger)
+	refundSvc.SetRefundRecoveryService(recoverySvc)
 
 	// Partial refund service and handler (R024)
 	partialRefundSvc := paymentservice.NewPartialRefundService(ordRepo, payRepo, refundSvc, r.Logger)
@@ -342,11 +381,24 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 	r.RefundService.SetAsynqClient(r.asynqClient)
 
 	// Meilisearch sync service
-	syncSvc := productservice.NewSearchSyncService(nil, r.DB, r.Logger, r.asynqClient)
+	var meiliClient *meili.Client
+	if r.Config.Meili.Enable {
+		mc, err := meili.NewClient(meili.Config{
+			Host:   r.Config.Meili.Host,
+			APIKey: r.Config.Meili.APIKey,
+		})
+		if err != nil {
+			r.Logger.Warn("meilisearch client initialization failed, search sync disabled", zap.Error(err))
+		} else {
+			meiliClient = mc
+		}
+	}
+	syncSvc := productservice.NewSearchSyncService(meiliClient, r.DB, r.Logger, r.asynqClient)
+	r.SearchSyncService = syncSvc
 
 	// Admin product management services that need async sync
-	adminProdSvc := adminservice.NewAdminProductService(adminProdRepo, syncSvc, r.Logger)
-	adminReviewSvc := adminservice.NewReviewService(adminProdRepo, syncSvc, r.Logger)
+	adminProdSvc := adminservice.NewAdminProductService(adminProdRepo, syncSvc, auditSvc, r.Logger)
+	adminReviewSvc := adminservice.NewReviewService(adminProdRepo, syncSvc, auditSvc, r.Logger)
 	adminProdH := adminhandler.NewAdminProductHandler(
 		adminProdSvc, adminItinSvc, adminPriceSvc, adminDeptSvc, adminReviewSvc, r.Logger,
 	)
@@ -444,6 +496,8 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 			authed.Use(sharedmw.TenantContext(r.Logger))
 			{
 				authed.POST("/create", payH.CreatePayment)
+				authed.POST("/deposit", payH.CreateDepositPayment)
+				authed.POST("/balance", payH.CreateBalancePayment)
 				authed.GET("/:id/status", payH.GetPaymentStatus)
 				authed.POST("/:id/query", payH.QueryPayment)
 			}
@@ -457,7 +511,7 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 		{
 			refunds.POST("/apply", partialRefundH.HandleApplyRefund)
 		}
-		v1.GET("/orders/:orderNo/refund-preview", middleware.AuthRequired(r.JWTManager), sharedmw.TenantContext(r.Logger), middleware.PerUserRateLimit(rateLimiter), partialRefundH.HandleRefundPreview)
+		v1.GET("/orders/:id/refund-preview", middleware.AuthRequired(r.JWTManager), sharedmw.TenantContext(r.Logger), middleware.PerUserRateLimit(rateLimiter), partialRefundH.HandleRefundPreview)
 
 		// Test-only payment simulation (test mode only)
 		if r.Config.Server.Mode == "test" {
@@ -466,8 +520,9 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 			v1.POST("/test/payments/simulate-callback", r.testEndpointAuth(), payH.SimulateCallback)
 		}
 
-		// Homepage data (public)
-		v1.GET("/homepage", homeH.GetHomepageData)
+		// Homepage data (public). Apply TenantContext so that authenticated users
+		// see banners for their own tenant instead of the hardcoded default tenant.
+		v1.GET("/homepage", sharedmw.TenantContext(r.Logger), homeH.GetHomepageData)
 		v1.GET("/search/autocomplete", prodH.SearchSuggest)
 
 		// Popular destinations (public)
@@ -705,8 +760,20 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 
 		// Initialize Phase 2 services
 		cancellationNotifyFunc := func(tenantID, userID, orderID int64, sailing *cruisemodel.Sailing) {
-			// TODO: integrate with notification-service via NATS/event bus.
-			// This stub logs the notification so the cancellation path is exercised.
+			// R087/R089: publish a real NATS event for the notification service instead
+			// of just logging. Log only as a local audit record; the actual user alert is
+			// handled by the notification-service subscriber.
+			if natsClient != nil {
+				pub := cruiseevent.NewNATSPublisher(natsClient)
+				if err := pub.PublishSailingCancelled(tenantID, userID, orderID, sailing.ID, sailing.SailingNumber, sailing.RouteName, sailing.DepartureDate); err != nil {
+					r.Logger.Warn("failed to publish sailing cancellation notification",
+						zap.Int64("tenant_id", tenantID),
+						zap.Int64("order_id", orderID),
+						zap.Int64("sailing_id", sailing.ID),
+						zap.Error(err),
+					)
+				}
+			}
 			r.Logger.Info("notify user of sailing cancellation",
 				zap.Int64("tenant_id", tenantID),
 				zap.Int64("user_id", userID),
@@ -940,8 +1007,22 @@ func (r *Router) setupAPIRoutes(rateLimiter *middleware.RateLimiter) {
 	// ─────────────────────────────────────────────────────────────────────
 	jwtAdapter := jwtValidatorAdapter{jwtManager: r.JWTManager}
 
+	// N013: supplier settlement service (shared by admin handler and scheduled task).
+	supplierRepoForSettlement := supplierrepo.NewSupplierRepository(r.DB)
+	settlementRepoForSettlement := supplierrepo.NewSettlementRepository(r.DB)
+	orderRepoForSettlement := orderrepo.NewOrderRepository(r.DB, r.Logger)
+	paymentRepoForSettlement := paymentrepo.NewPaymentRepository(r.DB, r.Logger)
+	settlementSvc := supplierservice.NewSettlementService(
+		settlementRepoForSettlement,
+		supplierRepoForSettlement,
+		orderRepoForSettlement,
+		paymentRepoForSettlement,
+		r.DB,
+		r.Logger,
+	)
+
 	// Supplier open platform + two-level distribution system (R040)
-	supplierhandler.RegisterSupplierRoutes(v1, r.DB, jwtAdapter, enc, r.Logger)
+	supplierhandler.RegisterSupplierRoutes(v1, r.DB, jwtAdapter, enc, r.Logger, settlementSvc)
 	distributionhandler.RegisterDistributionRoutes(v1, r.DB, jwtAdapter, enc, r.Logger, payRepo)
 
 	// Marketing system: coupons/promotions/banners/campaign pages (R054)
@@ -1032,6 +1113,9 @@ func (r *Router) StartBackground() error {
 	mux := asynq.NewServeMux()
 	cruisetask.RegisterAsynqHandlers(mux, r.CabinInventoryService, r.CheckInReminderService, r.Logger)
 
+	// R075: register Meilisearch product sync task handlers.
+	producttask.RegisterAsynqHandlers(mux, r.SearchSyncService, r.Logger)
+
 	// R128: register order refund execution task handler.
 	ordertask.RegisterAsynqHandlers(mux, r.RefundService, r.Logger)
 
@@ -1044,10 +1128,23 @@ func (r *Router) StartBackground() error {
 	distributorRepo := distributionrepo.NewDistributorRepository(r.DB)
 	freezeSvc := distributionservice.NewFreezeService(commissionRepo, distributorRepo, r.DB, r.Logger)
 	gradeSvc := distributionservice.NewGradeService(distributorRepo, r.DB, r.Logger)
-	distributiontask.RegisterAsynqHandlers(mux, r.DB, freezeSvc, gradeSvc, r.Logger)
+	tenantRepoForDistributionTask := tenantrepo.NewTenantRepository(r.DB)
+	distributiontask.RegisterAsynqHandlers(mux, r.DB, freezeSvc, gradeSvc, tenantRepoForDistributionTask, r.Logger)
 
-	// R097: register supplier SLA deadline alert task handlers
-	suppliertask.RegisterAsynqHandlers(mux, r.DB, r.Logger)
+	// R097/N013: register supplier SLA deadline alert and settlement generation task handlers
+	supplierRepoForSettlementTask := supplierrepo.NewSupplierRepository(r.DB)
+	settlementRepoForSettlementTask := supplierrepo.NewSettlementRepository(r.DB)
+	orderRepoForSettlementTask := orderrepo.NewOrderRepository(r.DB, r.Logger)
+	paymentRepoForSettlementTask := paymentrepo.NewPaymentRepository(r.DB, r.Logger)
+	settlementSvcForTask := supplierservice.NewSettlementService(
+		settlementRepoForSettlementTask,
+		supplierRepoForSettlementTask,
+		orderRepoForSettlementTask,
+		paymentRepoForSettlementTask,
+		r.DB,
+		r.Logger,
+	)
+	suppliertask.RegisterAsynqHandlers(mux, r.DB, r.Logger, settlementSvcForTask)
 
 	server := asynq.NewServer(redisOpt, asynq.Config{Concurrency: 10})
 	r.asynqServer = server

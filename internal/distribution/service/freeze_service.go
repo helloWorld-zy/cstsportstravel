@@ -9,6 +9,7 @@ import (
 
 	"github.com/travel-booking/server/internal/distribution/domain"
 	"github.com/travel-booking/server/internal/distribution/repository"
+	sharedmw "github.com/travel-booking/server/internal/shared/middleware"
 )
 
 // FreezeService handles commission freeze and thaw operations.
@@ -46,6 +47,10 @@ func (s *FreezeService) FreezeCommission(commissionID, tenantID int64) error {
 	}
 
 	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := sharedmw.SetTenantOnTx(tx, commission.TenantID); err != nil {
+			return err
+		}
+
 		commission.Status = domain.CommissionStatusFrozen
 		commission.UpdatedAt = time.Now()
 
@@ -108,6 +113,10 @@ func (s *FreezeService) ThawCommission(commissionID, tenantID int64) error {
 	}
 
 	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := sharedmw.SetTenantOnTx(tx, commission.TenantID); err != nil {
+			return err
+		}
+
 		now := time.Now()
 		commission.Status = domain.CommissionStatusWithdrawable
 		commission.SettledAt = &now

@@ -163,9 +163,9 @@ func (s *OutboundProductService) ListOutboundProducts(ctx context.Context, tenan
 	}, nil
 }
 
-// GetContinentTree returns the continent→country hierarchy for filtering.
-func (s *OutboundProductService) GetContinentTree() ([]ContinentTreeResponse, error) {
-	tree, err := s.countryRepo.ContinentTree()
+// GetContinentTree returns the continent→country hierarchy for filtering in a tenant.
+func (s *OutboundProductService) GetContinentTree(tenantID int64) ([]ContinentTreeResponse, error) {
+	tree, err := s.countryRepo.ContinentTree(tenantID)
 	if err != nil {
 		return nil, fmt.Errorf("get continent tree: %w", err)
 	}
@@ -237,7 +237,7 @@ func (s *OutboundProductService) GetOutboundProductDetail(ctx context.Context, t
 
 	// Load country info
 	if product.DestinationCountryID != nil {
-		country, err := s.countryRepo.FindByID(*product.DestinationCountryID)
+		country, err := s.countryRepo.FindByID(tenantID, *product.DestinationCountryID)
 		if err != nil {
 			s.logger.Warn("failed to load destination country",
 				zap.Int64("country_id", *product.DestinationCountryID),
@@ -247,7 +247,7 @@ func (s *OutboundProductService) GetOutboundProductDetail(ctx context.Context, t
 		}
 
 		// Load material preview by occupation type
-		templates, err := s.templateRepo.FindByCountry(*product.DestinationCountryID)
+		templates, err := s.templateRepo.FindByCountry(tenantID, *product.DestinationCountryID)
 		if err != nil {
 			s.logger.Warn("failed to load visa material templates",
 				zap.Int64("country_id", *product.DestinationCountryID),
@@ -260,9 +260,9 @@ func (s *OutboundProductService) GetOutboundProductDetail(ctx context.Context, t
 	return detail, nil
 }
 
-// GetPreTripInfo returns pre-trip service information for a country.
-func (s *OutboundProductService) GetPreTripInfo(countryID int64) (*PreTripInfo, error) {
-	country, err := s.countryRepo.FindByID(countryID)
+// GetPreTripInfo returns pre-trip service information for a country in a tenant.
+func (s *OutboundProductService) GetPreTripInfo(tenantID, countryID int64) (*PreTripInfo, error) {
+	country, err := s.countryRepo.FindByID(tenantID, countryID)
 	if err != nil {
 		return nil, fmt.Errorf("get country: %w", err)
 	}

@@ -12,7 +12,7 @@ import (
 
 	"github.com/travel-booking/server/internal/distribution/domain"
 	"github.com/travel-booking/server/internal/distribution/repository"
-	"github.com/travel-booking/server/internal/shared/middleware"
+	sharedmw "github.com/travel-booking/server/internal/shared/middleware"
 )
 
 // WithdrawalHandler handles distributor withdrawal operations.
@@ -51,8 +51,8 @@ type CreateWithdrawalRequest struct {
 // CreateWithdrawal handles POST /api/v2/distributor/withdrawals
 // PRD §8.5.4: 最低提现门槛100元
 func (h *WithdrawalHandler) CreateWithdrawal(c *gin.Context) {
-	uid := middleware.GetUserID(c)
-	tenantID := middleware.GetTenantID(c)
+	uid := sharedmw.GetUserID(c)
+	tenantID := sharedmw.GetTenantID(c)
 
 	var req CreateWithdrawalRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
@@ -87,7 +87,7 @@ func (h *WithdrawalHandler) CreateWithdrawal(c *gin.Context) {
 	}
 
 	// Check withdrawable balance using the same unit as the request (fen).
-	withdrawableFen := int64(distributor.WithdrawableAmount * 100)
+	withdrawableFen := distributor.WithdrawableAmount
 	if req.Amount > withdrawableFen {
 		c.JSON(http.StatusBadRequest, gin.H{
 			"code":    400,
@@ -111,13 +111,12 @@ func (h *WithdrawalHandler) CreateWithdrawal(c *gin.Context) {
 	}
 
 	// Create withdrawal record; store amount as fen to avoid float arithmetic in core.
-	amountYuan := float64(req.Amount) / 100.0
 	reviewDeadline := time.Now().Add(24 * time.Hour)
 	withdrawal := &domain.WithdrawalRecord{
 		TenantID:          distributor.TenantID,
 		WithdrawalNo:      withdrawalNo,
 		DistributorID:     distributor.ID,
-		Amount:            amountYuan,
+		Amount:            req.Amount,
 		BankName:          distributor.BankName,
 		BankAccountName:   distributor.BankAccountName,
 		BankAccountNumber: distributor.BankAccountNumber,
@@ -128,13 +127,17 @@ func (h *WithdrawalHandler) CreateWithdrawal(c *gin.Context) {
 	}
 
 	err = h.db.Transaction(func(tx *gorm.DB) error {
+		if err := sharedmw.SetTenantOnTx(tx, tenantID); err != nil {
+			return err
+		}
+
 		// Lock the distributor row to prevent TOCTOU balance race conditions.
 		var locked domain.Distributor
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			First(&locked, distributor.ID).Error; err != nil {
 			return fmt.Errorf("failed to lock distributor: %w", err)
 		}
-		if int64(locked.WithdrawableAmount*100) < req.Amount {
+		if locked.WithdrawableAmount < req.Amount {
 			return fmt.Errorf("insufficient withdrawable balance")
 		}
 
@@ -147,7 +150,7 @@ func (h *WithdrawalHandler) CreateWithdrawal(c *gin.Context) {
 		if err := tx.Model(&domain.Distributor{}).
 			Where("id = ?", distributor.ID).
 			Updates(map[string]interface{}{
-				"withdrawable_amount": gorm.Expr("withdrawable_amount - ?", amountYuan),
+				"withdrawable_amount": gorm.Expr("withdrawable_amount - ?", req.Amount),
 				"updated_at":          time.Now(),
 			}).Error; err != nil {
 			return err
@@ -175,8 +178,8 @@ func (h *WithdrawalHandler) CreateWithdrawal(c *gin.Context) {
 
 // ListWithdrawals handles GET /api/v2/distributor/withdrawals
 func (h *WithdrawalHandler) ListWithdrawals(c *gin.Context) {
-	uid := middleware.GetUserID(c)
-	tenantID := middleware.GetTenantID(c)
+	uid := sharedmw.GetUserID(c)
+	tenantID := sharedmw.GetTenantID(c)
 
 	status := c.DefaultQuery("status", "")
 	page := c.DefaultQuery("page", "1")

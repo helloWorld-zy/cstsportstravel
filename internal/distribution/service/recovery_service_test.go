@@ -53,9 +53,9 @@ CREATE TABLE distributor (
     grade_valid_until DATETIME,
     frozen_reason TEXT,
     frozen_until DATETIME,
-    total_commission REAL NOT NULL DEFAULT 0,
-    withdrawable_amount REAL NOT NULL DEFAULT 0,
-    frozen_amount REAL NOT NULL DEFAULT 0,
+    total_commission INTEGER NOT NULL DEFAULT 0,
+    withdrawable_amount INTEGER NOT NULL DEFAULT 0,
+    frozen_amount INTEGER NOT NULL DEFAULT 0,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -149,12 +149,12 @@ func TestRecoveryService_ProcessRefundRecovery_FullRefund(t *testing.T) {
 	result, err := svc.ProcessRefundRecovery(RecoveryInput{
 		TenantID:        1,
 		OrderID:         1,
-		RefundAmount:    1000,
-		OrderPaidAmount: 1000,
+		RefundAmount:    100000,
+		OrderPaidAmount: 100000,
 	})
 
 	require.NoError(t, err)
-	assert.InDelta(t, 100.0, result.TotalRecovered, 0.001)
+	assert.Equal(t, int64(10000), result.TotalRecovered)
 	assert.Len(t, result.RecoveredCommissions, 1)
 
 	commRepo := repository.NewCommissionRepository(db)
@@ -176,11 +176,11 @@ func TestRecoveryService_ProcessRefundRecovery_IncrementalPartialRefunds(t *test
 	result1, err := svc.ProcessRefundRecovery(RecoveryInput{
 		TenantID:        1,
 		OrderID:         2,
-		RefundAmount:    300,
-		OrderPaidAmount: 1000,
+		RefundAmount:    30000,
+		OrderPaidAmount: 100000,
 	})
 	require.NoError(t, err)
-	assert.InDelta(t, 30.0, result1.TotalRecovered, 0.001)
+	assert.Equal(t, int64(3000), result1.TotalRecovered)
 
 	first, err := commRepo.FindByID(1, comm.ID)
 	require.NoError(t, err)
@@ -204,11 +204,11 @@ func TestRecoveryService_ProcessRefundRecovery_IncrementalPartialRefunds(t *test
 	result2, err := svc.ProcessRefundRecovery(RecoveryInput{
 		TenantID:        1,
 		OrderID:         2,
-		RefundAmount:    200,
-		OrderPaidAmount: 1000,
+		RefundAmount:    20000,
+		OrderPaidAmount: 100000,
 	})
 	require.NoError(t, err)
-	assert.InDelta(t, 20.0, result2.TotalRecovered, 0.001)
+	assert.Equal(t, int64(2000), result2.TotalRecovered)
 
 	second, err := commRepo.FindByID(1, comm.ID)
 	require.NoError(t, err)
@@ -222,7 +222,7 @@ func TestRecoveryService_ProcessRefundRecovery_CumulativeRefundFromHistory(t *te
 	dist := createRecoveryTestDistributor(t, db, 3)
 	comm := createRecoveryTestCommission(t, db, dist.ID, 3, 10000, domain.CommissionStatusPending)
 
-	// Pre-existing successful refund: 40000 cents = 400 yuan.
+	// Pre-existing successful refund: 40000 fen = 400 yuan.
 	require.NoError(t, db.Create(&paymentmodel.RefundRecord{
 		TenantID:     1,
 		OrderID:      3,
@@ -238,12 +238,12 @@ func TestRecoveryService_ProcessRefundRecovery_CumulativeRefundFromHistory(t *te
 	result, err := svc.ProcessRefundRecovery(RecoveryInput{
 		TenantID:        1,
 		OrderID:         3,
-		RefundAmount:    100,
-		OrderPaidAmount: 1000,
+		RefundAmount:    10000,
+		OrderPaidAmount: 100000,
 	})
 	require.NoError(t, err)
-	// Cumulative refund = 500; total recoverable = 50; incremental = 50.
-	assert.InDelta(t, 50.0, result.TotalRecovered, 0.001)
+	// Cumulative refund = 50000 fen (50%); total recoverable = 5000 fen; incremental = 5000 fen.
+	assert.Equal(t, int64(5000), result.TotalRecovered)
 
 	commRepo := repository.NewCommissionRepository(db)
 	updated, err := commRepo.FindByID(1, comm.ID)
@@ -258,7 +258,7 @@ func TestRecoveryService_ProcessRefundRecovery_DeductsWithdrawableBalance(t *tes
 	// Set withdrawable balance to cover the recovery.
 	require.NoError(t, db.Model(&domain.Distributor{}).
 		Where("id = ?", dist.ID).
-		Update("withdrawable_amount", 100).Error)
+		Update("withdrawable_amount", 10000).Error)
 
 	comm := createRecoveryTestCommission(t, db, dist.ID, 4, 10000, domain.CommissionStatusWithdrawable)
 
@@ -266,11 +266,11 @@ func TestRecoveryService_ProcessRefundRecovery_DeductsWithdrawableBalance(t *tes
 	result, err := svc.ProcessRefundRecovery(RecoveryInput{
 		TenantID:        1,
 		OrderID:         4,
-		RefundAmount:    1000,
-		OrderPaidAmount: 1000,
+		RefundAmount:    100000,
+		OrderPaidAmount: 100000,
 	})
 	require.NoError(t, err)
-	assert.InDelta(t, 100.0, result.TotalRecovered, 0.001)
+	assert.Equal(t, int64(10000), result.TotalRecovered)
 
 	commRepo := repository.NewCommissionRepository(db)
 	updated, err := commRepo.FindByID(1, comm.ID)
@@ -280,7 +280,7 @@ func TestRecoveryService_ProcessRefundRecovery_DeductsWithdrawableBalance(t *tes
 	distRepo := repository.NewDistributorRepository(db)
 	refreshed, err := distRepo.FindByID(1, dist.ID)
 	require.NoError(t, err)
-	assert.InDelta(t, 0.0, refreshed.WithdrawableAmount, 0.001)
+	assert.Equal(t, int64(0), refreshed.WithdrawableAmount)
 }
 
 func TestRecoveryService_ProcessRefundRecovery_NoCommission(t *testing.T) {
@@ -290,12 +290,12 @@ func TestRecoveryService_ProcessRefundRecovery_NoCommission(t *testing.T) {
 	result, err := svc.ProcessRefundRecovery(RecoveryInput{
 		TenantID:        1,
 		OrderID:         999,
-		RefundAmount:    100,
-		OrderPaidAmount: 1000,
+		RefundAmount:    10000,
+		OrderPaidAmount: 100000,
 	})
 	require.NoError(t, err)
 	assert.Empty(t, result.RecoveredCommissions)
-	assert.InDelta(t, 0.0, result.TotalRecovered, 0.001)
+	assert.Equal(t, int64(0), result.TotalRecovered)
 }
 
 func TestRecoveryService_ProcessRefundRecovery_FullRefundCap(t *testing.T) {
@@ -303,13 +303,13 @@ func TestRecoveryService_ProcessRefundRecovery_FullRefundCap(t *testing.T) {
 	dist := createRecoveryTestDistributor(t, db, 5)
 	comm := createRecoveryTestCommission(t, db, dist.ID, 5, 10000, domain.CommissionStatusPending)
 
-	// First refund 800, then second refund 300 (over-refund capped at paid amount).
+	// First refund 80000 fen, then second refund 30000 fen (over-refund capped at paid amount).
 	svc := newRecoveryService(db)
 	_, err := svc.ProcessRefundRecovery(RecoveryInput{
 		TenantID:        1,
 		OrderID:         5,
-		RefundAmount:    800,
-		OrderPaidAmount: 1000,
+		RefundAmount:    80000,
+		OrderPaidAmount: 100000,
 	})
 	require.NoError(t, err)
 
@@ -327,11 +327,11 @@ func TestRecoveryService_ProcessRefundRecovery_FullRefundCap(t *testing.T) {
 	result, err := svc.ProcessRefundRecovery(RecoveryInput{
 		TenantID:        1,
 		OrderID:         5,
-		RefundAmount:    300,
-		OrderPaidAmount: 1000,
+		RefundAmount:    30000,
+		OrderPaidAmount: 100000,
 	})
 	require.NoError(t, err)
-	assert.InDelta(t, 20.0, result.TotalRecovered, 0.001)
+	assert.Equal(t, int64(2000), result.TotalRecovered)
 
 	commRepo := repository.NewCommissionRepository(db)
 	updated, err := commRepo.FindByID(1, comm.ID)

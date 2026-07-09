@@ -51,9 +51,9 @@ CREATE TABLE distributor (
     grade_valid_until DATETIME,
     frozen_reason TEXT,
     frozen_until DATETIME,
-    total_commission REAL NOT NULL DEFAULT 0,
-    withdrawable_amount REAL NOT NULL DEFAULT 0,
-    frozen_amount REAL NOT NULL DEFAULT 0,
+    total_commission INTEGER NOT NULL DEFAULT 0,
+    withdrawable_amount INTEGER NOT NULL DEFAULT 0,
+    frozen_amount INTEGER NOT NULL DEFAULT 0,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );

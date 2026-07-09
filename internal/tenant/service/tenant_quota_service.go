@@ -6,6 +6,7 @@ import (
 
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
+	"gorm.io/gorm"
 
 	"github.com/travel-booking/server/internal/tenant/model"
 	"github.com/travel-booking/server/internal/tenant/repository"
@@ -14,6 +15,7 @@ import (
 // TenantQuotaService provides resource quota management with Redis atomic counters.
 // Prevents concurrent quota overruns using Redis INCRBY for atomic increment/decrement.
 type TenantQuotaService struct {
+	db        *gorm.DB
 	quotaRepo *repository.TenantQuotaRepository
 	auditSvc  *AuditLogService
 	redis     *redis.Client
@@ -22,12 +24,14 @@ type TenantQuotaService struct {
 
 // NewTenantQuotaService creates a new TenantQuotaService.
 func NewTenantQuotaService(
+	db *gorm.DB,
 	quotaRepo *repository.TenantQuotaRepository,
 	auditSvc *AuditLogService,
 	redis *redis.Client,
 	logger *zap.Logger,
 ) *TenantQuotaService {
 	return &TenantQuotaService{
+		db:        db,
 		quotaRepo: quotaRepo,
 		auditSvc:  auditSvc,
 		redis:     redis,
@@ -187,32 +191,20 @@ func (s *TenantQuotaService) AdjustQuota(tenantID int64, quotaType string, newMa
 	beforeMax := quota.MaxValue
 	quota.MaxValue = newMax
 
-	if err := s.quotaRepo.Update(quota); err != nil {
-		return fmt.Errorf("update quota: %w", err)
-	}
-
-	// Audit log
-	s.auditSvc.Log(tenantID, model.AuditActionQuotaChange, "tenant_quota", &quota.ID,
-		beforeMax, newMax, operatorID, nil, &reason)
-
-	return nil
-}
-
-// SyncFromDB initializes Redis counters from DB values.
-// Called on service startup or cache miss.
-func (s *TenantQuotaService) SyncFromDB(tenantID int64) error {
-	quotas, err := s.quotaRepo.ListByTenant(tenantID)
-	if err != nil {
+	if err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := s.quotaRepo.UpdateWithTx(tx, quota); err != nil {
+			return fmt.Errorf("update quota: %w", err)
+		}
+		// Audit log as part of the transaction
+		if err := s.auditSvc.LogWithTx(tx, tenantID, model.AuditActionQuotaChange, "tenant_quota", &quota.ID,
+			beforeMax, newMax, operatorID, nil, &reason); err != nil {
+			return fmt.Errorf("audit log: %w", err)
+		}
+		return nil
+	}); err != nil {
 		return err
 	}
 
-	for _, q := range quotas {
-		redisKey := s.redisKey(tenantID, q.QuotaType)
-		if err := s.redis.Set(context.Background(), redisKey, q.CurrentValue, 0).Err(); err != nil {
-			s.logger.Error("sync quota to redis failed",
-				zap.String("key", redisKey), zap.Error(err))
-		}
-	}
 	return nil
 }
 

@@ -30,24 +30,24 @@ func (r *BannerRepository) Update(banner *model.HomepageBanner) error {
 	return r.db.Save(banner).Error
 }
 
-// FindByID returns a banner by its primary key.
-func (r *BannerRepository) FindByID(id int64) (*model.HomepageBanner, error) {
+// FindByID returns a banner by its primary key with tenant isolation.
+func (r *BannerRepository) FindByID(tenantID, id int64) (*model.HomepageBanner, error) {
 	var banner model.HomepageBanner
-	err := r.db.First(&banner, id).Error
+	err := r.db.Where("tenant_id = ? AND id = ?", tenantID, id).First(&banner).Error
 	if err != nil {
 		return nil, err
 	}
 	return &banner, nil
 }
 
-// Delete removes a banner by ID (hard delete).
-func (r *BannerRepository) Delete(id int64) error {
-	return r.db.Delete(&model.HomepageBanner{}, id).Error
+// Delete removes a banner by ID with tenant isolation (hard delete).
+func (r *BannerRepository) Delete(tenantID, id int64) error {
+	return r.db.Where("tenant_id = ? AND id = ?", tenantID, id).Delete(&model.HomepageBanner{}).Error
 }
 
-// ListBanners returns banners for admin management with optional status filter.
-func (r *BannerRepository) ListBanners(position string, status string) ([]model.HomepageBanner, error) {
-	query := r.db.Model(&model.HomepageBanner{})
+// ListBanners returns banners for admin management with tenant isolation and optional filters.
+func (r *BannerRepository) ListBanners(tenantID int64, position string, status string) ([]model.HomepageBanner, error) {
+	query := r.db.Model(&model.HomepageBanner{}).Where("tenant_id = ?", tenantID)
 
 	if position != "" {
 		query = query.Where("position = ?", position)
@@ -64,10 +64,17 @@ func (r *BannerRepository) ListBanners(position string, status string) ([]model.
 	return banners, nil
 }
 
-// FindActiveBanners returns currently active banners for public display.
-func (r *BannerRepository) FindActiveBanners(position string) ([]model.HomepageBanner, error) {
+// FindActiveBanners returns currently active banners for public display with tenant isolation.
+// The tenant filter is always applied; callers without a tenant context must resolve a
+// default tenant before calling this method.
+func (r *BannerRepository) FindActiveBanners(tenantID int64, position string) ([]model.HomepageBanner, error) {
+	if tenantID <= 0 {
+		return nil, fmt.Errorf("tenant_id is required for banner lookup")
+	}
+
 	now := time.Now()
 	query := r.db.Model(&model.HomepageBanner{}).
+		Where("tenant_id = ?", tenantID).
 		Where("status = ?", model.BannerStatusActive).
 		Where("(start_at IS NULL OR start_at <= ?)", now).
 		Where("(end_at IS NULL OR end_at >= ?)", now)
@@ -84,9 +91,9 @@ func (r *BannerRepository) FindActiveBanners(position string) ([]model.HomepageB
 	return banners, nil
 }
 
-// UpdateStatus updates the status of a banner.
-func (r *BannerRepository) UpdateStatus(id int64, status string) error {
+// UpdateStatus updates the status of a banner with tenant isolation.
+func (r *BannerRepository) UpdateStatus(tenantID, id int64, status string) error {
 	return r.db.Model(&model.HomepageBanner{}).
-		Where("id = ?", id).
+		Where("tenant_id = ? AND id = ?", tenantID, id).
 		Update("status", status).Error
 }

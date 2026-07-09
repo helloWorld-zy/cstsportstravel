@@ -8,6 +8,7 @@ import (
 	"gorm.io/gorm"
 
 	"github.com/travel-booking/server/internal/common/middleware"
+	sharedmw "github.com/travel-booking/server/internal/shared/middleware"
 	"github.com/travel-booking/server/internal/shared/encryption"
 	"github.com/travel-booking/server/internal/tenant/repository"
 	"github.com/travel-booking/server/internal/tenant/service"
@@ -41,10 +42,10 @@ func RegisterTenantRoutes(
 	// Services
 	auditSvc := service.NewAuditLogService(auditRepo, logger)
 	initSvc := service.NewTenantInitService(tenantRepo, brandRepo, rdb, jwtManager, encryptor, logger)
-	lifecycleSvc := service.NewTenantLifecycleService(tenantRepo, quotaRepo, auditSvc, initSvc, logger)
-	quotaSvc := service.NewTenantQuotaService(quotaRepo, auditSvc, rdb, logger)
-	brandSvc := service.NewTenantBrandService(brandRepo, auditSvc, logger)
-	paymentSvc := service.NewTenantPaymentConfigService(paymentRepo, auditSvc, encryptor, logger)
+	lifecycleSvc := service.NewTenantLifecycleService(db, tenantRepo, quotaRepo, auditSvc, initSvc, logger)
+	quotaSvc := service.NewTenantQuotaService(db, quotaRepo, auditSvc, rdb, logger)
+	brandSvc := service.NewTenantBrandService(db, brandRepo, auditSvc, logger)
+	paymentSvc := service.NewTenantPaymentConfigService(db, paymentRepo, auditSvc, encryptor, logger)
 
 	// Handlers
 	tenantH := NewTenantHandler(lifecycleSvc, logger)
@@ -85,7 +86,13 @@ func RegisterTenantRoutes(
 		}
 
 		// ── Tenant-admin self-service (current tenant resolved from JWT) ─
+		// N015: apply sharedmw.TenantContext so GetTenantID reads the claim set by
+		// the JWT middleware instead of falling back to the hardcoded 1. For admin
+		// users whose JWT does not carry a tenant_id but who are linked to a supplier,
+		// we additionally resolve the tenant from supplier.tenant_id.
 		myTenant := platform.Group("/tenant")
+		myTenant.Use(sharedmw.TenantContext(logger))
+		myTenant.Use(resolveTenantForAdmin(db, logger))
 		{
 			myTenant.GET("/quotas", quotaH.GetMyQuotas)
 			myTenant.GET("/brand", brandH.GetMyBrand)
@@ -94,5 +101,46 @@ func RegisterTenantRoutes(
 			myTenant.PUT("/payment-configs/:channel", middleware.RBACAny("tenant:payment:manage", "tenant:manage"), paymentH.UpdateMyPaymentConfig)
 			myTenant.GET("/audit-logs", auditH.GetMyAuditLogs)
 		}
+	}
+}
+
+// resolveTenantForAdmin is a fallback middleware for the /platform/tenant
+// self-service group. When sharedmw.TenantContext leaves tenant_id at 0 (e.g. an
+// admin JWT without an explicit tenant claim), it attempts to derive the tenant
+// from the admin user's supplier linkage. This closes N015: without this
+// middleware, GetTenantID hardcoded-fallback to 1 meant every tenant admin
+// operated on tenant 1.
+func resolveTenantForAdmin(db *gorm.DB, logger *zap.Logger) gin.HandlerFunc {
+	return func(c *gin.Context) {
+		if middleware.GetTenantID(c) > 0 {
+			c.Next()
+			return
+		}
+
+		userID := middleware.GetUserID(c)
+		if userID == 0 {
+			c.Next()
+			return
+		}
+
+		var tenantID int64
+		err := db.Raw(`
+			SELECT s.tenant_id
+			FROM supplier s
+			JOIN admin_user au ON au.supplier_id = s.id
+			WHERE au.id = ?
+			LIMIT 1
+		`, userID).Scan(&tenantID).Error
+		if err != nil || tenantID == 0 {
+			logger.Warn("cannot resolve tenant for admin self-service",
+				zap.Int64("user_id", userID),
+				zap.Error(err),
+			)
+			c.Next()
+			return
+		}
+
+		c.Set(middleware.ContextKeyTenantID, tenantID)
+		c.Next()
 	}
 }

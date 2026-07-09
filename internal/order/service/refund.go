@@ -18,6 +18,7 @@ import (
 	"gorm.io/gorm"
 	"gorm.io/gorm/clause"
 
+	distributionservice "github.com/travel-booking/server/internal/distribution/service"
 	ordermodel "github.com/travel-booking/server/internal/order/model"
 	orderrepo "github.com/travel-booking/server/internal/order/repository"
 	paymentmodel "github.com/travel-booking/server/internal/payment/model"
@@ -46,12 +47,19 @@ type RefundGateway interface {
 	Refund(ctx context.Context, channel, paymentNo, channelTradeNo, refundNo string, amountCents, totalAmountCents int64, reason string) (channelRefundNo string, err error)
 }
 
+// RefundRecoveryService is the minimal interface needed to recover distributor
+// commissions after a refund has succeeded.
+type RefundRecoveryService interface {
+	ProcessRefundRecovery(input distributionservice.RecoveryInput) (*distributionservice.RecoveryResult, error)
+}
+
 // RefundService provides business logic for refund operations.
 type RefundService struct {
 	orderRepo     *orderrepo.OrderRepository
 	payRepo       *paymentrepo.PaymentRepository
 	productRepo   *productrepo.ProductRepository
 	refundGateway RefundGateway
+	recoverySvc   RefundRecoveryService
 	engine        *CancellationEngine
 	asynqClient   *asynq.Client
 	logger        *zap.Logger
@@ -86,6 +94,12 @@ func NewRefundService(
 // warning log (R128).
 func (s *RefundService) SetAsynqClient(c *asynq.Client) {
 	s.asynqClient = c
+}
+
+// SetRefundRecoveryService wires the commission recovery service that is invoked
+// after a refund has succeeded (N014).
+func (s *RefundService) SetRefundRecoveryService(svc RefundRecoveryService) {
+	s.recoverySvc = svc
 }
 
 // RefundExecutionTaskType is the Asynq task type for refund execution.
@@ -431,6 +445,21 @@ func (s *RefundService) executeRefund(ctx context.Context, tenantID int64, recor
 			zap.Int64("order_id", record.OrderID),
 			zap.Error(err),
 		)
+	}
+
+	// N014: trigger distributor commission recovery after a successful refund.
+	if s.recoverySvc != nil {
+		if _, err := s.recoverySvc.ProcessRefundRecovery(distributionservice.RecoveryInput{
+			TenantID:        tenantID,
+			OrderID:         record.OrderID,
+			RefundAmount:    record.RefundAmount,
+			OrderPaidAmount: payment.Amount,
+		}); err != nil {
+			s.logger.Error("failed to process refund commission recovery",
+				zap.Int64("order_id", record.OrderID),
+				zap.Error(err),
+			)
+		}
 	}
 
 	s.logger.Info("refund executed successfully",

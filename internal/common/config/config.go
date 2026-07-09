@@ -23,6 +23,7 @@ type Config struct {
 	Signing    SigningConfig    `mapstructure:"signing"`
 	Upload     UploadConfig     `mapstructure:"upload"`
 	NATS       NATSConfig       `mapstructure:"nats"`
+	Meili      MeiliConfig      `mapstructure:"meili"`
 }
 
 // ServerConfig holds HTTP server settings.
@@ -194,6 +195,13 @@ type NATSConfig struct {
 	URLs []string `mapstructure:"urls"`
 }
 
+// MeiliConfig holds Meilisearch connection settings.
+type MeiliConfig struct {
+	Host   string `mapstructure:"host"`
+	APIKey string `mapstructure:"api_key"`
+	Enable bool   `mapstructure:"enable"`
+}
+
 // Load reads configuration from file and environment variables.
 func Load(configPath string) (*Config, error) {
 	v := viper.New()
@@ -234,6 +242,9 @@ func Load(configPath string) (*Config, error) {
 	v.SetDefault("signing.tolerance", 5)
 	v.SetDefault("signing.nonce_ttl", 5)
 	v.SetDefault("nats.urls", []string{"nats://localhost:4222"})
+	v.SetDefault("meili.enable", false)
+	v.SetDefault("meili.host", "http://localhost:7700")
+	v.SetDefault("meili.api_key", "")
 
 	// Read config file
 	if configPath != "" {
@@ -263,10 +274,14 @@ func Load(configPath string) (*Config, error) {
 	_ = v.BindEnv("jwt.public_key_path", "TRAVEL_JWT_PUBLIC_KEY")
 	_ = v.BindEnv("payment.alipay.private_key", "TRAVEL_ALIPAY_PRIVATE_KEY")
 	_ = v.BindEnv("payment.wechat.api_key", "TRAVEL_WECHAT_API_KEY")
+	_ = v.BindEnv("payment.unionpay.sign_cert_pwd", "TRAVEL_UNIONPAY_SIGN_CERT_PWD")
 	_ = v.BindEnv("sms.access_key_id", "TRAVEL_SMS_ACCESS_KEY")
 	_ = v.BindEnv("sms.access_secret", "TRAVEL_SMS_ACCESS_SECRET")
 	_ = v.BindEnv("encryption.key", "TRAVEL_ENCRYPTION_KEY")
 	_ = v.BindEnv("signing.secret", "TRAVEL_SIGNING_SECRET")
+	_ = v.BindEnv("meili.host", "TRAVEL_MEILI_HOST")
+	_ = v.BindEnv("meili.api_key", "TRAVEL_MEILI_API_KEY")
+	_ = v.BindEnv("meili.enable", "TRAVEL_MEILI_ENABLE")
 
 	var cfg Config
 	if err := v.Unmarshal(&cfg); err != nil {

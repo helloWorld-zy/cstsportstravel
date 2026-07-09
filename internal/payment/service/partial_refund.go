@@ -244,8 +244,8 @@ func (s *PartialRefundService) GetRefundPreview(ctx context.Context, tenantID, u
 	}, nil
 }
 
-// ListRefunds returns the partial refund applications for a user.
-func (s *PartialRefundService) ListRefunds(ctx context.Context, status string, page, pageSize int) ([]PartialRefundListItem, int64, error) {
+// ListRefunds returns the partial refund applications for a tenant.
+func (s *PartialRefundService) ListRefunds(ctx context.Context, tenantID int64, status string, page, pageSize int) ([]PartialRefundListItem, int64, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -256,7 +256,7 @@ func (s *PartialRefundService) ListRefunds(ctx context.Context, status string, p
 	var items []PartialRefundListItem
 	var total int64
 
-	db := s.payRepo.DB().WithContext(ctx).Model(&paymentmodel.RefundRecord{})
+	db := s.payRepo.DB().WithContext(ctx).Model(&paymentmodel.RefundRecord{}).Where("tenant_id = ?", tenantID)
 	if status != "" {
 		db = db.Where("status = ?", status)
 	}
@@ -273,8 +273,8 @@ func (s *PartialRefundService) ListRefunds(ctx context.Context, status string, p
 }
 
 // ApproveRefund approves a pending partial refund (admin operation).
-func (s *PartialRefundService) ApproveRefund(ctx context.Context, refundID, operatorID int64, note string) error {
-	record, err := s.payRepo.FindRefundByID(ctx, 0, refundID)
+func (s *PartialRefundService) ApproveRefund(ctx context.Context, tenantID, refundID, operatorID int64, note string) error {
+	record, err := s.payRepo.FindRefundByID(ctx, tenantID, refundID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrPartialRefundNotFound
@@ -309,8 +309,8 @@ func (s *PartialRefundService) ApproveRefund(ctx context.Context, refundID, oper
 }
 
 // RejectRefund rejects a pending partial refund (admin operation).
-func (s *PartialRefundService) RejectRefund(ctx context.Context, refundID, operatorID int64, reason string) error {
-	record, err := s.payRepo.FindRefundByID(ctx, 0, refundID)
+func (s *PartialRefundService) RejectRefund(ctx context.Context, tenantID, refundID, operatorID int64, reason string) error {
+	record, err := s.payRepo.FindRefundByID(ctx, tenantID, refundID)
 	if err != nil {
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			return ErrPartialRefundNotFound

@@ -17,20 +17,20 @@ func NewCountryRepository(db *gorm.DB) *CountryRepository {
 	return &CountryRepository{db: db}
 }
 
-// FindByID returns a country by ID.
-func (r *CountryRepository) FindByID(id int64) (*model.Country, error) {
+// FindByID returns a country by ID, scoped to a tenant.
+func (r *CountryRepository) FindByID(tenantID, id int64) (*model.Country, error) {
 	var country model.Country
-	err := r.db.First(&country, id).Error
+	err := r.db.Where("tenant_id = ?", tenantID).First(&country, id).Error
 	if err != nil {
 		return nil, err
 	}
 	return &country, nil
 }
 
-// FindAll returns all active countries, optionally filtered by continent.
-func (r *CountryRepository) FindAll(continent string) ([]model.Country, error) {
+// FindAll returns active countries for a tenant, optionally filtered by continent.
+func (r *CountryRepository) FindAll(tenantID int64, continent string) ([]model.Country, error) {
 	var countries []model.Country
-	query := r.db.Where("status = ?", model.CountryStatusActive)
+	query := r.db.Where("tenant_id = ? AND status = ?", tenantID, model.CountryStatusActive)
 	if continent != "" {
 		query = query.Where("continent = ?", continent)
 	}
@@ -38,19 +38,19 @@ func (r *CountryRepository) FindAll(continent string) ([]model.Country, error) {
 	return countries, err
 }
 
-// FindByVisaType returns countries filtered by visa type.
-func (r *CountryRepository) FindByVisaType(visaType string) ([]model.Country, error) {
+// FindByVisaType returns countries for a tenant filtered by visa type.
+func (r *CountryRepository) FindByVisaType(tenantID int64, visaType string) ([]model.Country, error) {
 	var countries []model.Country
-	err := r.db.Where("status = ? AND visa_type = ?", model.CountryStatusActive, visaType).
+	err := r.db.Where("tenant_id = ? AND status = ? AND visa_type = ?", tenantID, model.CountryStatusActive, visaType).
 		Order("name_cn ASC").
 		Find(&countries).Error
 	return countries, err
 }
 
-// ContinentTree returns a hierarchical tree structure: continent → countries.
-func (r *CountryRepository) ContinentTree() (map[string][]model.Country, error) {
+// ContinentTree returns a hierarchical tree structure for a tenant: continent → countries.
+func (r *CountryRepository) ContinentTree(tenantID int64) (map[string][]model.Country, error) {
 	var countries []model.Country
-	err := r.db.Where("status = ?", model.CountryStatusActive).
+	err := r.db.Where("tenant_id = ? AND status = ?", tenantID, model.CountryStatusActive).
 		Order("continent ASC, name_cn ASC").
 		Find(&countries).Error
 	if err != nil {
@@ -64,10 +64,10 @@ func (r *CountryRepository) ContinentTree() (map[string][]model.Country, error) 
 	return tree, nil
 }
 
-// FindByIDsWithPreload returns countries by IDs.
-func (r *CountryRepository) FindByIDsWithPreload(ids []int64) ([]model.Country, error) {
+// FindByIDsWithPreload returns countries by IDs for a tenant.
+func (r *CountryRepository) FindByIDsWithPreload(tenantID int64, ids []int64) ([]model.Country, error) {
 	var countries []model.Country
-	err := r.db.Where("id IN ? AND status = ?", ids, model.CountryStatusActive).
+	err := r.db.Where("tenant_id = ? AND id IN ? AND status = ?", tenantID, ids, model.CountryStatusActive).
 		Find(&countries).Error
 	return countries, err
 }

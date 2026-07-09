@@ -8,6 +8,7 @@
 *.out
 vendor/
 logs/
+.gocache/
 
 # IDE
 .idea/

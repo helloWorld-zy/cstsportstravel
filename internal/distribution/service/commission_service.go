@@ -9,6 +9,7 @@ import (
 
 	"github.com/travel-booking/server/internal/distribution/domain"
 	"github.com/travel-booking/server/internal/distribution/repository"
+	sharedmw "github.com/travel-booking/server/internal/shared/middleware"
 )
 
 // CommissionRuleConfig represents a commission rule configuration.
@@ -176,6 +177,10 @@ func (s *CommissionService) CalculateCommission(input CommissionInput) (*Commiss
 // SaveCommission saves commission details to the database and updates distributor totals.
 func (s *CommissionService) SaveCommission(result *CommissionResult) error {
 	return s.db.Transaction(func(tx *gorm.DB) error {
+		if err := sharedmw.SetTenantOnTx(tx, result.Level1Commission.TenantID); err != nil {
+			return err
+		}
+
 		// Save level 1 commission
 		if err := tx.Create(result.Level1Commission).Error; err != nil {
 			return fmt.Errorf("failed to save level1 commission: %w", err)

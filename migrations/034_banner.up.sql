@@ -20,7 +20,8 @@ CREATE TABLE IF NOT EXISTS banner (
 CREATE INDEX idx_banner_tenant_position ON banner (tenant_id, position, sort_order);
 
 -- Index for C-side query: active banners by position filtered by time range
-CREATE INDEX idx_banner_active ON banner (tenant_id, position, status, start_time, end_time);
+-- Renamed from idx_banner_active to avoid collision with homepage_banner.idx_banner_active (N005).
+CREATE INDEX idx_banner_active_window ON banner (tenant_id, position, status, start_time, end_time);
 
 -- RLS policy
 ALTER TABLE banner ENABLE ROW LEVEL SECURITY;

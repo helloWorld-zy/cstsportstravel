@@ -4,6 +4,7 @@ import (
 	"fmt"
 
 	"go.uber.org/zap"
+	"gorm.io/gorm"
 
 	"github.com/travel-booking/server/internal/tenant/model"
 	"github.com/travel-booking/server/internal/tenant/repository"
@@ -12,6 +13,7 @@ import (
 // TenantDomainService provides tenant domain management.
 // Handles subdomain and custom domain CNAME configuration with uniqueness validation.
 type TenantDomainService struct {
+	db         *gorm.DB
 	tenantRepo *repository.TenantRepository
 	auditSvc   *AuditLogService
 	logger     *zap.Logger
@@ -19,11 +21,13 @@ type TenantDomainService struct {
 
 // NewTenantDomainService creates a new TenantDomainService.
 func NewTenantDomainService(
+	db *gorm.DB,
 	tenantRepo *repository.TenantRepository,
 	auditSvc *AuditLogService,
 	logger *zap.Logger,
 ) *TenantDomainService {
 	return &TenantDomainService{
+		db:         db,
 		tenantRepo: tenantRepo,
 		auditSvc:   auditSvc,
 		logger:     logger,
@@ -51,13 +55,19 @@ func (s *TenantDomainService) UpdateDomain(tenantID int64, req UpdateDomainReque
 	beforeDomain := tenant.Domain
 	tenant.Domain = &req.Domain
 
-	if err := s.tenantRepo.Update(tenant); err != nil {
-		return fmt.Errorf("update domain: %w", err)
+	if err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := s.tenantRepo.UpdateWithTx(tx, tenant); err != nil {
+			return fmt.Errorf("update domain: %w", err)
+		}
+		// Audit log as part of the transaction
+		if err := s.auditSvc.LogWithTx(tx, tenantID, model.AuditActionDomainUpdate, "tenant", &tenant.ID,
+			beforeDomain, req.Domain, operatorID, nil, nil); err != nil {
+			return fmt.Errorf("audit log: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
-
-	// Audit log
-	s.auditSvc.Log(tenantID, model.AuditActionDomainUpdate, "tenant", &tenant.ID,
-		beforeDomain, req.Domain, operatorID, nil, nil)
 
 	// In production: trigger SSL certificate auto-provisioning
 	s.logger.Info("domain updated, SSL provisioning triggered",

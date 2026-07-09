@@ -11,6 +11,7 @@ import (
 
 	"github.com/travel-booking/server/internal/distribution/domain"
 	"github.com/travel-booking/server/internal/distribution/repository"
+	sharedmw "github.com/travel-booking/server/internal/shared/middleware"
 	paymentmodel "github.com/travel-booking/server/internal/payment/model"
 	paymentrepo "github.com/travel-booking/server/internal/payment/repository"
 )
@@ -41,18 +42,18 @@ func NewRecoveryService(
 	}
 }
 
-// RecoveryInput represents the input for commission recovery.
+// RecoveryInput represents the input for commission recovery (amounts in integer fen).
 type RecoveryInput struct {
-	TenantID        int64   `json:"tenant_id"`
-	OrderID         int64   `json:"order_id"`
-	RefundAmount    float64 `json:"refund_amount"`     // 本次退款金额
-	OrderPaidAmount float64 `json:"order_paid_amount"` // 订单实付金额
+	TenantID        int64 `json:"tenant_id"`
+	OrderID         int64 `json:"order_id"`
+	RefundAmount    int64 `json:"refund_amount"`     // 本次退款金额（分）
+	OrderPaidAmount int64 `json:"order_paid_amount"` // 订单实付金额（分）
 }
 
-// RecoveryResult represents the result of commission recovery.
+// RecoveryResult represents the result of commission recovery (amounts in integer fen).
 type RecoveryResult struct {
 	RecoveredCommissions []*domain.CommissionDetail `json:"recovered_commissions"`
-	TotalRecovered       float64                    `json:"total_recovered"`
+	TotalRecovered       int64                      `json:"total_recovered"` // fen
 }
 
 // ProcessRefundRecovery processes commission recovery when an order is refunded.
@@ -70,7 +71,7 @@ func (s *RecoveryService) ProcessRefundRecovery(input RecoveryInput) (*RecoveryR
 		return nil, fmt.Errorf("order paid amount must be positive")
 	}
 	if input.RefundAmount > input.OrderPaidAmount {
-		return nil, fmt.Errorf("refund amount (%.2f) cannot exceed order paid amount (%.2f)", input.RefundAmount, input.OrderPaidAmount)
+		return nil, fmt.Errorf("refund amount (%d) cannot exceed order paid amount (%d)", input.RefundAmount, input.OrderPaidAmount)
 	}
 
 	// Get all commission details for this order scoped to tenant.
@@ -83,8 +84,8 @@ func (s *RecoveryService) ProcessRefundRecovery(input RecoveryInput) (*RecoveryR
 		return &RecoveryResult{}, nil
 	}
 
-	paidFen := domain.ToFen(input.OrderPaidAmount)
-	refundFen := domain.ToFen(input.RefundAmount)
+	paidFen := input.OrderPaidAmount
+	refundFen := input.RefundAmount
 
 	// Calculate cumulative refund amount (already-successful refunds + current refund).
 	var cumulativeFen int64
@@ -112,6 +113,10 @@ func (s *RecoveryService) ProcessRefundRecovery(input RecoveryInput) (*RecoveryR
 	var totalRecoveredFen int64
 
 	err = s.db.Transaction(func(tx *gorm.DB) error {
+		if err := sharedmw.SetTenantOnTx(tx, input.TenantID); err != nil {
+			return err
+		}
+
 		for i := range commissions {
 			commission := &commissions[i]
 			commissionFen := commission.CommissionAmount
@@ -181,7 +186,7 @@ func (s *RecoveryService) ProcessRefundRecovery(input RecoveryInput) (*RecoveryR
 			s.logger.Info("commission recovered",
 				zap.Int64("commission_id", commission.ID),
 				zap.Int64("distributor_id", commission.DistributorID),
-				zap.Float64("incremental", domain.FenToYuan(incrementalFen)),
+				zap.Int64("incremental_fen", incrementalFen),
 				zap.Int64("total_recovered_fen", newRecoveredFen),
 				zap.String("status", commission.Status),
 			)
@@ -205,7 +210,7 @@ func (s *RecoveryService) ProcessRefundRecovery(input RecoveryInput) (*RecoveryR
 		return nil, err
 	}
 
-	result.TotalRecovered = domain.FenToYuan(totalRecoveredFen)
+	result.TotalRecovered = totalRecoveredFen
 	return result, nil
 }
 
@@ -214,7 +219,7 @@ func (s *RecoveryService) deductFromBalance(tx *gorm.DB, distributorID int64, am
 	return tx.Model(&domain.Distributor{}).
 		Where("id = ?", distributorID).
 		Updates(map[string]interface{}{
-			"withdrawable_amount": gorm.Expr("withdrawable_amount - ?", domain.FenToYuan(amountFen)),
+			"withdrawable_amount": gorm.Expr("withdrawable_amount - ?", amountFen),
 			"updated_at":          time.Now(),
 		}).Error
 }

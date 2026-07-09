@@ -98,6 +98,17 @@ func (r *SupplierRepository) ListByStatus(tenantID int64, status string, page, p
 	return suppliers, total, err
 }
 
+// ListActive returns all active suppliers for a tenant.
+func (r *SupplierRepository) ListActive(tenantID int64) ([]model.Supplier, error) {
+	var suppliers []model.Supplier
+	query := r.db.Model(&model.Supplier{}).Where("status = ?", model.SupplierStatusActive)
+	if tenantID != 0 {
+		query = query.Where("tenant_id = ?", tenantID)
+	}
+	err := query.Find(&suppliers).Error
+	return suppliers, err
+}
+
 // ListPendingReview returns suppliers pending first or second review.
 func (r *SupplierRepository) ListPendingReview(tenantID int64, reviewLevel string, page, pageSize int) ([]model.Supplier, int64, error) {
 	var suppliers []model.Supplier

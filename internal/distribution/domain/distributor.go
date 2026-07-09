@@ -64,9 +64,9 @@ type Distributor struct {
 	GradeValidUntil    *time.Time `gorm:"column:grade_valid_until" json:"grade_valid_until,omitempty"`
 	FrozenReason       string     `gorm:"column:frozen_reason;type:text" json:"frozen_reason,omitempty"`
 	FrozenUntil        *time.Time `gorm:"column:frozen_until" json:"frozen_until,omitempty"`
-	TotalCommission    float64    `gorm:"column:total_commission;type:decimal(15,2);not null;default:0" json:"total_commission"`
-	WithdrawableAmount float64    `gorm:"column:withdrawable_amount;type:decimal(15,2);not null;default:0" json:"withdrawable_amount"`
-	FrozenAmount       float64    `gorm:"column:frozen_amount;type:decimal(15,2);not null;default:0" json:"frozen_amount"`
+	TotalCommission    int64      `gorm:"column:total_commission;type:bigint;not null;default:0" json:"total_commission"` // fen
+	WithdrawableAmount int64      `gorm:"column:withdrawable_amount;type:bigint;not null;default:0" json:"withdrawable_amount"` // fen
+	FrozenAmount       int64      `gorm:"column:frozen_amount;type:bigint;not null;default:0" json:"frozen_amount"` // fen
 	CreatedAt          time.Time  `gorm:"column:created_at;not null;default:now()" json:"created_at"`
 	UpdatedAt          time.Time  `gorm:"column:updated_at;not null;default:now()" json:"updated_at"`
 }

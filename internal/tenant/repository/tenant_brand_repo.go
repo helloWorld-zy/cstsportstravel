@@ -49,3 +49,17 @@ func (r *TenantBrandRepository) Upsert(b *model.TenantBrand) error {
 	b.ID = existing.ID
 	return r.db.Save(b).Error
 }
+
+// UpsertWithTx creates or updates a brand config within the given transaction.
+func (r *TenantBrandRepository) UpsertWithTx(tx *gorm.DB, b *model.TenantBrand) error {
+	var existing model.TenantBrand
+	err := tx.Where("tenant_id = ?", b.TenantID).First(&existing).Error
+	if err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return tx.Create(b).Error
+		}
+		return err
+	}
+	b.ID = existing.ID
+	return tx.Save(b).Error
+}

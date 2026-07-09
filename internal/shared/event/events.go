@@ -112,6 +112,11 @@ const (
 	SubjectCabinAssigned   = "cruise.cabin.assigned"
 	SubjectTicketUploaded  = "ticket.uploaded.v1"
 	SubjectCheckinReminder = "checkin.reminder.v1"
+
+	// ── Cruise Sailing Events ──
+	// Published by cruise-service when a sailing is cancelled.
+	// Consumed by notification-service to alert affected users.
+	SubjectSailingCancelled = "cruise.sailing.cancelled.v1"
 )
 
 // ────────────────────────────────────────────────────────────────────────────
@@ -221,4 +226,19 @@ type CheckinReminderPayload struct {
 	OrderID      int64  `json:"order_id"`
 	ReminderType string `json:"reminder_type"` // instant, day30, day7
 	ScheduledAt  string `json:"scheduled_at"`
+}
+
+// SailingCancelledPayload is published when a sailing is cancelled.
+// One event is published per affected paid order so the notification service can
+// address the user directly.
+type SailingCancelledPayload struct {
+	TenantID    int64  `json:"tenant_id"`
+	UserID      int64  `json:"user_id"`
+	OrderID     int64  `json:"order_id"`
+	SailingID   int64  `json:"sailing_id"`
+	SailingNo   string `json:"sailing_no"`
+	RouteName   string `json:"route_name"`
+	DepartureAt string `json:"departure_at"`
+	Reason      string `json:"reason"`
+	CancelledAt string `json:"cancelled_at"`
 }

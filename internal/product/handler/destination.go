@@ -7,6 +7,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"github.com/travel-booking/server/internal/common/middleware"
 	"github.com/travel-booking/server/internal/common/response"
 	"github.com/travel-booking/server/internal/product/repository"
 )
@@ -42,7 +43,8 @@ func (h *DestinationHandler) ListPopularDestinations(c *gin.Context) {
 		limit = 10
 	}
 
-	destinations, err := h.destRepo.FindPopularWithStats(limit)
+	tenantID := middleware.GetTenantID(c)
+	destinations, err := h.destRepo.FindPopularWithStats(tenantID, limit)
 	if err != nil {
 		h.logger.Error("failed to get popular destinations", zap.Error(err))
 		response.ServerError(c, "failed to get popular destinations")

@@ -84,8 +84,11 @@ type UserResponse struct {
 }
 
 // SetPasswordRequest is the request body for setting a password.
+// When the user already has a password_hash, OldPassword must be provided and
+// verified before the new password is applied.
 type SetPasswordRequest struct {
-	Password string `json:"password" binding:"required"`
+	OldPassword string `json:"old_password"`
+	Password    string `json:"password" binding:"required"`
 }
 
 // loginLockKey returns the Redis key tracking failed login attempts for a phone hash.
@@ -225,9 +228,29 @@ func (s *UserService) LoginOrRegister(ctx context.Context, req LoginRequest) (*L
 }
 
 // SetPassword sets or updates the user's password after enforcing the admin password policy.
+// If the user already has a password_hash, the old password must be supplied and
+// verified with VerifyPasswordArgon2id before the update is applied.
 func (s *UserService) SetPassword(userID int64, req SetPasswordRequest) error {
 	if err := encryption.ValidatePasswordComplexity(req.Password); err != nil {
 		return err
+	}
+
+	user, err := s.repo.FindByID(userID)
+	if err != nil {
+		return fmt.Errorf("find user: %w", err)
+	}
+
+	if user.PasswordHash != "" {
+		if req.OldPassword == "" {
+			return ErrOldPasswordRequired
+		}
+		ok, err := encryption.VerifyPasswordArgon2id(req.OldPassword, user.PasswordHash)
+		if err != nil {
+			return fmt.Errorf("verify old password: %w", err)
+		}
+		if !ok {
+			return ErrOldPasswordMismatch
+		}
 	}
 
 	hash, err := encryption.HashPasswordArgon2id(req.Password)
@@ -331,8 +354,10 @@ func (s *UserService) toUserResponse(user *model.UserAccount) *UserResponse {
 
 // Domain errors.
 var (
-	ErrAccountFrozen            = fmt.Errorf("account has been frozen")
-	ErrAccountDeleted           = fmt.Errorf("account has been deleted")
-	ErrAccountLocked            = fmt.Errorf("account is locked due to too many failed attempts")
+	ErrAccountFrozen             = fmt.Errorf("account has been frozen")
+	ErrAccountDeleted            = fmt.Errorf("account has been deleted")
+	ErrAccountLocked             = fmt.Errorf("account is locked due to too many failed attempts")
 	ErrPasswordResetNotAvailable = fmt.Errorf("password reset is not available; please contact customer service")
+	ErrOldPasswordRequired       = fmt.Errorf("old password is required")
+	ErrOldPasswordMismatch       = fmt.Errorf("old password is incorrect")
 )

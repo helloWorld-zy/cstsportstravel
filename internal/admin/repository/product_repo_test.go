@@ -18,6 +18,7 @@ func setupAdminProductRepoTestDB(t *testing.T) (*gorm.DB, *AdminProductRepositor
 	require.NoError(t, db.Exec(`
 CREATE TABLE category (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	tenant_id INTEGER NOT NULL DEFAULT 1,
 	code TEXT NOT NULL DEFAULT '',
 	name TEXT NOT NULL,
 	parent_id INTEGER,

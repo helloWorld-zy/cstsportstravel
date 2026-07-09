@@ -57,7 +57,10 @@ func (s *UserAnalyticsService) GetUserDashboard(ctx context.Context, tenantID in
 	}
 
 	// Repurchase rate (users with 2+ orders / users with 1+ orders)
-	var totalUsers, repeatUsers int64
+	var repurchaseAgg struct {
+		TotalUsers  int64
+		RepeatUsers int64
+	}
 	err = s.db.WithContext(ctx).Raw(`
 		SELECT COUNT(*) as total_users,
 			   COUNT(CASE WHEN order_count > 1 THEN 1 END) as repeat_users
@@ -67,13 +70,12 @@ func (s *UserAnalyticsService) GetUserDashboard(ctx context.Context, tenantID in
 			WHERE tenant_id = ? AND created_at >= ? AND deleted_at IS NULL
 			GROUP BY user_id
 		) t
-	`, tenantID, dateFrom).Scan(&struct {
-		TotalUsers  int64
-		RepeatUsers int64
-	}{}).Error
+	`, tenantID, dateFrom).Scan(&repurchaseAgg).Error
 	if err != nil {
 		s.logger.Warn("failed to calculate repurchase rate", zap.Error(err))
 	}
+	totalUsers := repurchaseAgg.TotalUsers
+	repeatUsers := repurchaseAgg.RepeatUsers
 
 	var repurchaseRate float64
 	if totalUsers > 0 {

@@ -125,8 +125,9 @@ func (h *PassportHandler) ValidatePassportExpiry(c *gin.Context) {
 	// Default to 6 months requirement, or the destination country's configured
 	// PassportValidityMonths when country_id is provided (R076).
 	requiredMonths := 6
+	tenantID := middleware.GetTenantID(c)
 	if req.CountryID > 0 && h.countryRepo != nil {
-		if country, err := h.countryRepo.FindByID(req.CountryID); err == nil && country.PassportValidityMonths > 0 {
+		if country, err := h.countryRepo.FindByID(tenantID, req.CountryID); err == nil && country.PassportValidityMonths > 0 {
 			requiredMonths = country.PassportValidityMonths
 		}
 	}

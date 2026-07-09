@@ -2,11 +2,15 @@
 package repository
 
 import (
+	"context"
+	"fmt"
 	"time"
 
+	"go.uber.org/zap"
 	"gorm.io/gorm"
 
 	"github.com/travel-booking/server/internal/distribution/domain"
+	sharedmw "github.com/travel-booking/server/internal/shared/middleware"
 )
 
 // CommissionRuleConfigRepository provides data access for CommissionRule (R046).
@@ -19,14 +23,38 @@ func NewCommissionRuleConfigRepository(db *gorm.DB) *CommissionRuleConfigReposit
 	return &CommissionRuleConfigRepository{db: db}
 }
 
+// tenantDB returns a GORM DB scoped to the tenant with RLS context set.
+// If tenantID is 0, the caller should use r.db directly when no tenant context exists.
+func (r *CommissionRuleConfigRepository) tenantDB(tenantID int64) (*gorm.DB, func() error, error) {
+	if tenantID == 0 {
+		return r.db, func() error { return nil }, nil
+	}
+	db, cleanup, err := sharedmw.WithTenantSession(context.Background(), r.db, tenantID, zap.NewNop())
+	if err != nil {
+		return nil, nil, fmt.Errorf("commission rule tenant session: %w", err)
+	}
+	return db.Where("tenant_id = ?", tenantID), cleanup, nil
+}
+
 // Create inserts a new commission rule.
 func (r *CommissionRuleConfigRepository) Create(rule *domain.CommissionRule) error {
-	return r.db.Create(rule).Error
+	db, cleanup, err := r.tenantDB(rule.TenantID)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	return db.Create(rule).Error
 }
 
 // List returns all commission rules for a tenant, optionally filtered by scope type.
 func (r *CommissionRuleConfigRepository) List(tenantID int64, scopeType string, page, pageSize int) ([]domain.CommissionRule, int64, error) {
-	query := r.db.Model(&domain.CommissionRule{}).Where("tenant_id = ?", tenantID)
+	db, cleanup, err := r.tenantDB(tenantID)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer cleanup()
+
+	query := db.Model(&domain.CommissionRule{})
 	if scopeType != "" {
 		query = query.Where("scope_type = ?", scopeType)
 	}
@@ -37,7 +65,7 @@ func (r *CommissionRuleConfigRepository) List(tenantID int64, scopeType string, 
 	}
 
 	var rules []domain.CommissionRule
-	err := query.Order("created_at DESC").
+	err = query.Order("created_at DESC").
 		Offset((page - 1) * pageSize).Limit(pageSize).
 		Find(&rules).Error
 	return rules, total, err
@@ -45,15 +73,21 @@ func (r *CommissionRuleConfigRepository) List(tenantID int64, scopeType string, 
 
 // findEffectiveByScope returns the highest-priority effective rule for a given scope.
 func (r *CommissionRuleConfigRepository) findEffectiveByScope(tenantID int64, scopeType string, scopeID *int64) (*domain.CommissionRule, error) {
+	db, cleanup, err := r.tenantDB(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+
 	var rule domain.CommissionRule
-	query := r.db.Where("tenant_id = ? AND scope_type = ? AND status = ? AND effective_from <= ?",
-		tenantID, scopeType, domain.CommissionRuleStatusActive, time.Now())
+	query := db.Where("scope_type = ? AND status = ? AND effective_from <= ?",
+		scopeType, domain.CommissionRuleStatusActive, time.Now())
 	if scopeID != nil {
 		query = query.Where("scope_id = ?", *scopeID)
 	} else {
 		query = query.Where("scope_id IS NULL")
 	}
-	err := query.Where("(effective_to IS NULL OR effective_to > ?)", time.Now()).
+	err = query.Where("(effective_to IS NULL OR effective_to > ?)", time.Now()).
 		Order("effective_from DESC").
 		First(&rule).Error
 	if err != nil {

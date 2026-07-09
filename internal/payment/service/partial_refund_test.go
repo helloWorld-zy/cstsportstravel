@@ -3,6 +3,8 @@ package service
 import (
 	"context"
 	"fmt"
+	"math/rand"
+	"os"
 	"testing"
 	"time"
 
@@ -23,9 +25,16 @@ import (
 )
 
 func setupPartialRefundTestDB(t *testing.T) *gorm.DB {
-	dsn := fmt.Sprintf("file:mem-%d?mode=memory&cache=shared", time.Now().UnixNano())
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	dbPath := fmt.Sprintf("%s%cpartial_refund_test_%d_%d.db", os.TempDir(), os.PathSeparator, time.Now().UnixNano(), rand.Int())
+	_ = os.Remove(dbPath)
+	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
 	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = sqlDB.Close()
+		_ = os.Remove(dbPath)
+	})
 
 	schema := `
 CREATE TABLE user_account (
@@ -90,6 +99,7 @@ CREATE TABLE product (
 );
 CREATE TABLE category (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
+    tenant_id INTEGER NOT NULL DEFAULT 1,
     code TEXT NOT NULL DEFAULT '',
     name TEXT NOT NULL,
     parent_id INTEGER,
@@ -145,6 +155,8 @@ CREATE TABLE main_order (
     user_id INTEGER NOT NULL,
     product_id INTEGER NOT NULL,
     departure_id INTEGER NOT NULL,
+    cruise_sailing_id INTEGER,
+    cruise_cabin_category_id INTEGER,
     order_status TEXT NOT NULL DEFAULT 'pending_pay',
     payment_status TEXT NOT NULL DEFAULT 'unpaid',
     total_amount INTEGER NOT NULL,

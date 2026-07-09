@@ -78,9 +78,12 @@ func NewReportExportService(db *gorm.DB, rdb *redis.Client, asynqCli *asynq.Clie
 // The actual export runs asynchronously via Asynq, and the user is notified
 // via in-app notification when the file is ready for download.
 func (s *ReportExportService) SubmitExport(ctx context.Context, tenantID int64, req ExportRequest) (string, error) {
-	// Validate format
-	if req.Format != ExportFormatExcel && req.Format != ExportFormatPDF {
-		return "", fmt.Errorf("unsupported format: %s (use xlsx or pdf)", req.Format)
+	// Validate format; PDF is not yet implemented, fail closed instead of silently returning xlsx.
+	if req.Format == ExportFormatPDF {
+		return "", fmt.Errorf("PDF export is not yet implemented")
+	}
+	if req.Format != ExportFormatExcel {
+		return "", fmt.Errorf("unsupported format: %s (use xlsx)", req.Format)
 	}
 
 	// Generate task ID

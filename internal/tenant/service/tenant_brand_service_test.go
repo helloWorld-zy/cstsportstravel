@@ -33,6 +33,20 @@ func setupTenantBrandTestDB(t *testing.T) (*gorm.DB, *repository.TenantBrandRepo
 		updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 	)`).Error
 	require.NoError(t, err)
+	err = db.Exec(`CREATE TABLE tenant_audit_log (
+		id INTEGER PRIMARY KEY AUTOINCREMENT,
+		tenant_id INTEGER NOT NULL,
+		action_type TEXT NOT NULL,
+		resource_type TEXT NOT NULL,
+		resource_id INTEGER,
+		before_state TEXT,
+		after_state TEXT,
+		operator_id INTEGER NOT NULL,
+		operator_name TEXT,
+		reason TEXT,
+		created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+	)`).Error
+	require.NoError(t, err)
 	brandRepo := repository.NewTenantBrandRepository(db)
 	auditRepo := repository.NewAuditLogRepository(db)
 	auditSvc := NewAuditLogService(auditRepo, zap.NewNop())
@@ -40,8 +54,8 @@ func setupTenantBrandTestDB(t *testing.T) (*gorm.DB, *repository.TenantBrandRepo
 }
 
 func TestTenantBrandService_UpdateBrandConfigFields(t *testing.T) {
-	_, brandRepo, auditSvc := setupTenantBrandTestDB(t)
-	svc := NewTenantBrandService(brandRepo, auditSvc, zap.NewNop())
+	db, brandRepo, auditSvc := setupTenantBrandTestDB(t)
+	svc := NewTenantBrandService(db, brandRepo, auditSvc, zap.NewNop())
 
 	logo := "https://example.com/logo.png"
 	primary := "#123456"

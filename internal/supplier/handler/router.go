@@ -20,6 +20,7 @@ func RegisterSupplierRoutes(
 	jwtValidator middleware.JWTValidator,
 	encryptor *encryption.Encryptor,
 	logger *zap.Logger,
+	settlementSvc *service.SettlementService,
 ) {
 	// Initialize repositories
 	supplierRepo := repository.NewSupplierRepository(db)
@@ -36,6 +37,7 @@ func RegisterSupplierRoutes(
 	appHandler := NewApplicationHandler(supplierRepo, qualRepo, encryptor, logger)
 	auditHandler := NewAuditHandler(supplierRepo, qualRepo, encryptor, logger)
 	settlementHandler := NewSettlementHandler(settlementRepo, logger)
+	adminSettlementHandler := NewAdminSettlementHandler(settlementSvc, logger)
 	withdrawalHandler := NewWithdrawalHandler(supplierRepo, withdrawalSvc, logger)
 	commissionHandler := NewCommissionHandler(commissionRepo, logger)
 	productRepo := productrepo.NewProductRepository(db, logger)
@@ -63,6 +65,13 @@ func RegisterSupplierRoutes(
 		adminSupplier.GET("/commission-rules", commissionHandler.ListRules)
 		adminSupplier.POST("/commission-rules", commissionHandler.CreateRule)
 		adminSupplier.PUT("/commission-rules/:id", commissionHandler.UpdateRule)
+
+		// Settlement management (N013)
+		adminSupplier.GET("/settlements", adminSettlementHandler.ListSettlements)
+		adminSupplier.POST("/settlements/generate", adminSettlementHandler.GenerateSettlement)
+		adminSupplier.POST("/settlements/:id/approve", adminSettlementHandler.ApproveSettlement)
+		adminSupplier.POST("/settlements/:id/pay", adminSettlementHandler.ExecuteSettlementPayment)
+		adminSupplier.POST("/settlements/:id/archive", adminSettlementHandler.ArchiveSettlement)
 	}
 
 	// ── Supplier Workspace Routes (require active supplier) ───────────────

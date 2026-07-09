@@ -16,9 +16,9 @@ type UserRFM struct {
 	ID              int64     `json:"id" gorm:"primaryKey;autoIncrement"`
 	TenantID        int64     `json:"tenant_id" gorm:"not null;index:idx_rfm_tenant_user,priority:1"`
 	UserID          int64     `json:"user_id" gorm:"not null;index:idx_rfm_tenant_user,priority:2"`
-	RecencyDays     int       `json:"recency_days" gorm:"not null"`
-	Frequency90D    int       `json:"frequency_90d" gorm:"not null"`
-	MonetaryCents90D int64    `json:"monetary_cents_90d" gorm:"not null"`
+	RecencyDays      int   `json:"recency_days" gorm:"column:recency_days;not null"`
+	Frequency90D     int   `json:"frequency_90d" gorm:"column:frequency_90d;not null"`
+	MonetaryCents90D int64 `json:"monetary_cents_90d" gorm:"column:monetary_cents_90d;not null"`
 	RScore          int       `json:"r_score" gorm:"type:smallint;not null"`
 	FScore          int       `json:"f_score" gorm:"type:smallint;not null"`
 	MScore          int       `json:"m_score" gorm:"type:smallint;not null"`

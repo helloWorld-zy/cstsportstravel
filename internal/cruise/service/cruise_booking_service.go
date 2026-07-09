@@ -164,16 +164,6 @@ func (s *CruiseBookingService) CreateOrder(tenantID, userID int64, req CreateCru
 		return nil, fmt.Errorf("预留库存失败: %w", err)
 	}
 
-	if payload != nil {
-		if err := s.invSvc.ScheduleRelease(payload); err != nil {
-			s.logger.Error("failed to schedule inventory release",
-				zap.Int64("tenant_id", tenantID),
-				zap.Int64("sailing_id", req.SailingID),
-				zap.Error(err),
-			)
-		}
-	}
-
 	totalCents, err := s.calculatePrice(tenantID, req.SailingID, req.CabinCategoryID, req.Guests)
 	if err != nil {
 		if releaseErr := s.invSvc.Release(ctx, tenantID, req.SailingID, req.CabinCategoryID, int64(guestCount)); releaseErr != nil {
@@ -299,23 +289,25 @@ func (s *CruiseBookingService) persistOrder(tenantID, userID int64, req CreateCr
 	}
 
 	orderNo := orderservice.GenerateOrderNo()
+	sailingID := req.SailingID
+	cabinCategoryID := req.CabinCategoryID
 	order := &ordermodel.MainOrder{
-		TenantID:      tenantID,
-		OrderNo:       orderNo,
-		UserID:        userID,
-		ProductID:     req.SailingID,
-		DepartureID:   req.CabinCategoryID,
-		OrderStatus:   ordermodel.OrderStatusPendingPay,
-		PaymentStatus: ordermodel.PaymentStatusUnpaid,
-		TotalAmount:   totalCents,
-		PayableAmount: totalCents,
-		AdultCount:    len(req.Guests),
-		ChildCount:    0,
-		InfantCount:   0,
-		AddonAmount:   0,
-		ContactName:   primaryBooker.NameCN,
-		ContactPhone:  req.EmergencyPhone,
-		Channel:       "cruise",
+		TenantID:              tenantID,
+		OrderNo:               orderNo,
+		UserID:                userID,
+		OrderStatus:           ordermodel.OrderStatusPendingPay,
+		PaymentStatus:         ordermodel.PaymentStatusUnpaid,
+		TotalAmount:           totalCents,
+		PayableAmount:         totalCents,
+		AdultCount:            len(req.Guests),
+		ChildCount:            0,
+		InfantCount:           0,
+		AddonAmount:           0,
+		ContactName:           primaryBooker.NameCN,
+		ContactPhone:          req.EmergencyPhone,
+		Channel:               "cruise",
+		CruiseSailingID:       &sailingID,
+		CruiseCabinCategoryID: &cabinCategoryID,
 	}
 
 	statusLog := &ordermodel.OrderStatusLog{

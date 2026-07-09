@@ -3,6 +3,7 @@ package service
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -130,9 +131,12 @@ func (s *FinanceReportService) GetGrossProfit(ctx context.Context, q FinanceRepo
 		commissionByLabel[c.Label] += c.CommissionCents
 	}
 
-	// Try to fetch real supplier cost; fall back to estimate when unavailable.
+	// Try to fetch real supplier cost; fail-closed for unsupported dimensions.
 	costRows, err := s.repo.GetGrossProfitCostByDimension(ctx, q.TenantID, q.DateFrom, q.DateTo, q.Dimension)
 	if err != nil {
+		if errors.Is(err, repository.ErrUnsupportedDimension) {
+			return nil, fmt.Errorf("gross profit cost: %w", err)
+		}
 		s.logger.Warn("failed to query gross profit cost", zap.Error(err))
 	}
 	costByLabel := make(map[string]int64)

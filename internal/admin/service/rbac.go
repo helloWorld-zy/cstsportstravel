@@ -26,6 +26,7 @@ type RBACService struct {
 	db          *gorm.DB
 	encryptor   *encryption.Encryptor
 	totpService *auth.TOTPService
+	auditSvc    *AuditLogService
 	logger      *zap.Logger
 }
 
@@ -37,6 +38,7 @@ func NewRBACService(
 	db *gorm.DB,
 	encryptor *encryption.Encryptor,
 	totpService *auth.TOTPService,
+	auditSvc *AuditLogService,
 	logger *zap.Logger,
 ) *RBACService {
 	return &RBACService{
@@ -46,6 +48,7 @@ func NewRBACService(
 		db:          db,
 		encryptor:   encryptor,
 		totpService: totpService,
+		auditSvc:    auditSvc,
 		logger:      logger,
 	}
 }
@@ -89,7 +92,7 @@ type UpdateRoleInput struct {
 // CreateUser creates a new admin user with an initial password.
 // The initial password is auto-generated if not provided.
 // Returns the created user ID and the initial password (shown to admin once).
-func (s *RBACService) CreateUser(input CreateUserInput) (*CreateUserOutput, error) {
+func (s *RBACService) CreateUser(operatorID int64, input CreateUserInput) (*CreateUserOutput, error) {
 	// Check username uniqueness
 	exists, err := s.userRepo.ExistsByUsername(input.Username)
 	if err != nil {
@@ -146,6 +149,15 @@ func (s *RBACService) CreateUser(input CreateUserInput) (*CreateUserOutput, erro
 		zap.String("username", user.Username),
 	)
 
+	if s.auditSvc != nil {
+		s.auditSvc.Log(nil, operatorID, model.OperatorTypeAdmin, "admin_user_created", "admin_user", &user.ID, map[string]interface{}{
+			"username":   user.Username,
+			"real_name":  user.RealName,
+			"role_ids":   input.RoleIDs,
+			"supplier_id": user.SupplierID,
+		})
+	}
+
 	return &CreateUserOutput{
 		ID:              user.ID,
 		Username:        user.Username,
@@ -154,7 +166,7 @@ func (s *RBACService) CreateUser(input CreateUserInput) (*CreateUserOutput, erro
 }
 
 // CreateRole creates a new role and optionally assigns permissions and menus.
-func (s *RBACService) CreateRole(input CreateRoleInput) (*model.Role, error) {
+func (s *RBACService) CreateRole(operatorID int64, input CreateRoleInput) (*model.Role, error) {
 	// Check role code uniqueness
 	exists, err := s.roleRepo.ExistsByCode(input.RoleCode)
 	if err != nil {
@@ -194,6 +206,15 @@ func (s *RBACService) CreateRole(input CreateRoleInput) (*model.Role, error) {
 		zap.Int64("role_id", role.ID),
 		zap.String("role_code", role.RoleCode),
 	)
+
+	if s.auditSvc != nil {
+		s.auditSvc.Log(nil, operatorID, model.OperatorTypeAdmin, "role_created", "role", &role.ID, map[string]interface{}{
+			"role_code":      role.RoleCode,
+			"role_name":      role.RoleName,
+			"permission_ids": input.PermissionIDs,
+			"menu_ids":       input.MenuIDs,
+		})
+	}
 
 	// Reload with relations
 	return s.roleRepo.FindByID(role.ID)
@@ -321,7 +342,7 @@ func CanDeleteRole(role *model.Role) error {
 }
 
 // DeleteRole soft-deletes a role after validation.
-func (s *RBACService) DeleteRole(roleID int64) error {
+func (s *RBACService) DeleteRole(operatorID int64, roleID int64) error {
 	role, err := s.roleRepo.FindByID(roleID)
 	if err != nil {
 		return fmt.Errorf("find role: %w", err)
@@ -339,6 +360,13 @@ func (s *RBACService) DeleteRole(roleID int64) error {
 		zap.Int64("role_id", roleID),
 		zap.String("role_code", role.RoleCode),
 	)
+
+	if s.auditSvc != nil {
+		s.auditSvc.Log(nil, operatorID, model.OperatorTypeAdmin, "role_deleted", "role", &roleID, map[string]interface{}{
+			"role_code": role.RoleCode,
+			"role_name": role.RoleName,
+		})
+	}
 
 	return nil
 }

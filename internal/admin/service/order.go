@@ -13,18 +13,19 @@ import (
 	ordermodel "github.com/travel-booking/server/internal/order/model"
 	paymentmodel "github.com/travel-booking/server/internal/payment/model"
 	productmodel "github.com/travel-booking/server/internal/product/model"
+	"github.com/travel-booking/server/internal/shared/auth"
 	usermodel "github.com/travel-booking/server/internal/user/model"
 )
 
 // AdminOrderService provides business logic for admin order management.
 type AdminOrderService struct {
-	db                  *gorm.DB
-	logger              *zap.Logger
-	fieldPermissionCheck FieldPermissionChecker
+	db                   *gorm.DB
+	logger               *zap.Logger
+	fieldPermissionCheck auth.FieldPermissionChecker
 }
 
 // NewAdminOrderService creates a new AdminOrderService.
-func NewAdminOrderService(db *gorm.DB, logger *zap.Logger, checker ...FieldPermissionChecker) *AdminOrderService {
+func NewAdminOrderService(db *gorm.DB, logger *zap.Logger, checker ...auth.FieldPermissionChecker) *AdminOrderService {
 	svc := &AdminOrderService{db: db, logger: logger}
 	if len(checker) > 0 {
 		svc.fieldPermissionCheck = checker[0]
@@ -49,49 +50,49 @@ type AdminOrderListRequest struct {
 
 // AdminOrderResponse is the admin order list item.
 type AdminOrderResponse struct {
-	ID             int64   `json:"id"`
-	OrderNo        string  `json:"order_no"`
-	UserPhone      string  `json:"user_phone"`
-	ProductName    string  `json:"product_name"`
-	DepartureDate  string  `json:"departure_date,omitempty"`
-	OrderStatus    string  `json:"order_status"`
-	PayableAmount  int64   `json:"payable_amount"`
-	AdultCount     int     `json:"adult_count"`
-	ChildCount     int     `json:"child_count"`
-	InfantCount    int     `json:"infant_count"`
-	Channel        string  `json:"channel"`
-	ContactName    string  `json:"contact_name"`
-	CreatedAt      string  `json:"created_at"`
+	ID            int64  `json:"id"`
+	OrderNo       string `json:"order_no"`
+	UserPhone     string `json:"user_phone"`
+	ProductName   string `json:"product_name"`
+	DepartureDate string `json:"departure_date,omitempty"`
+	OrderStatus   string `json:"order_status"`
+	PayableAmount int64  `json:"payable_amount"`
+	AdultCount    int    `json:"adult_count"`
+	ChildCount    int    `json:"child_count"`
+	InfantCount   int    `json:"infant_count"`
+	Channel       string `json:"channel"`
+	ContactName   string `json:"contact_name"`
+	CreatedAt     string `json:"created_at"`
 }
 
 // AdminOrderDetailResponse is the full admin order detail.
 type AdminOrderDetailResponse struct {
 	AdminOrderResponse
-	TotalAmount           int64                    `json:"total_amount"`
-	DiscountAmount        int64                    `json:"discount_amount"`
-	SingleSupplementAmount int64                   `json:"single_supplement_amount"`
-	AddonAmount           int64                    `json:"addon_amount"`
-	ContactPhone          string                   `json:"contact_phone"`
-	Remark                string                   `json:"remark,omitempty"`
-	PaymentStatus         string                   `json:"payment_status"`
-	CancelReason          string                   `json:"cancel_reason,omitempty"`
-	PaidAt                *string                  `json:"paid_at,omitempty"`
-	CancelledAt           *string                  `json:"cancelled_at,omitempty"`
-	CompletedAt           *string                  `json:"completed_at,omitempty"`
-	Travellers            []OrderTravellerResponse `json:"travellers"`
-	Payments              []OrderPaymentResponse   `json:"payments"`
-	Refunds               []OrderRefundResponse    `json:"refunds"`
-	StatusLogs            []OrderStatusLogResponse `json:"status_logs"`
+	TotalAmount            int64                    `json:"total_amount"`
+	DiscountAmount         int64                    `json:"discount_amount"`
+	SingleSupplementAmount int64                    `json:"single_supplement_amount"`
+	AddonAmount            int64                    `json:"addon_amount"`
+	ContactPhone           string                   `json:"contact_phone"`
+	Remark                 string                   `json:"remark,omitempty"`
+	PaymentStatus          string                   `json:"payment_status"`
+	CancelReason           string                   `json:"cancel_reason,omitempty"`
+	PaidAt                 *string                  `json:"paid_at,omitempty"`
+	CancelledAt            *string                  `json:"cancelled_at,omitempty"`
+	CompletedAt            *string                  `json:"completed_at,omitempty"`
+	Travellers             []OrderTravellerResponse `json:"travellers"`
+	Payments               []OrderPaymentResponse   `json:"payments"`
+	Refunds                []OrderRefundResponse    `json:"refunds"`
+	StatusLogs             []OrderStatusLogResponse `json:"status_logs"`
 }
 
 // OrderTravellerResponse is a traveller in the order detail.
 type OrderTravellerResponse struct {
-	ID          int64  `json:"id"`
-	Phone       string `json:"phone,omitempty"`
-	Gender      string `json:"gender"`
-	IsChild     bool   `json:"is_child"`
-	IsInfant    bool   `json:"is_infant"`
-	BirthDate   *string `json:"birth_date,omitempty"`
+	ID        int64   `json:"id"`
+	Phone     string  `json:"phone,omitempty"`
+	Gender    string  `json:"gender"`
+	IsChild   bool    `json:"is_child"`
+	IsInfant  bool    `json:"is_infant"`
+	BirthDate *string `json:"birth_date,omitempty"`
 }
 
 // OrderPaymentResponse is a payment record in the order detail.
@@ -109,17 +110,17 @@ type OrderPaymentResponse struct {
 
 // OrderRefundResponse is a refund record in the order detail.
 type OrderRefundResponse struct {
-	ID              int64   `json:"id"`
-	RefundNo        string  `json:"refund_no"`
-	RefundAmount    int64   `json:"refund_amount"`
-	RefundReason    string  `json:"refund_reason"`
-	RefundType      string  `json:"refund_type"`
-	Status          string  `json:"status"`
-	ApprovalLevel   string  `json:"approval_level"`
-	ApprovedBy      *int64  `json:"approved_by,omitempty"`
-	ApprovedAt      *string `json:"approved_at,omitempty"`
-	CompletedAt     *string `json:"completed_at,omitempty"`
-	CreatedAt       string  `json:"created_at"`
+	ID            int64   `json:"id"`
+	RefundNo      string  `json:"refund_no"`
+	RefundAmount  int64   `json:"refund_amount"`
+	RefundReason  string  `json:"refund_reason"`
+	RefundType    string  `json:"refund_type"`
+	Status        string  `json:"status"`
+	ApprovalLevel string  `json:"approval_level"`
+	ApprovedBy    *int64  `json:"approved_by,omitempty"`
+	ApprovedAt    *string `json:"approved_at,omitempty"`
+	CompletedAt   *string `json:"completed_at,omitempty"`
+	CreatedAt     string  `json:"created_at"`
 }
 
 // OrderStatusLogResponse is a status log entry.
@@ -338,17 +339,17 @@ func (s *AdminOrderService) GetOrderDetail(orderID int64, roles []string) (*Admi
 			completedAt = &s
 		}
 		refundResps[i] = OrderRefundResponse{
-			ID:           r.ID,
-			RefundNo:     r.RefundNo,
-			RefundAmount: r.RefundAmount,
-			RefundReason: r.RefundReason,
-			RefundType:   r.RefundType,
-			Status:       r.Status,
+			ID:            r.ID,
+			RefundNo:      r.RefundNo,
+			RefundAmount:  r.RefundAmount,
+			RefundReason:  r.RefundReason,
+			RefundType:    r.RefundType,
+			Status:        r.Status,
 			ApprovalLevel: r.ApprovalLevel,
-			ApprovedBy:   r.ApprovedBy,
-			ApprovedAt:   approvedAt,
-			CompletedAt:  completedAt,
-			CreatedAt:    r.CreatedAt.Format(time.RFC3339),
+			ApprovedBy:    r.ApprovedBy,
+			ApprovedAt:    approvedAt,
+			CompletedAt:   completedAt,
+			CreatedAt:     r.CreatedAt.Format(time.RFC3339),
 		}
 	}
 
@@ -416,22 +417,13 @@ func (s *AdminOrderService) GetOrderDetail(orderID int64, roles []string) (*Admi
 }
 
 // hasFieldPermission checks whether any of the provided roles can access the given field.
-// It uses the injected FieldPermissionChecker if available; otherwise it defaults to
-// denying access to sensitive fields for safety (fail closed).
+// It uses the injected FieldPermissionChecker if available; otherwise it falls back
+// to the shared default checker so behavior remains consistent across services.
 func (s *AdminOrderService) hasFieldPermission(roleCodes []string, resource, field string) bool {
 	if s.fieldPermissionCheck != nil {
 		return s.fieldPermissionCheck(roleCodes, resource, field)
 	}
-	// Default fail-closed: only allow phone view for admin/super_admin/finance roles.
-	if resource == "user" && field == "phone" {
-		for _, role := range roleCodes {
-			if role == "admin" || role == "super_admin" || role == "finance" {
-				return true
-			}
-		}
-		return false
-	}
-	return true
+	return auth.DefaultFieldPermissionChecker(roleCodes, resource, field)
 }
 
 // maskPhone returns the masked phone unless the caller has explicit field permission.

@@ -136,7 +136,8 @@ func (h *ProductHandler) GetReviews(c *gin.Context) {
 	page, _ := strconv.Atoi(c.DefaultQuery("page", "1"))
 	pageSize, _ := strconv.Atoi(c.DefaultQuery("page_size", "20"))
 
-	result, err := h.reviewSvc.ListReviews(id, rating, page, pageSize)
+	tenantID := middleware.GetTenantID(c)
+	result, err := h.reviewSvc.ListReviews(tenantID, id, rating, page, pageSize)
 	if err != nil {
 		h.logger.Error("failed to get reviews", zap.Int64("id", id), zap.Error(err))
 		response.ServerError(c, "failed to get reviews")
@@ -205,7 +206,8 @@ func (h *ProductHandler) SubmitReview(c *gin.Context) {
 		return
 	}
 
-	result, err := h.reviewSvc.SubmitReview(userID, productID, orderID, req)
+	tenantID := middleware.GetTenantID(c)
+	result, err := h.reviewSvc.SubmitReview(tenantID, userID, productID, orderID, req)
 	if err != nil {
 		switch {
 		case errors.Is(err, service.ErrReviewAlreadyExists):

@@ -108,8 +108,8 @@ func (r *CheckInReminderRepository) ListBySailing(tenantID, sailingID int64, pag
 	var total int64
 
 	query := r.db.Table("check_in_reminder cr").
-		Joins("JOIN orders o ON o.id = cr.order_id AND o.tenant_id = cr.tenant_id").
-		Where("cr.tenant_id = ? AND o.sailing_id = ?", tenantID, sailingID)
+		Joins("JOIN main_order o ON o.id = cr.order_id AND o.tenant_id = cr.tenant_id").
+		Where("cr.tenant_id = ? AND o.cruise_sailing_id = ?", tenantID, sailingID)
 
 	if err := query.Count(&total).Error; err != nil {
 		return nil, 0, err

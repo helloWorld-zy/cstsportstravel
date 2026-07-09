@@ -23,9 +23,9 @@ import (
 type PartialRefundService interface {
 	CreatePartialRefund(ctx context.Context, tenantID, userID int64, orderNo string, amount int64, reason, reasonCategory string, attachments []string) (*paymentservice.PartialRefundResult, error)
 	GetRefundPreview(ctx context.Context, tenantID, userID int64, orderNo string) (*paymentservice.RefundPreview, error)
-	ListRefunds(ctx context.Context, status string, page, pageSize int) ([]paymentservice.PartialRefundListItem, int64, error)
-	ApproveRefund(ctx context.Context, refundID, operatorID int64, note string) error
-	RejectRefund(ctx context.Context, refundID, operatorID int64, reason string) error
+	ListRefunds(ctx context.Context, tenantID int64, status string, page, pageSize int) ([]paymentservice.PartialRefundListItem, int64, error)
+	ApproveRefund(ctx context.Context, tenantID, refundID, operatorID int64, note string) error
+	RejectRefund(ctx context.Context, tenantID, refundID, operatorID int64, reason string) error
 }
 
 // PartialRefundHandler handles partial refund HTTP requests.
@@ -93,7 +93,7 @@ func (h *PartialRefundHandler) HandleRefundPreview(c *gin.Context) {
 		return
 	}
 
-	orderNo := c.Param("orderNo")
+	orderNo := c.Param("id")
 	if orderNo == "" {
 		response.BadRequest(c, "order number required")
 		return
@@ -120,7 +120,7 @@ func (h *PartialRefundHandler) HandleAdminRefundList(c *gin.Context) {
 		pageSize = 20
 	}
 
-	items, total, err := h.svc.ListRefunds(c.Request.Context(), status, page, pageSize)
+	items, total, err := h.svc.ListRefunds(c.Request.Context(), middleware.GetTenantID(c), status, page, pageSize)
 	if err != nil {
 		h.logger.Error("failed to list refunds", zap.Error(err))
 		response.ServerError(c, "failed to list refunds")
@@ -167,15 +167,16 @@ func (h *PartialRefundHandler) HandleAdminRefundApprove(c *gin.Context) {
 		)
 	}
 
+	tenantID := middleware.GetTenantID(c)
 	switch input.Action {
 	case "approve":
-		if err := h.svc.ApproveRefund(c.Request.Context(), id, operatorID, input.Reason); err != nil {
+		if err := h.svc.ApproveRefund(c.Request.Context(), tenantID, id, operatorID, input.Reason); err != nil {
 			h.handleError(c, err)
 			return
 		}
 		response.OKMessage(c, "refund approved")
 	case "reject":
-		if err := h.svc.RejectRefund(c.Request.Context(), id, operatorID, input.Reason); err != nil {
+		if err := h.svc.RejectRefund(c.Request.Context(), tenantID, id, operatorID, input.Reason); err != nil {
 			h.handleError(c, err)
 			return
 		}

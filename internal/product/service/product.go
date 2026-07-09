@@ -257,7 +257,7 @@ func (s *ProductService) GetProductDetail(ctx context.Context, tenantID, id int6
 	}
 
 	// Get review summary directly from repository (R155: avoid loading full review list).
-	reviewSummary, _ := s.reviewRepo.GetReviewSummary(product.ID)
+	reviewSummary, _ := s.reviewRepo.GetReviewSummary(tenantID, product.ID)
 
 	// Build destination cities
 	destCities := utils.ParseStringArray(product.DestinationCities)

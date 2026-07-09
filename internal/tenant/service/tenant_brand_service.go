@@ -5,6 +5,7 @@ import (
 	"fmt"
 
 	"go.uber.org/zap"
+	"gorm.io/gorm"
 
 	"github.com/travel-booking/server/internal/tenant/model"
 	"github.com/travel-booking/server/internal/tenant/repository"
@@ -13,6 +14,7 @@ import (
 // TenantBrandService provides brand configuration management.
 // Brand changes are published via NATS for C-end cache refresh (30s SLA).
 type TenantBrandService struct {
+	db        *gorm.DB
 	brandRepo *repository.TenantBrandRepository
 	auditSvc  *AuditLogService
 	logger    *zap.Logger
@@ -20,11 +22,13 @@ type TenantBrandService struct {
 
 // NewTenantBrandService creates a new TenantBrandService.
 func NewTenantBrandService(
+	db *gorm.DB,
 	brandRepo *repository.TenantBrandRepository,
 	auditSvc *AuditLogService,
 	logger *zap.Logger,
 ) *TenantBrandService {
 	return &TenantBrandService{
+		db:        db,
 		brandRepo: brandRepo,
 		auditSvc:  auditSvc,
 		logger:    logger,
@@ -98,13 +102,19 @@ func (s *TenantBrandService) Update(tenantID int64, req UpdateBrandRequest, oper
 		brand.MiniprogramTheme = marshalRawMessage(req.MiniprogramTheme)
 	}
 
-	if err := s.brandRepo.Upsert(brand); err != nil {
-		return fmt.Errorf("save brand config: %w", err)
+	if err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := s.brandRepo.UpsertWithTx(tx, brand); err != nil {
+			return fmt.Errorf("save brand config: %w", err)
+		}
+		// Audit log as part of the transaction
+		if err := s.auditSvc.LogWithTx(tx, tenantID, model.AuditActionBrandUpdate, "tenant_brand", &brand.ID,
+			beforeState, brand, operatorID, nil, nil); err != nil {
+			return fmt.Errorf("audit log: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
-
-	// Audit log
-	s.auditSvc.Log(tenantID, model.AuditActionBrandUpdate, "tenant_brand", &brand.ID,
-		beforeState, brand, operatorID, nil, nil)
 
 	// Publish NATS message for C-end cache refresh
 	// NATS message: tenant.brand.updated with tenant_id

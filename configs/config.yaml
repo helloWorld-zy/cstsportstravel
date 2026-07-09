@@ -15,10 +15,11 @@ database:
   port: 5432
   # SECURITY (R001): Use a non-superuser account for the application. PostgreSQL
   # superusers bypass RLS (BYPASSRLS), so RLS policies will not enforce tenant
-  # isolation if `user` is a superuser. Create a dedicated role with only the
-  # required privileges and NOBYPASSRLS for multi-tenant enforcement.
-  user: postgres
-  password: ""
+  # isolation if `user` is a superuser. Run deploy/scripts/create_app_role.sql
+  # as a superuser to create the travel_booking_app role with NOBYPASSRLS, then
+  # update the password below (or override via the DATABASE_PASSWORD env var).
+  user: travel_booking_app
+  password: "ChangeMeInProduction!"
   dbname: travel_booking
   sslmode: disable
   # Note: empty password must use 'password=' without quotes in DSN
@@ -53,6 +54,16 @@ payment:
     api_key: ""
     notify_url: ""
     cert_path: ""
+  unionpay:
+    mer_id: ""
+    sign_cert_path: ""
+    sign_cert_pwd: ""
+    verify_cert_path: ""
+    front_notify_url: ""
+    back_notify_url: ""
+    gateway_url: ""
+    is_production: false
+    statement_url: ""
 
 sms:
   access_key_id: ""
@@ -86,3 +97,8 @@ signing:
 nats:
   urls:
     - nats://localhost:4222
+
+meili:
+  enable: false
+  host: "http://localhost:7700"
+  api_key: ""

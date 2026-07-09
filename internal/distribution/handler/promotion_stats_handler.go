@@ -61,7 +61,7 @@ func (h *PromotionStatsHandler) GetPromotionStats(c *gin.Context) {
 	}
 
 	// Get promotion links
-	links, total, err := h.promotionLinkRepo.FindByDistributorID(distributor.ID, pageNum, pageSizeNum)
+	links, total, err := h.promotionLinkRepo.FindByDistributorID(tenantID, distributor.ID, pageNum, pageSizeNum)
 	if err != nil {
 		h.logger.Error("failed to list promotion links", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Internal server error"})
@@ -75,7 +75,7 @@ func (h *PromotionStatsHandler) GetPromotionStats(c *gin.Context) {
 		ClickPV      int64   `json:"click_pv"`
 		ClickUV      int64   `json:"click_uv"`
 		OrderCount   int64   `json:"order_count"`
-		OrderAmount  float64 `json:"order_amount"`
+		OrderAmount  int64   `json:"order_amount"` // fen
 		CommissionRate float64 `json:"commission_rate"`
 	}
 

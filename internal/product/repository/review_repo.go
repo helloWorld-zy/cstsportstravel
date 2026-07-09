@@ -16,9 +16,9 @@ func NewReviewRepository(db *gorm.DB) *ReviewRepository {
 	return &ReviewRepository{db: db}
 }
 
-// FindByProductID returns reviews for a product with pagination.
-func (r *ReviewRepository) FindByProductID(productID int64, rating *int, page, pageSize int) ([]model.ProductReview, int64, error) {
-	query := r.db.Model(&model.ProductReview{}).Where("product_id = ?", productID)
+// FindByProductID returns reviews for a product with pagination, scoped to a tenant.
+func (r *ReviewRepository) FindByProductID(tenantID, productID int64, rating *int, page, pageSize int) ([]model.ProductReview, int64, error) {
+	query := r.db.Model(&model.ProductReview{}).Where("tenant_id = ? AND product_id = ?", tenantID, productID)
 
 	if rating != nil {
 		query = query.Where("rating = ?", *rating)
@@ -51,8 +51,8 @@ type ReviewSummary struct {
 	RatingDistribution       map[int]int64    `json:"rating_distribution"`
 }
 
-// GetReviewSummary returns review statistics for a product.
-func (r *ReviewRepository) GetReviewSummary(productID int64) (*ReviewSummary, error) {
+// GetReviewSummary returns review statistics for a product, scoped to a tenant.
+func (r *ReviewRepository) GetReviewSummary(tenantID, productID int64) (*ReviewSummary, error) {
 	var summary ReviewSummary
 
 	// Total count and average
@@ -66,7 +66,7 @@ func (r *ReviewRepository) GetReviewSummary(productID int64) (*ReviewSummary, er
 		AvgGuide         *float64
 	}
 	err := r.db.Model(&model.ProductReview{}).
-		Where("product_id = ?", productID).
+		Where("tenant_id = ? AND product_id = ?", tenantID, productID).
 		Select(`COUNT(*) as count,
 				AVG(rating) as average,
 				AVG(service_rating) as avg_service,
@@ -96,7 +96,7 @@ func (r *ReviewRepository) GetReviewSummary(productID int64) (*ReviewSummary, er
 		Count  int64
 	}
 	err = r.db.Model(&model.ProductReview{}).
-		Where("product_id = ?", productID).
+		Where("tenant_id = ? AND product_id = ?", tenantID, productID).
 		Select("rating, COUNT(*) as count").
 		Group("rating").
 		Scan(&rows).Error
@@ -110,10 +110,10 @@ func (r *ReviewRepository) GetReviewSummary(productID int64) (*ReviewSummary, er
 	return &summary, nil
 }
 
-// FindByOrderID returns a review by order ID (for duplicate check).
-func (r *ReviewRepository) FindByOrderID(orderID int64) (*model.ProductReview, error) {
+// FindByOrderID returns a review by order ID (for duplicate check), scoped to a tenant.
+func (r *ReviewRepository) FindByOrderID(tenantID, orderID int64) (*model.ProductReview, error) {
 	var review model.ProductReview
-	err := r.db.Where("order_id = ?", orderID).First(&review).Error
+	err := r.db.Where("tenant_id = ? AND order_id = ?", tenantID, orderID).First(&review).Error
 	if err != nil {
 		return nil, err
 	}

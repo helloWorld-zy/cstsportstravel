@@ -12,6 +12,7 @@ import (
 
 	"github.com/travel-booking/server/internal/shared/meili"
 	"github.com/travel-booking/server/internal/shared/search"
+	"github.com/travel-booking/server/internal/shared/utils"
 )
 
 // Asynq task type constants for Meilisearch sync operations.
@@ -252,11 +253,79 @@ func (s *SearchSyncService) SyncAllProducts() error {
 	return nil
 }
 
-// SyncSuggestions rebuilds the suggestion index from hot destinations, product names, and attractions.
-func (s *SearchSyncService) SyncSuggestions() error {
-	// This would typically fetch from a hot_destinations table or aggregate from product data.
-	// For now, it's a placeholder that can be called via Asynq.
-	s.logger.Info("sync suggestions called")
+// SyncSuggestions rebuilds the suggestion index for a tenant from product data.
+// It aggregates product names and destination cities into a tenant-scoped suggestions index.
+func (s *SearchSyncService) SyncSuggestions(tenantID int64) error {
+	type suggestSource struct {
+		ID                   int64
+		ProductName          string
+		OriginCity           string
+		DestinationCities    string
+		DestinationCountryID *int64
+		OrderCount           int
+		ViewCount            int
+	}
+
+	var rows []suggestSource
+	err := s.db.Table("product").
+		Select("id, product_name, origin_city, destination_cities, destination_country_id, order_count, view_count").
+		Where("tenant_id = ? AND status = ?", tenantID, "approved").
+		Scan(&rows).Error
+	if err != nil {
+		return fmt.Errorf("fetch suggestion sources: %w", err)
+	}
+
+	indexUID := s.ts.SuggestionsIndexName(tenantID)
+
+	var docs []map[string]interface{}
+	seen := make(map[string]struct{})
+	addDoc := func(doc map[string]interface{}) {
+		text, _ := doc["text"].(string)
+		typ, _ := doc["type"].(string)
+		key := typ + ":" + text
+		if text == "" || typ == "" {
+			return
+		}
+		if _, ok := seen[key]; ok {
+			return
+		}
+		seen[key] = struct{}{}
+		docs = append(docs, doc)
+	}
+
+	for _, row := range rows {
+		weight := row.OrderCount + row.ViewCount
+		if weight <= 0 {
+			weight = 1
+		}
+		addDoc(s.buildSuggestDocument(fmt.Sprintf("product:%d:%d", tenantID, row.ID), "product_name", row.ProductName, "", 0, weight))
+		addDoc(s.buildSuggestDocument(fmt.Sprintf("origin:%d:%d", tenantID, row.ID), "origin_city", row.OriginCity, "", 0, weight))
+
+		if row.DestinationCities != "" && row.DestinationCities != "null" {
+			cities := utils.ParseStringArray(json.RawMessage(row.DestinationCities))
+			for _, city := range cities {
+				addDoc(s.buildSuggestDocument(fmt.Sprintf("city:%d:%d:%s", tenantID, row.ID, city), "destination_city", city, "", 0, weight))
+			}
+		}
+	}
+
+	if err := s.meiliClient.EnsureIndex(meili.IndexConfig{
+		UID:             indexUID,
+		PrimaryKey:      "id",
+		SearchableAttrs: []string{"text"},
+		FilterableAttrs: []string{"type"},
+		SortableAttrs:   []string{"weight"},
+	}); err != nil {
+		return fmt.Errorf("ensure suggestions index: %w", err)
+	}
+
+	if len(docs) > 0 {
+		if err := s.meiliClient.AddDocuments(indexUID, docs); err != nil {
+			return fmt.Errorf("index suggestions: %w", err)
+		}
+	}
+
+	s.logger.Info("synced suggestions", zap.Int64("tenant_id", tenantID), zap.Int("count", len(docs)))
 	return nil
 }
 
@@ -300,18 +369,12 @@ func (s *SearchSyncService) buildProductDocument(row ProductIndexRow) map[string
 		doc["product_grade"] = row.ProductGrade
 	}
 
-	// Parse JSON arrays
-	if row.DestinationCities != "" && row.DestinationCities != "null" {
-		var cities []string
-		if err := json.Unmarshal([]byte(row.DestinationCities), &cities); err == nil {
-			doc["destination_cities"] = cities
-		}
+	// Parse JSON arrays (R157: use shared ParseStringArray helper).
+	if cities := utils.ParseStringArray(json.RawMessage(row.DestinationCities)); len(cities) > 0 {
+		doc["destination_cities"] = cities
 	}
-	if row.DestinationTags != "" && row.DestinationTags != "null" {
-		var tags []string
-		if err := json.Unmarshal([]byte(row.DestinationTags), &tags); err == nil {
-			doc["destination_tags"] = tags
-		}
+	if tags := utils.ParseStringArray(json.RawMessage(row.DestinationTags)); len(tags) > 0 {
+		doc["destination_tags"] = tags
 	}
 
 	return doc

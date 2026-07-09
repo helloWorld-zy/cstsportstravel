@@ -2,6 +2,8 @@ package handler
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -27,7 +29,13 @@ import (
 
 func newAdminOrderTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	dsn := fmt.Sprintf("file:mem-order-%d?mode=memory&cache=shared", time.Now().UnixNano())
+
+	uniq := make([]byte, 8)
+	_, err := rand.Read(uniq)
+	require.NoError(t, err)
+
+	dsn := fmt.Sprintf("file:mem-order-%s-%d?mode=memory&cache=shared",
+		hex.EncodeToString(uniq), time.Now().UnixNano())
 	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
 	require.NoError(t, err)
 
@@ -77,6 +85,8 @@ CREATE TABLE main_order (
     user_id INTEGER NOT NULL,
     product_id INTEGER NOT NULL,
     departure_id INTEGER NOT NULL DEFAULT 0,
+    cruise_sailing_id INTEGER,
+    cruise_cabin_category_id INTEGER,
     order_status TEXT NOT NULL DEFAULT 'pending_pay',
     payment_status TEXT NOT NULL DEFAULT 'unpaid',
     total_amount INTEGER NOT NULL,

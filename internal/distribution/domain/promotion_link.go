@@ -21,7 +21,7 @@ type PromotionLink struct {
 	ClickPV       int64     `gorm:"column:click_pv;not null;default:0" json:"click_pv"`
 	ClickUV       int64     `gorm:"column:click_uv;not null;default:0" json:"click_uv"`
 	OrderCount    int64     `gorm:"column:order_count;not null;default:0" json:"order_count"`
-	OrderAmount   float64   `gorm:"column:order_amount;type:decimal(15,2);not null;default:0" json:"order_amount"`
+	OrderAmount   int64     `gorm:"column:order_amount;type:bigint;not null;default:0" json:"order_amount"` // fen
 	Status        string    `gorm:"column:status;size:20;not null;default:active" json:"status"`
 	CreatedAt     time.Time `gorm:"column:created_at;not null;default:now()" json:"created_at"`
 	UpdatedAt     time.Time `gorm:"column:updated_at;not null;default:now()" json:"updated_at"`

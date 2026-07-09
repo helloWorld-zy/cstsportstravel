@@ -110,23 +110,25 @@ func TestAntiFraudService_CheckIPFrequency_Boundary(t *testing.T) {
 
 	for i := 0; i < 10; i++ {
 		require.NoError(t, db.Create(&domain.PromotionClick{
+			TenantID:        1,
 			PromotionLinkID: linkID,
 			DistributorID:   1,
 			IPAddress:       ip,
 			CreatedAt:       now,
 		}).Error)
 	}
-	blocked, err := svc.CheckIPFrequency(ip, linkID)
+	blocked, err := svc.CheckIPFrequency(1, ip, linkID)
 	require.NoError(t, err)
 	assert.False(t, blocked, "exactly 10 clicks should not trigger IP block")
 
 	require.NoError(t, db.Create(&domain.PromotionClick{
+		TenantID:        1,
 		PromotionLinkID: linkID,
 		DistributorID:   1,
 		IPAddress:       ip,
 		CreatedAt:       now,
 	}).Error)
-	blocked, err = svc.CheckIPFrequency(ip, linkID)
+	blocked, err = svc.CheckIPFrequency(1, ip, linkID)
 	require.NoError(t, err)
 	assert.True(t, blocked, "11 clicks should trigger IP block")
 }
@@ -143,12 +145,13 @@ func TestAntiFraudService_CheckDeviceAssociation_ExcludesSelf(t *testing.T) {
 	)
 
 	distributor := &domain.Distributor{
-		UserID:         1,
-		DistributorNo:  "D001",
+		TenantID:        1,
+		UserID:          1,
+		DistributorNo:   "D001",
 		DistributorType: domain.DistributorTypePersonal,
-		Status:         domain.DistributorStatusActive,
-		Phone:          "13800000001",
-		RealName:       "D1",
+		Status:          domain.DistributorStatusActive,
+		Phone:           "13800000001",
+		RealName:        "D1",
 	}
 	require.NoError(t, distRepo.Create(distributor))
 
@@ -156,33 +159,36 @@ func TestAntiFraudService_CheckDeviceAssociation_ExcludesSelf(t *testing.T) {
 	now := time.Now()
 
 	require.NoError(t, db.Create(&domain.PromotionClick{
+		TenantID:          1,
 		PromotionLinkID:   1,
 		DistributorID:     distributor.ID,
 		DeviceFingerprint: device,
 		IPAddress:         "10.0.0.1",
 		CreatedAt:         now,
 	}).Error)
-	blocked, err := svc.CheckDeviceAssociation(device, distributor.ID)
+	blocked, err := svc.CheckDeviceAssociation(1, device, distributor.ID)
 	require.NoError(t, err)
 	assert.False(t, blocked, "device used only by the same distributor should not flag")
 
 	other := &domain.Distributor{
-		UserID:         2,
-		DistributorNo:  "D002",
+		TenantID:        1,
+		UserID:          2,
+		DistributorNo:   "D002",
 		DistributorType: domain.DistributorTypePersonal,
-		Status:         domain.DistributorStatusActive,
-		Phone:          "13800000002",
-		RealName:       "D2",
+		Status:          domain.DistributorStatusActive,
+		Phone:           "13800000002",
+		RealName:        "D2",
 	}
 	require.NoError(t, distRepo.Create(other))
 	require.NoError(t, db.Create(&domain.PromotionClick{
+		TenantID:          1,
 		PromotionLinkID:   2,
 		DistributorID:     other.ID,
 		DeviceFingerprint: device,
 		IPAddress:         "10.0.0.2",
 		CreatedAt:         now,
 	}).Error)
-	blocked, err = svc.CheckDeviceAssociation(device, distributor.ID)
+	blocked, err = svc.CheckDeviceAssociation(1, device, distributor.ID)
 	require.NoError(t, err)
 	assert.True(t, blocked, "device used by another distributor should flag")
 }

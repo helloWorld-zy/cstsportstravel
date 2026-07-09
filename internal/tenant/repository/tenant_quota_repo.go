@@ -43,6 +43,11 @@ func (r *TenantQuotaRepository) Update(q *model.TenantQuota) error {
 	return r.db.Save(q).Error
 }
 
+// UpdateWithTx updates a quota record within the given transaction.
+func (r *TenantQuotaRepository) UpdateWithTx(tx *gorm.DB, q *model.TenantQuota) error {
+	return tx.Save(q).Error
+}
+
 // IncrementCurrent atomically increments current_value by delta.
 // Returns the updated quota. Uses database-level atomic operation to prevent race conditions.
 func (r *TenantQuotaRepository) IncrementCurrent(tenantID int64, quotaType string, delta int64) (*model.TenantQuota, error) {
@@ -61,6 +66,11 @@ func (r *TenantQuotaRepository) IncrementCurrent(tenantID int64, quotaType strin
 
 // CreateDefaultQuotas creates default quotas for a tenant based on plan type.
 func (r *TenantQuotaRepository) CreateDefaultQuotas(tenantID int64, planType string) error {
+	return r.CreateDefaultQuotasWithTx(r.db, tenantID, planType)
+}
+
+// CreateDefaultQuotasWithTx creates default quotas within the given transaction.
+func (r *TenantQuotaRepository) CreateDefaultQuotasWithTx(tx *gorm.DB, tenantID int64, planType string) error {
 	defaults, ok := model.DefaultQuotaPlan[planType]
 	if !ok {
 		defaults = model.DefaultQuotaPlan[model.TenantPlanBasic]
@@ -74,7 +84,7 @@ func (r *TenantQuotaRepository) CreateDefaultQuotas(tenantID int64, planType str
 			CurrentValue:     0,
 			WarnThresholdPct: 80,
 		}
-		if err := r.db.Create(q).Error; err != nil {
+		if err := tx.Create(q).Error; err != nil {
 			return err
 		}
 	}

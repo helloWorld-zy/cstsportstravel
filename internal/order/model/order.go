@@ -9,8 +9,10 @@ type MainOrder struct {
 	TenantID               int64      `gorm:"column:tenant_id;not null;index:idx_main_order_tenant" json:"tenant_id"`
 	OrderNo                string     `gorm:"column:order_no;size:30;uniqueIndex;not null" json:"order_no"`
 	UserID                 int64      `gorm:"column:user_id;not null;index:idx_order_user_status" json:"user_id"`
-	ProductID              int64      `gorm:"column:product_id;not null;index" json:"product_id"`
-	DepartureID            int64      `gorm:"column:departure_id;not null;index" json:"departure_id"`
+	ProductID              int64      `gorm:"column:product_id;index" json:"product_id"`
+	DepartureID            int64      `gorm:"column:departure_id;index" json:"departure_id"`
+	CruiseSailingID        *int64     `gorm:"column:cruise_sailing_id;index" json:"cruise_sailing_id,omitempty"`
+	CruiseCabinCategoryID  *int64     `gorm:"column:cruise_cabin_category_id;index" json:"cruise_cabin_category_id,omitempty"`
 	OrderStatus            string     `gorm:"column:order_status;size:30;not null;default:pending_pay;index:idx_order_user_status" json:"order_status"`
 	PaymentStatus          string     `gorm:"column:payment_status;size:30;not null;default:unpaid" json:"payment_status"`
 	TotalAmount            int64      `gorm:"column:total_amount;not null" json:"total_amount"`                 // cents

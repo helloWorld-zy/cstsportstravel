@@ -8,6 +8,7 @@ import (
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
+	adminmodel "github.com/travel-booking/server/internal/admin/model"
 	adminrepo "github.com/travel-booking/server/internal/admin/repository"
 	productmodel "github.com/travel-booking/server/internal/product/model"
 	productservice "github.com/travel-booking/server/internal/product/service"
@@ -17,14 +18,16 @@ import (
 type ReviewService struct {
 	productRepo *adminrepo.AdminProductRepository
 	syncSvc     *productservice.SearchSyncService
+	auditSvc    *AuditLogService
 	logger      *zap.Logger
 }
 
 // NewReviewService creates a new ReviewService.
-func NewReviewService(productRepo *adminrepo.AdminProductRepository, syncSvc *productservice.SearchSyncService, logger *zap.Logger) *ReviewService {
+func NewReviewService(productRepo *adminrepo.AdminProductRepository, syncSvc *productservice.SearchSyncService, auditSvc *AuditLogService, logger *zap.Logger) *ReviewService {
 	return &ReviewService{
 		productRepo: productRepo,
 		syncSvc:     syncSvc,
+		auditSvc:    auditSvc,
 		logger:      logger,
 	}
 }
@@ -190,6 +193,13 @@ func (s *ReviewService) ApproveReview(productID int64, operatorID int64, note st
 		zap.String("note", note),
 	)
 
+	if s.auditSvc != nil {
+		s.auditSvc.Log(nil, operatorID, adminmodel.OperatorTypeAdmin, "product_approved", "product", &productID, map[string]interface{}{
+			"note":        note,
+			"prev_status": prevStatus,
+		})
+	}
+
 	product.Status = productmodel.ProductStatusApproved
 	product.RejectReason = ""
 	return toAdminProductResponseFromModel(product), nil
@@ -225,6 +235,13 @@ func (s *ReviewService) RejectReview(productID int64, operatorID int64, reason s
 		zap.Int64("operator_id", operatorID),
 		zap.String("reason", reason),
 	)
+
+	if s.auditSvc != nil {
+		s.auditSvc.Log(nil, operatorID, adminmodel.OperatorTypeAdmin, "product_rejected", "product", &productID, map[string]interface{}{
+			"reason":      reason,
+			"prev_status": productmodel.ProductStatusPendingReview,
+		})
+	}
 
 	product.Status = productmodel.ProductStatusDraft
 	product.RejectReason = reason

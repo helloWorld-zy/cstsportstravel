@@ -2,14 +2,17 @@
 package repository
 
 import (
+	"context"
 	"crypto/rand"
 	"fmt"
 	"math/big"
 	"time"
 
+	"go.uber.org/zap"
 	"gorm.io/gorm"
 
 	"github.com/travel-booking/server/internal/distribution/domain"
+	sharedmw "github.com/travel-booking/server/internal/shared/middleware"
 )
 
 // DistributorRepository provides data access for Distributor with tenant isolation.
@@ -22,16 +25,39 @@ func NewDistributorRepository(db *gorm.DB) *DistributorRepository {
 	return &DistributorRepository{db: db}
 }
 
+// tenantDB returns a GORM DB scoped to the tenant with RLS context set.
+// If tenantID is 0, the caller should use r.db directly when no tenant context exists.
+func (r *DistributorRepository) tenantDB(tenantID int64) (*gorm.DB, func() error, error) {
+	if tenantID == 0 {
+		return r.db, func() error { return nil }, nil
+	}
+	db, cleanup, err := sharedmw.WithTenantSession(context.Background(), r.db, tenantID, zap.NewNop())
+	if err != nil {
+		return nil, nil, fmt.Errorf("distributor tenant session: %w", err)
+	}
+	return db.Where("tenant_id = ?", tenantID), cleanup, nil
+}
+
 // Create inserts a new distributor record.
 func (r *DistributorRepository) Create(d *domain.Distributor) error {
-	return r.db.Create(d).Error
+	db, cleanup, err := r.tenantDB(d.TenantID)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	return db.Create(d).Error
 }
 
 // FindByID returns a distributor by ID with tenant isolation.
 func (r *DistributorRepository) FindByID(tenantID, id int64) (*domain.Distributor, error) {
-	var d domain.Distributor
-	err := r.db.Where("tenant_id = ? AND id = ?", tenantID, id).First(&d).Error
+	db, cleanup, err := r.tenantDB(tenantID)
 	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+
+	var d domain.Distributor
+	if err := db.Where("id = ?", id).First(&d).Error; err != nil {
 		return nil, err
 	}
 	return &d, nil
@@ -39,9 +65,14 @@ func (r *DistributorRepository) FindByID(tenantID, id int64) (*domain.Distributo
 
 // FindByUserID returns a distributor by user ID with tenant isolation.
 func (r *DistributorRepository) FindByUserID(tenantID, userID int64) (*domain.Distributor, error) {
-	var d domain.Distributor
-	err := r.db.Where("tenant_id = ? AND user_id = ?", tenantID, userID).First(&d).Error
+	db, cleanup, err := r.tenantDB(tenantID)
 	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+
+	var d domain.Distributor
+	if err := db.Where("user_id = ?", userID).First(&d).Error; err != nil {
 		return nil, err
 	}
 	return &d, nil
@@ -49,23 +80,43 @@ func (r *DistributorRepository) FindByUserID(tenantID, userID int64) (*domain.Di
 
 // FindByDistributorNo returns a distributor by distributor number with tenant isolation.
 func (r *DistributorRepository) FindByDistributorNo(tenantID int64, distributorNo string) (*domain.Distributor, error) {
-	var d domain.Distributor
-	query := r.db.Where("distributor_no = ?", distributorNo)
-	if tenantID != 0 {
-		query = query.Where("tenant_id = ?", tenantID)
-	}
-	err := query.First(&d).Error
+	db, cleanup, err := r.tenantDB(tenantID)
 	if err != nil {
 		return nil, err
+	}
+	defer cleanup()
+
+	var d domain.Distributor
+	if err := db.Where("distributor_no = ?", distributorNo).First(&d).Error; err != nil {
+		return nil, err
+	}
+	return &d, nil
+}
+
+// FindByDistributorNoPublic resolves a distributor by its public distributor number
+// without a tenant context. It uses a SECURITY DEFINER database function so the
+// RLS-restricted application role can resolve cookie-based tracking fallbacks.
+func (r *DistributorRepository) FindByDistributorNoPublic(distributorNo string) (*domain.Distributor, error) {
+	var d domain.Distributor
+	if err := r.db.Raw("SELECT * FROM public.resolve_distributor_by_no(?)", distributorNo).Scan(&d).Error; err != nil {
+		return nil, err
+	}
+	if d.ID == 0 {
+		return nil, gorm.ErrRecordNotFound
 	}
 	return &d, nil
 }
 
 // FindByPhone returns a distributor by phone number with tenant isolation.
 func (r *DistributorRepository) FindByPhone(tenantID int64, phone string) (*domain.Distributor, error) {
-	var d domain.Distributor
-	err := r.db.Where("tenant_id = ? AND phone = ?", tenantID, phone).First(&d).Error
+	db, cleanup, err := r.tenantDB(tenantID)
 	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+
+	var d domain.Distributor
+	if err := db.Where("phone = ?", phone).First(&d).Error; err != nil {
 		return nil, err
 	}
 	return &d, nil
@@ -73,13 +124,14 @@ func (r *DistributorRepository) FindByPhone(tenantID int64, phone string) (*doma
 
 // FindByInviteCode returns a distributor by invite code with tenant isolation.
 func (r *DistributorRepository) FindByInviteCode(tenantID int64, inviteCode string) (*domain.Distributor, error) {
-	var d domain.Distributor
-	query := r.db.Where("invite_code = ?", inviteCode)
-	if tenantID != 0 {
-		query = query.Where("tenant_id = ?", tenantID)
-	}
-	err := query.First(&d).Error
+	db, cleanup, err := r.tenantDB(tenantID)
 	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+
+	var d domain.Distributor
+	if err := db.Where("invite_code = ?", inviteCode).First(&d).Error; err != nil {
 		return nil, err
 	}
 	return &d, nil
@@ -87,9 +139,15 @@ func (r *DistributorRepository) FindByInviteCode(tenantID int64, inviteCode stri
 
 // Update updates a distributor record with tenant isolation.
 func (r *DistributorRepository) Update(tenantID int64, d *domain.Distributor) error {
+	db, cleanup, err := r.tenantDB(tenantID)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
 	d.UpdatedAt = time.Now()
-	return r.db.Model(&domain.Distributor{}).
-		Where("tenant_id = ? AND id = ?", tenantID, d.ID).
+	return db.Model(&domain.Distributor{}).
+		Where("id = ?", d.ID).
 		Save(d).Error
 }
 
@@ -108,16 +166,28 @@ func (r *DistributorRepository) UpdateStatus(tenantID, id int64, targetStatus st
 		now := time.Now()
 		distributor.AgreementSignedAt = &now
 	}
-	return r.db.Save(distributor).Error
+
+	db, cleanup, err := r.tenantDB(tenantID)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	return db.Save(distributor).Error
 }
 
 // UpdateGrade updates the distributor grade.
 func (r *DistributorRepository) UpdateGrade(tenantID, id int64, grade string) error {
-	return r.db.Model(&domain.Distributor{}).
-		Where("tenant_id = ? AND id = ?", tenantID, id).
+	db, cleanup, err := r.tenantDB(tenantID)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+
+	return db.Model(&domain.Distributor{}).
+		Where("id = ?", id).
 		Updates(map[string]interface{}{
-			"grade":       grade,
-			"updated_at":  time.Now(),
+			"grade":      grade,
+			"updated_at": time.Now(),
 		}).Error
 }
 
@@ -163,19 +233,25 @@ func (r *DistributorRepository) updateCommissionTotals(db *gorm.DB, tenantID, di
 	return db.Model(&domain.Distributor{}).
 		Where("tenant_id = ? AND id = ?", tenantID, distributorID).
 		Updates(map[string]interface{}{
-			"total_commission":    domain.FenToYuan(totalFen),
-			"withdrawable_amount": domain.FenToYuan(withdrawableFen),
-			"frozen_amount":       domain.FenToYuan(frozenFen),
+			"total_commission":    totalFen,
+			"withdrawable_amount": withdrawableFen,
+			"frozen_amount":       frozenFen,
 			"updated_at":          time.Now(),
 		}).Error
 }
 
 // ListByStatus returns distributors filtered by status with pagination.
 func (r *DistributorRepository) ListByStatus(tenantID int64, status string, page, pageSize int) ([]domain.Distributor, int64, error) {
+	db, cleanup, err := r.tenantDB(tenantID)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer cleanup()
+
 	var distributors []domain.Distributor
 	var total int64
 
-	query := r.db.Model(&domain.Distributor{}).Where("tenant_id = ?", tenantID)
+	query := db.Model(&domain.Distributor{})
 	if status != "" && status != "all" {
 		query = query.Where("status = ?", status)
 	}
@@ -185,16 +261,22 @@ func (r *DistributorRepository) ListByStatus(tenantID int64, status string, page
 	}
 
 	offset := (page - 1) * pageSize
-	err := query.Offset(offset).Limit(pageSize).Order("created_at DESC").Find(&distributors).Error
+	err = query.Offset(offset).Limit(pageSize).Order("created_at DESC").Find(&distributors).Error
 	return distributors, total, err
 }
 
 // ListByTypeAndGrade returns distributors filtered by type and grade.
 func (r *DistributorRepository) ListByTypeAndGrade(tenantID int64, distributorType, grade, status, keyword string, page, pageSize int) ([]domain.Distributor, int64, error) {
+	db, cleanup, err := r.tenantDB(tenantID)
+	if err != nil {
+		return nil, 0, err
+	}
+	defer cleanup()
+
 	var distributors []domain.Distributor
 	var total int64
 
-	query := r.db.Model(&domain.Distributor{}).Where("tenant_id = ?", tenantID)
+	query := db.Model(&domain.Distributor{})
 	if distributorType != "" {
 		query = query.Where("distributor_type = ?", distributorType)
 	}
@@ -214,21 +296,25 @@ func (r *DistributorRepository) ListByTypeAndGrade(tenantID int64, distributorTy
 	}
 
 	offset := (page - 1) * pageSize
-	err := query.Offset(offset).Limit(pageSize).Order("created_at DESC").Find(&distributors).Error
+	err = query.Offset(offset).Limit(pageSize).Order("created_at DESC").Find(&distributors).Error
 	return distributors, total, err
 }
 
 // ListPendingAuditBefore returns distributors whose audit deadline is approaching
 // (deadline <= before) and are still in pending status. If tenantID is 0, all
-// tenants are scanned.
+// tenants are scanned using the unscoped db.
 func (r *DistributorRepository) ListPendingAuditBefore(tenantID int64, before time.Time) ([]domain.Distributor, error) {
-	var distributors []domain.Distributor
-	query := r.db.Model(&domain.Distributor{}).
-		Where("status = ? AND audit_deadline IS NOT NULL AND audit_deadline <= ?", domain.DistributorStatusPending, before)
-	if tenantID != 0 {
-		query = query.Where("tenant_id = ?", tenantID)
+	db, cleanup, err := r.tenantDB(tenantID)
+	if err != nil {
+		return nil, err
 	}
-	err := query.Order("audit_deadline ASC").Find(&distributors).Error
+	defer cleanup()
+
+	var distributors []domain.Distributor
+	err = db.Model(&domain.Distributor{}).
+		Where("status = ? AND audit_deadline IS NOT NULL AND audit_deadline <= ?", domain.DistributorStatusPending, before).
+		Order("audit_deadline ASC").
+		Find(&distributors).Error
 	return distributors, err
 }
 
@@ -249,12 +335,13 @@ func (r *DistributorRepository) GenerateDistributorNo(tenantID int64) (string, e
 		}
 
 		codeStr := string(code)
-		query := r.db.Model(&domain.Distributor{}).Where("distributor_no = ?", codeStr)
-		if tenantID != 0 {
-			query = query.Where("tenant_id = ?", tenantID)
+		db, cleanup, err := r.tenantDB(tenantID)
+		if err != nil {
+			return "", err
 		}
 		var count int64
-		err := query.Count(&count).Error
+		err = db.Model(&domain.Distributor{}).Where("distributor_no = ?", codeStr).Count(&count).Error
+		cleanup()
 		if err != nil {
 			return "", err
 		}
@@ -283,12 +370,13 @@ func (r *DistributorRepository) GenerateInviteCode(tenantID int64) (string, erro
 		}
 
 		codeStr := string(code)
-		query := r.db.Model(&domain.Distributor{}).Where("invite_code = ?", codeStr)
-		if tenantID != 0 {
-			query = query.Where("tenant_id = ?", tenantID)
+		db, cleanup, err := r.tenantDB(tenantID)
+		if err != nil {
+			return "", err
 		}
 		var count int64
-		err := query.Count(&count).Error
+		err = db.Model(&domain.Distributor{}).Where("invite_code = ?", codeStr).Count(&count).Error
+		cleanup()
 		if err != nil {
 			return "", err
 		}
@@ -302,14 +390,19 @@ func (r *DistributorRepository) GenerateInviteCode(tenantID int64) (string, erro
 
 // CountByStatus counts distributors by status for a tenant.
 func (r *DistributorRepository) CountByStatus(tenantID int64) (map[string]int64, error) {
+	db, cleanup, err := r.tenantDB(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+
 	type StatusCount struct {
 		Status string
 		Count  int64
 	}
 	var results []StatusCount
 
-	err := r.db.Model(&domain.Distributor{}).
-		Where("tenant_id = ?", tenantID).
+	err = db.Model(&domain.Distributor{}).
 		Select("status, COUNT(*) as count").
 		Group("status").
 		Find(&results).Error
@@ -334,16 +427,39 @@ func NewDistributorRelationRepository(db *gorm.DB) *DistributorRelationRepositor
 	return &DistributorRelationRepository{db: db}
 }
 
+// tenantDB returns a GORM DB scoped to the tenant with RLS context set.
+// If tenantID is 0, the caller should use r.db directly when no tenant context exists.
+func (r *DistributorRelationRepository) tenantDB(tenantID int64) (*gorm.DB, func() error, error) {
+	if tenantID == 0 {
+		return r.db, func() error { return nil }, nil
+	}
+	db, cleanup, err := sharedmw.WithTenantSession(context.Background(), r.db, tenantID, zap.NewNop())
+	if err != nil {
+		return nil, nil, fmt.Errorf("distributor relation tenant session: %w", err)
+	}
+	return db.Where("tenant_id = ?", tenantID), cleanup, nil
+}
+
 // Create inserts a new distributor relation record.
 func (r *DistributorRelationRepository) Create(rel *domain.DistributorRelation) error {
-	return r.db.Create(rel).Error
+	db, cleanup, err := r.tenantDB(rel.TenantID)
+	if err != nil {
+		return err
+	}
+	defer cleanup()
+	return db.Create(rel).Error
 }
 
 // FindByDistributorID returns the relation for a specific distributor with tenant isolation.
 func (r *DistributorRelationRepository) FindByDistributorID(tenantID, distributorID int64) (*domain.DistributorRelation, error) {
-	var rel domain.DistributorRelation
-	err := r.db.Where("tenant_id = ? AND distributor_id = ?", tenantID, distributorID).First(&rel).Error
+	db, cleanup, err := r.tenantDB(tenantID)
 	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+
+	var rel domain.DistributorRelation
+	if err := db.Where("distributor_id = ?", distributorID).First(&rel).Error; err != nil {
 		return nil, err
 	}
 	return &rel, nil
@@ -351,8 +467,14 @@ func (r *DistributorRelationRepository) FindByDistributorID(tenantID, distributo
 
 // FindChildren returns all children of a parent distributor with tenant isolation.
 func (r *DistributorRelationRepository) FindChildren(tenantID, parentID int64) ([]domain.DistributorRelation, error) {
+	db, cleanup, err := r.tenantDB(tenantID)
+	if err != nil {
+		return nil, err
+	}
+	defer cleanup()
+
 	var relations []domain.DistributorRelation
-	err := r.db.Where("tenant_id = ? AND parent_id = ? AND status = ?", tenantID, parentID, domain.RelationStatusActive).
+	err = db.Where("parent_id = ? AND status = ?", parentID, domain.RelationStatusActive).
 		Order("bind_time DESC").
 		Find(&relations).Error
 	return relations, err
@@ -360,9 +482,15 @@ func (r *DistributorRelationRepository) FindChildren(tenantID, parentID int64) (
 
 // CountChildren counts active children of a parent distributor with tenant isolation.
 func (r *DistributorRelationRepository) CountChildren(tenantID, parentID int64) (int64, error) {
+	db, cleanup, err := r.tenantDB(tenantID)
+	if err != nil {
+		return 0, err
+	}
+	defer cleanup()
+
 	var count int64
-	err := r.db.Model(&domain.DistributorRelation{}).
-		Where("tenant_id = ? AND parent_id = ? AND status = ?", tenantID, parentID, domain.RelationStatusActive).
+	err = db.Model(&domain.DistributorRelation{}).
+		Where("parent_id = ? AND status = ?", parentID, domain.RelationStatusActive).
 		Count(&count).Error
 	return count, err
 }

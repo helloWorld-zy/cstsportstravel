@@ -17,6 +17,7 @@ import (
 	orderservice "github.com/travel-booking/server/internal/order/service"
 	paymentmodel "github.com/travel-booking/server/internal/payment/model"
 	productmodel "github.com/travel-booking/server/internal/product/model"
+	"github.com/travel-booking/server/internal/shared/auth"
 )
 
 // Refund review errors.
@@ -27,19 +28,16 @@ var (
 	ErrRefundAccessDenied   = errors.New("refund access denied")
 )
 
-// FieldPermissionChecker checks whether a set of roles can access a sensitive field.
-type FieldPermissionChecker func(roleCodes []string, resource, field string) bool
-
 // AdminRefundReviewService provides business logic for admin refund review.
 type AdminRefundReviewService struct {
-	db                  *gorm.DB
-	orderRepo           *orderrepo.OrderRepository
-	logger              *zap.Logger
-	fieldPermissionCheck FieldPermissionChecker
+	db                   *gorm.DB
+	orderRepo            *orderrepo.OrderRepository
+	logger               *zap.Logger
+	fieldPermissionCheck auth.FieldPermissionChecker
 }
 
 // NewAdminRefundReviewService creates a new AdminRefundReviewService.
-func NewAdminRefundReviewService(db *gorm.DB, orderRepo *orderrepo.OrderRepository, logger *zap.Logger, checker ...FieldPermissionChecker) *AdminRefundReviewService {
+func NewAdminRefundReviewService(db *gorm.DB, orderRepo *orderrepo.OrderRepository, logger *zap.Logger, checker ...auth.FieldPermissionChecker) *AdminRefundReviewService {
 	svc := &AdminRefundReviewService{db: db, orderRepo: orderRepo, logger: logger}
 	if len(checker) > 0 {
 		svc.fieldPermissionCheck = checker[0]
@@ -60,32 +58,32 @@ type RefundListRequest struct {
 
 // RefundListItem is a single refund in the list.
 type RefundListItem struct {
-	ID              int64   `json:"id"`
-	OrderID         int64   `json:"order_id"`
-	OrderNo         string  `json:"order_no"`
-	UserPhone       string  `json:"user_phone"`
-	ProductName     string  `json:"product_name"`
-	RefundNo        string  `json:"refund_no"`
-	RefundAmount    int64   `json:"refund_amount"`
-	RefundReason    string  `json:"refund_reason"`
-	RefundType      string  `json:"refund_type"`
-	Status          string  `json:"status"`
-	ApprovalLevel   string  `json:"approval_level"`
-	ApprovalLevelCN string  `json:"approval_level_cn"`
-	CreatedAt       string  `json:"created_at"`
+	ID              int64  `json:"id"`
+	OrderID         int64  `json:"order_id"`
+	OrderNo         string `json:"order_no"`
+	UserPhone       string `json:"user_phone"`
+	ProductName     string `json:"product_name"`
+	RefundNo        string `json:"refund_no"`
+	RefundAmount    int64  `json:"refund_amount"`
+	RefundReason    string `json:"refund_reason"`
+	RefundType      string `json:"refund_type"`
+	Status          string `json:"status"`
+	ApprovalLevel   string `json:"approval_level"`
+	ApprovalLevelCN string `json:"approval_level_cn"`
+	CreatedAt       string `json:"created_at"`
 }
 
 // RefundDetailResponse is the full refund detail.
 type RefundDetailResponse struct {
 	RefundListItem
-	PayableAmount     int64                      `json:"payable_amount"`
-	DaysBeforeDeparture int                      `json:"days_before_departure"`
-	MatchingRule      string                     `json:"matching_rule"`
-	RefundPercentage  float64                    `json:"refund_percentage"`
-	ApprovedBy        *int64                     `json:"approved_by,omitempty"`
-	ApprovedAt        *string                    `json:"approved_at,omitempty"`
-	CompletedAt       *string                    `json:"completed_at,omitempty"`
-	Order             *AdminOrderResponse        `json:"order,omitempty"`
+	PayableAmount       int64               `json:"payable_amount"`
+	DaysBeforeDeparture int                 `json:"days_before_departure"`
+	MatchingRule        string              `json:"matching_rule"`
+	RefundPercentage    float64             `json:"refund_percentage"`
+	ApprovedBy          *int64              `json:"approved_by,omitempty"`
+	ApprovedAt          *string             `json:"approved_at,omitempty"`
+	CompletedAt         *string             `json:"completed_at,omitempty"`
+	Order               *AdminOrderResponse `json:"order,omitempty"`
 }
 
 // PaginatedRefundListResponse is the paginated refund list.
@@ -418,12 +416,12 @@ func (s *AdminRefundReviewService) RejectRefund(refundID int64, operatorID int64
 		previousStatus = ordermodel.OrderStatusPaidFull
 	}
 
-    if err := s.orderRepo.UpdateStatus(context.Background(), 0, record.OrderID,
-        ordermodel.OrderStatusRefunding,
-        previousStatus,
-        "admin", &operatorID,
-        fmt.Sprintf("refund rejected: %s", reason),
-    ); err != nil {
+	if err := s.orderRepo.UpdateStatus(context.Background(), 0, record.OrderID,
+		ordermodel.OrderStatusRefunding,
+		previousStatus,
+		"admin", &operatorID,
+		fmt.Sprintf("refund rejected: %s", reason),
+	); err != nil {
 		s.logger.Error("failed to revert order status after refund rejection",
 			zap.Int64("order_id", record.OrderID),
 			zap.Error(err),
@@ -519,11 +517,13 @@ func (s *AdminRefundReviewService) checkRefundSupplier(orderID, supplierID int64
 }
 
 // hasFieldPermission checks if the given roles have permission to view a sensitive field.
+// It uses the injected FieldPermissionChecker if available; otherwise it falls back
+// to the shared default checker so behavior remains consistent across services.
 func (s *AdminRefundReviewService) hasFieldPermission(roles []string, resource, field string) bool {
-	if s.fieldPermissionCheck == nil || len(roles) == 0 {
-		return false
+	if s.fieldPermissionCheck != nil {
+		return s.fieldPermissionCheck(roles, resource, field)
 	}
-	return s.fieldPermissionCheck(roles, resource, field)
+	return auth.DefaultFieldPermissionChecker(roles, resource, field)
 }
 
 // maskPhone masks or reveals a phone number based on the field permission.

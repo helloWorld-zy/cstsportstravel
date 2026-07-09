@@ -36,6 +36,12 @@ type Claims struct {
 	TokenType TokenType `json:"token_type"`
 }
 
+// TenantKeyProvider loads tenant-specific RSA key pairs by tenant ID.
+// If GetKeys returns empty strings, the JWTManager falls back to its default key pair.
+type TenantKeyProvider interface {
+	GetKeys(tenantID int64) (privateKeyPEM, publicKeyPEM string, err error)
+}
+
 // JWTManager handles RS256 token generation and validation.
 type JWTManager struct {
 	privateKey    *rsa.PrivateKey
@@ -44,6 +50,7 @@ type JWTManager struct {
 	refreshExpiry time.Duration
 	issuer        string
 	revoker       TokenRevoker // CHK039: token blacklist support
+	keyProvider   TenantKeyProvider
 }
 
 // TokenRevoker abstracts token revocation storage (e.g., Redis).
@@ -119,8 +126,13 @@ func (m *JWTManager) GenerateAccessTokenWithTenant(userID int64, userType string
 		TokenType: TokenTypeAccess,
 	}
 
+	privateKey, err := m.tenantPrivateKey(tenantID)
+	if err != nil {
+		return "", err
+	}
+
 	token := jwt.NewWithClaims(jwt.SigningMethodRS256, claims)
-	return token.SignedString(m.privateKey)
+	return token.SignedString(privateKey)
 }
 
 // GenerateRefreshToken creates a signed RS256 refresh token.
@@ -161,11 +173,20 @@ func (m *JWTManager) GenerateTokenPair(userID int64, userType string, roles, per
 
 // ValidateToken parses and validates a JWT token, returning the claims.
 func (m *JWTManager) ValidateToken(tokenStr string) (*Claims, error) {
+	tenantID, err := parseTenantIDUnverified(tokenStr)
+	if err != nil {
+		return nil, fmt.Errorf("extract tenant id: %w", err)
+	}
+	publicKey, err := m.tenantPublicKey(tenantID)
+	if err != nil {
+		return nil, err
+	}
+
 	token, err := jwt.ParseWithClaims(tokenStr, &Claims{}, func(token *jwt.Token) (interface{}, error) {
 		if _, ok := token.Method.(*jwt.SigningMethodRSA); !ok {
 			return nil, fmt.Errorf("unexpected signing method: %v", token.Header["alg"])
 		}
-		return m.publicKey, nil
+		return publicKey, nil
 	})
 	if err != nil {
 		return nil, fmt.Errorf("parse token: %w", err)
@@ -187,8 +208,17 @@ func (m *JWTManager) ValidateToken(tokenStr string) (*Claims, error) {
 // RevokeToken adds a token ID to the blacklist, effectively logging out the user.
 // The token remains revoked until its original expiry time.
 func (m *JWTManager) RevokeToken(tokenStr string) error {
+	tenantID, err := parseTenantIDUnverified(tokenStr)
+	if err != nil {
+		return fmt.Errorf("extract tenant id: %w", err)
+	}
+	publicKey, err := m.tenantPublicKey(tenantID)
+	if err != nil {
+		return err
+	}
+
 	token, err := jwt.ParseWithClaims(tokenStr, &Claims{}, func(token *jwt.Token) (interface{}, error) {
-		return m.publicKey, nil
+		return publicKey, nil
 	})
 	if err != nil {
 		return fmt.Errorf("parse token for revocation: %w", err)
@@ -213,6 +243,101 @@ func (m *JWTManager) RevokeToken(tokenStr string) error {
 // PublicKey returns the RSA public key for external verification.
 func (m *JWTManager) PublicKey() *rsa.PublicKey {
 	return m.publicKey
+}
+
+// SetTenantKeyProvider wires a per-tenant key provider. When configured,
+// GenerateAccessTokenWithTenant signs tenant tokens with the tenant's own private
+// key and ValidateToken selects the tenant's public key based on the tenant_id claim.
+func (m *JWTManager) SetTenantKeyProvider(p TenantKeyProvider) {
+	m.keyProvider = p
+}
+
+// tenantPrivateKey returns the private key to use for signing a token for tenantID.
+func (m *JWTManager) tenantPrivateKey(tenantID int64) (*rsa.PrivateKey, error) {
+	if tenantID == 0 || m.keyProvider == nil {
+		return m.privateKey, nil
+	}
+	privatePEM, _, err := m.keyProvider.GetKeys(tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("load tenant private key: %w", err)
+	}
+	if privatePEM == "" {
+		return m.privateKey, nil
+	}
+	key, err := parsePrivateKeyPEM([]byte(privatePEM))
+	if err != nil {
+		return nil, fmt.Errorf("parse tenant private key: %w", err)
+	}
+	return key, nil
+}
+
+// tenantPublicKey returns the public key to use for validating a token for tenantID.
+func (m *JWTManager) tenantPublicKey(tenantID int64) (*rsa.PublicKey, error) {
+	if tenantID == 0 || m.keyProvider == nil {
+		return m.publicKey, nil
+	}
+	_, publicPEM, err := m.keyProvider.GetKeys(tenantID)
+	if err != nil {
+		return nil, fmt.Errorf("load tenant public key: %w", err)
+	}
+	if publicPEM == "" {
+		return m.publicKey, nil
+	}
+	pub, err := parsePublicKeyPEM([]byte(publicPEM))
+	if err != nil {
+		return nil, fmt.Errorf("parse tenant public key: %w", err)
+	}
+	return pub, nil
+}
+
+// parseTenantIDUnverified extracts the tenant_id claim without verifying the signature.
+func parseTenantIDUnverified(tokenStr string) (int64, error) {
+	token, _, err := jwt.NewParser(jwt.WithoutClaimsValidation()).ParseUnverified(tokenStr, &Claims{})
+	if err != nil {
+		return 0, err
+	}
+	claims, ok := token.Claims.(*Claims)
+	if !ok {
+		return 0, fmt.Errorf("invalid claims")
+	}
+	return claims.TenantID, nil
+}
+
+// parsePrivateKeyPEM parses an RSA private key from PEM bytes.
+func parsePrivateKeyPEM(data []byte) (*rsa.PrivateKey, error) {
+	block, _ := pem.Decode(data)
+	if block == nil {
+		return nil, fmt.Errorf("no PEM block found")
+	}
+	key, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	if err != nil {
+		key, err = x509.ParsePKCS1PrivateKey(block.Bytes)
+		if err != nil {
+			return nil, fmt.Errorf("parse private key: %w", err)
+		}
+	}
+	rsaKey, ok := key.(*rsa.PrivateKey)
+	if !ok {
+		return nil, fmt.Errorf("not an RSA private key")
+	}
+	return rsaKey, nil
+}
+
+// parsePublicKeyPEM parses an RSA public key from PEM bytes.
+func parsePublicKeyPEM(data []byte) (*rsa.PublicKey, error) {
+	block, _ := pem.Decode(data)
+	if block == nil {
+		return nil, fmt.Errorf("no PEM block found")
+	}
+	pub, err := x509.ParsePKIXPublicKey(block.Bytes)
+	if err != nil {
+		return nil, fmt.Errorf("parse public key: %w", err)
+	}
+	rsaPub, ok := pub.(*rsa.PublicKey)
+	if !ok {
+		return nil, fmt.Errorf("not an RSA public key")
+	}
+	return rsaPub, nil
 }
 
 // loadPrivateKey reads an RSA private key from a PEM file.

@@ -1,4 +1,4 @@
--- Migration 034: Enable PostgreSQL Row Level Security (RLS) on all business tables
+-- Migration 032: Enable PostgreSQL Row Level Security (RLS) on all business tables
 -- Uses app.current_tenant as the session variable for tenant isolation
 -- Super管理员通过 bypass_rls 属性绕过RLS
 
@@ -53,26 +53,19 @@ CREATE POLICY tenant_isolation ON cabin_inventory
 -- down; their ENABLE/POLICY setup is intentionally not repeated here.
 
 -- Analytics domain tables
+-- NOTE: analytics_daily_sales and user_rfm already have a tenant_isolation policy
+-- created by migrations 021/022 respectively. Repeating CREATE POLICY here fails
+-- because PostgreSQL has no IF NOT EXISTS for policies (N004). We only ENABLE/FORCE
+-- RLS here; the policies themselves are created in their respective migrations.
 ALTER TABLE analytics_daily_sales ENABLE ROW LEVEL SECURITY;
-CREATE POLICY tenant_isolation ON analytics_daily_sales
-    USING (tenant_id = current_setting('app.current_tenant')::BIGINT);
-
 ALTER TABLE user_rfm ENABLE ROW LEVEL SECURITY;
-CREATE POLICY tenant_isolation ON user_rfm
-    USING (tenant_id = current_setting('app.current_tenant')::BIGINT);
 
--- Order + Product domain tables (tenant_id backfilled by migrations 023/024;
--- see R009/R016/R014 — the previous version of this block used a reflective
--- DO $$ ... $$ EXECUTE that checked for table names "products"/"orders", but
--- the real tables are named "product"/"main_order", so the condition never
--- matched and RLS was silently never enabled here even after tenant_id existed).
+-- Order + Product domain tables
+-- NOTE: product and main_order already have a tenant_isolation policy created by
+-- migrations 023/024 respectively. Repeating CREATE POLICY here fails (N004).
+-- We only ENABLE/FORCE RLS here; the policies themselves are created in 023/024.
 ALTER TABLE product ENABLE ROW LEVEL SECURITY;
-CREATE POLICY tenant_isolation ON product
-    USING (tenant_id = current_setting('app.current_tenant')::BIGINT);
-
 ALTER TABLE main_order ENABLE ROW LEVEL SECURITY;
-CREATE POLICY tenant_isolation ON main_order
-    USING (tenant_id = current_setting('app.current_tenant')::BIGINT);
 
 -- Force RLS for table owners (superuser bypass is controlled by bypass_rls attribute)
 ALTER TABLE cruise_line FORCE ROW LEVEL SECURITY;

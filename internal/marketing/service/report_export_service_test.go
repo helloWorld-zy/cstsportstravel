@@ -62,6 +62,8 @@ func setupExportTestDB(t *testing.T) *gorm.DB {
 		id INTEGER PRIMARY KEY AUTOINCREMENT,
 		tenant_id INTEGER NOT NULL,
 		order_no TEXT NOT NULL,
+		cruise_sailing_id INTEGER,
+		cruise_cabin_category_id INTEGER,
 		order_status TEXT NOT NULL,
 		payment_status TEXT,
 		total_amount INTEGER NOT NULL,

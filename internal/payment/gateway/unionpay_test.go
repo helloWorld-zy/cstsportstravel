@@ -1,8 +1,20 @@
 package gateway
 
 import (
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
+	"math/big"
+	"os"
+	"path/filepath"
 	"testing"
+	"time"
 
 	"github.com/stretchr/testify/assert"
 	"github.com/stretchr/testify/require"
@@ -200,4 +212,53 @@ func TestUnionPayGateway_ChannelTypeMapping(t *testing.T) {
 			assert.Equal(t, tt.wantChannel, got)
 		})
 	}
+}
+
+// TestUnionPayGateway_VerifyNotification_RealSignature verifies that a
+// notification signed with a real RSA-SHA256 key is accepted, and that a
+// tampered signature is rejected (R019/R125).
+func TestUnionPayGateway_VerifyNotification_RealSignature(t *testing.T) {
+	priv, err := rsa.GenerateKey(rand.Reader, 2048)
+	require.NoError(t, err)
+
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "unionpay-test-verify"},
+		NotBefore:    time.Now().Add(-time.Hour),
+		NotAfter:     time.Now().Add(24 * time.Hour),
+	}
+	derBytes, err := x509.CreateCertificate(rand.Reader, template, template, &priv.PublicKey, priv)
+	require.NoError(t, err)
+
+	certPath := filepath.Join(t.TempDir(), "unionpay_verify_test.cer")
+	require.NoError(t, os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: derBytes}), 0o600))
+
+	gw := NewUnionPayGateway(config.UnionPayConfig{
+		MerID:          "770000000000001",
+		SignCertPath:   "unused-in-tests.pfx",
+		VerifyCertPath: certPath,
+		BackNotifyURL:  "http://localhost:8080/api/v2/payments/notify/unionpay",
+	}, nil)
+
+	params := map[string]string{
+		"orderId":  "PAY-20260701-0001",
+		"txnAmt":   "50000",
+		"respCode": "00",
+		"txnTime":  "20260701120000",
+	}
+	content := BuildUnionPaySignContent(params)
+	hashed := sha256.Sum256([]byte(content))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, priv, crypto.SHA256, hashed[:])
+	require.NoError(t, err)
+	params["signature"] = base64.StdEncoding.EncodeToString(sig)
+
+	require.True(t, gw.VerifyNotification(params), "valid RSA-SHA256 signature should be accepted")
+
+	// Tampered amount must fail.
+	params["txnAmt"] = "50001"
+	require.False(t, gw.VerifyNotification(params), "tampered payload should be rejected")
+
+	// Missing signature must fail.
+	delete(params, "signature")
+	require.False(t, gw.VerifyNotification(params), "missing signature should be rejected")
 }

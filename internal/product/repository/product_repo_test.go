@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"os"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -20,9 +21,17 @@ import (
 var productSeedCounter int64
 
 func setupProductTestDB(t *testing.T) *gorm.DB {
-	dsn := fmt.Sprintf("file:mem-%d?mode=memory&cache=shared", time.Now().UnixNano())
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	// Use a unique on-disk temp DB per test and aggressively clean it up to avoid data leaking between runs.
+	dbPath := fmt.Sprintf("%s%cproduct_test_%s_%d.db", os.TempDir(), os.PathSeparator, t.Name(), atomic.AddInt64(&productSeedCounter, 1))
+	_ = os.Remove(dbPath)
+	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
 	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = sqlDB.Close()
+		_ = os.Remove(dbPath)
+	})
 	require.NoError(t, createProductSchema(db))
 	return db
 }
@@ -31,12 +40,43 @@ func createProductSchema(db *gorm.DB) error {
 	schema := `
 CREATE TABLE IF NOT EXISTS category (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	tenant_id INTEGER NOT NULL DEFAULT 0,
 	code TEXT NOT NULL DEFAULT '',
 	name TEXT NOT NULL,
 	parent_id INTEGER,
 	icon_url TEXT,
 	sort_order INTEGER NOT NULL DEFAULT 0,
 	status TEXT NOT NULL DEFAULT 'active',
+	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS destination (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	tenant_id INTEGER NOT NULL DEFAULT 0,
+	name TEXT NOT NULL,
+	province TEXT,
+	city TEXT,
+	cover_image TEXT,
+	description TEXT,
+	sort_order INTEGER NOT NULL DEFAULT 0,
+	status TEXT NOT NULL DEFAULT 'active',
+	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+	updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
+);
+CREATE TABLE IF NOT EXISTS product_review (
+	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	tenant_id INTEGER NOT NULL DEFAULT 0,
+	product_id INTEGER NOT NULL,
+	user_id INTEGER NOT NULL,
+	order_id INTEGER NOT NULL UNIQUE,
+	rating INTEGER NOT NULL,
+	service_rating INTEGER,
+	itinerary_rating INTEGER,
+	accommodation_rating INTEGER,
+	transport_rating INTEGER,
+	guide_rating INTEGER,
+	content TEXT,
+	images TEXT,
+	is_anonymous INTEGER NOT NULL DEFAULT 0,
 	created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 CREATE TABLE IF NOT EXISTS product (
@@ -117,8 +157,12 @@ CREATE TABLE IF NOT EXISTS country (
 	return db.Exec(schema).Error
 }
 
-func seedCategory(t *testing.T, db *gorm.DB) *model.Category {
-	cat := &model.Category{Name: "国内游", CreatedAt: time.Now()}
+func seedCategory(t *testing.T, db *gorm.DB, tenantID ...int64) *model.Category {
+	tid := int64(1)
+	if len(tenantID) > 0 {
+		tid = tenantID[0]
+	}
+	cat := &model.Category{TenantID: tid, Name: "国内游", CreatedAt: time.Now()}
 	require.NoError(t, db.Create(cat).Error)
 	return cat
 }

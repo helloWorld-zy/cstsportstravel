@@ -46,7 +46,7 @@ func (h *OutboundHandler) ListOutboundProducts(c *gin.Context) {
 // GetContinentTree handles GET /api/v2/products/outbound/continents.
 // Returns continent→country hierarchy for filter UI.
 func (h *OutboundHandler) GetContinentTree(c *gin.Context) {
-	tree, err := h.outboundSvc.GetContinentTree()
+	tree, err := h.outboundSvc.GetContinentTree(middleware.GetTenantID(c))
 	if err != nil {
 		h.logger.Error("failed to get continent tree", zap.Error(err))
 		response.ServerError(c, "failed to get continent tree")
@@ -84,7 +84,7 @@ func (h *OutboundHandler) GetCountryVisaInfo(c *gin.Context) {
 		return
 	}
 
-	pretrip, err := h.outboundSvc.GetPreTripInfo(countryID)
+	pretrip, err := h.outboundSvc.GetPreTripInfo(middleware.GetTenantID(c), countryID)
 	if err != nil {
 		h.logger.Error("failed to get country visa info", zap.Int64("country_id", countryID), zap.Error(err))
 		response.NotFound(c, "country not found")

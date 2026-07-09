@@ -2,9 +2,7 @@
 package handler
 
 import (
-	"crypto/rand"
 	"encoding/base64"
-	"encoding/hex"
 	"fmt"
 	"net/http"
 	"strings"
@@ -418,7 +416,9 @@ func (h *AdminAuthHandler) ChangePassword(c *gin.Context) {
 	}
 
 	// Hash new password and update
-	newHash := hashPasswordForHandler(req.NewPassword)
+	// N009: use the canonical HashPassword (base64-encoded Argon2id) instead of
+		// the local hex-encoded helper so the new hash matches the verifier.
+		newHash := service.HashPassword(req.NewPassword)
 	now := time.Now()
 	user.PasswordHash = newHash
 	user.MustChangePassword = false
@@ -434,17 +434,6 @@ func (h *AdminAuthHandler) ChangePassword(c *gin.Context) {
 
 	h.logger.Info("admin password changed", zap.Int64("user_id", userID))
 	response.OKMessage(c, "password changed successfully")
-}
-
-// hashPasswordForHandler hashes a password using Argon2id.
-func hashPasswordForHandler(password string) string {
-	salt := make([]byte, 16)
-	if _, err := rand.Read(salt); err != nil {
-		panic(fmt.Sprintf("generate salt: %v", err))
-	}
-	hash := argon2.IDKey([]byte(password), salt, 3, 64*1024, 4, 32)
-	return fmt.Sprintf("$argon2id$v=19$m=65536,t=3,p=4$%s$%s",
-		hex.EncodeToString(salt), hex.EncodeToString(hash))
 }
 
 // subtleCompare performs a constant-time comparison of two byte slices.

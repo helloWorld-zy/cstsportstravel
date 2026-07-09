@@ -10,6 +10,7 @@ import (
 	"go.uber.org/zap"
 	"gorm.io/gorm"
 
+	adminmodel "github.com/travel-booking/server/internal/admin/model"
 	adminrepo "github.com/travel-booking/server/internal/admin/repository"
 	productmodel "github.com/travel-booking/server/internal/product/model"
 	productservice "github.com/travel-booking/server/internal/product/service"
@@ -33,14 +34,16 @@ var keyReviewFields = []string{
 type AdminProductService struct {
 	productRepo *adminrepo.AdminProductRepository
 	syncSvc     *productservice.SearchSyncService
+	auditSvc    *AuditLogService
 	logger      *zap.Logger
 }
 
 // NewAdminProductService creates a new AdminProductService.
-func NewAdminProductService(productRepo *adminrepo.AdminProductRepository, syncSvc *productservice.SearchSyncService, logger *zap.Logger) *AdminProductService {
+func NewAdminProductService(productRepo *adminrepo.AdminProductRepository, syncSvc *productservice.SearchSyncService, auditSvc *AuditLogService, logger *zap.Logger) *AdminProductService {
 	return &AdminProductService{
 		productRepo: productRepo,
 		syncSvc:     syncSvc,
+		auditSvc:    auditSvc,
 		logger:      logger,
 	}
 }
@@ -151,11 +154,16 @@ type AdminListProductsRequest struct {
 
 // --- Service Methods ---
 
-// CreateProduct creates a new product in draft status.
-func (s *AdminProductService) CreateProduct(supplierID *int64, req CreateProductRequest) (*AdminProductResponse, error) {
+// CreateProduct creates a new product in draft status for a tenant.
+func (s *AdminProductService) CreateProduct(tenantID int64, supplierID *int64, req CreateProductRequest) (*AdminProductResponse, error) {
 	// Validate required fields
 	if req.ProductName == "" || req.CategoryID == 0 || req.OriginCity == "" || len(req.DestinationCities) == 0 || req.Days < 1 {
 		return nil, ErrMissingRequiredFields
+	}
+
+	// R009: default to tenant 1 only when no tenant context provided.
+	if tenantID <= 0 {
+		tenantID = 1
 	}
 
 	// Generate product number using business category code when available (R120).
@@ -195,6 +203,7 @@ func (s *AdminProductService) CreateProduct(supplierID *int64, req CreateProduct
 	}
 
 	product := &productmodel.Product{
+		TenantID:          tenantID,
 		ProductNo:         productNo,
 		ProductName:       req.ProductName,
 		CategoryID:        req.CategoryID,
@@ -460,6 +469,13 @@ func (s *AdminProductService) SuspendProduct(id, operatorID int64, reason string
 		zap.Int64("product_id", id),
 		zap.String("reason", reason),
 	)
+
+	if s.auditSvc != nil {
+		s.auditSvc.Log(nil, operatorID, adminmodel.OperatorTypeAdmin, "product_suspended", "product", &id, map[string]interface{}{
+			"reason":      reason,
+			"prev_status": productmodel.ProductStatusApproved,
+		})
+	}
 
 	product.Status = productmodel.ProductStatusSuspended
 	return s.toAdminProductResponse(product), nil

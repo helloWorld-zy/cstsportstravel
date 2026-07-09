@@ -52,44 +52,64 @@ func (r *OrderRepository) Create(order *ordermodel.MainOrder, travellers []order
 	return r.CreateWithSubOrders(order, travellers, statusLog, nil)
 }
 
+// CreateWithTx creates a new order with travellers and initial status log using the
+// provided transaction. This lets callers include additional writes (e.g. audit logs)
+// in the same transaction.
+func (r *OrderRepository) CreateWithTx(tx *gorm.DB, order *ordermodel.MainOrder, travellers []ordermodel.OrderTraveller, statusLog *ordermodel.OrderStatusLog) error {
+	return r.createInTx(tx, order, travellers, statusLog, nil)
+}
+
 // CreateWithSubOrders creates a new order with travellers, status log and sub-orders in a transaction.
+// R038/R039: the transaction is scoped to order.TenantID via SET LOCAL app.current_tenant so
+// RLS policies see the correct tenant for every INSERT (required for cruise orders that set
+// cruise_sailing_id without a surrounding HTTP request tenant context).
 func (r *OrderRepository) CreateWithSubOrders(order *ordermodel.MainOrder, travellers []ordermodel.OrderTraveller, statusLog *ordermodel.OrderStatusLog, subOrders []ordermodel.SubOrder) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
-		// Create the order
-		if err := tx.Create(order).Error; err != nil {
-			return fmt.Errorf("create order: %w", err)
-		}
-
-		// Create travellers with order_id set
-		for i := range travellers {
-			travellers[i].OrderID = order.ID
-		}
-		if len(travellers) > 0 {
-			if err := tx.Create(&travellers).Error; err != nil {
-				return fmt.Errorf("create travellers: %w", err)
-			}
-		}
-
-		// Create initial status log
-		if statusLog != nil {
-			statusLog.OrderID = order.ID
-			if err := tx.Create(statusLog).Error; err != nil {
-				return fmt.Errorf("create status log: %w", err)
-			}
-		}
-
-		// Create sub-orders with main_order_id set
-		for i := range subOrders {
-			subOrders[i].MainOrderID = order.ID
-		}
-		if len(subOrders) > 0 {
-			if err := tx.Create(&subOrders).Error; err != nil {
-				return fmt.Errorf("create sub-orders: %w", err)
-			}
-		}
-
-		return nil
+		return r.createInTx(tx, order, travellers, statusLog, subOrders)
 	})
+}
+
+func (r *OrderRepository) createInTx(tx *gorm.DB, order *ordermodel.MainOrder, travellers []ordermodel.OrderTraveller, statusLog *ordermodel.OrderStatusLog, subOrders []ordermodel.SubOrder) error {
+	// N002-style tenant session: must be set before any INSERT so PostgreSQL RLS
+	// policies enforce the right tenant. SQLite tests bypass this safely.
+	if err := sharedmw.SetTenantOnTx(tx, order.TenantID); err != nil {
+		return fmt.Errorf("set tenant on order transaction: %w", err)
+	}
+
+	// Create the order
+	if err := tx.Create(order).Error; err != nil {
+		return fmt.Errorf("create order: %w", err)
+	}
+
+	// Create travellers with order_id set
+	for i := range travellers {
+		travellers[i].OrderID = order.ID
+	}
+	if len(travellers) > 0 {
+		if err := tx.Create(&travellers).Error; err != nil {
+			return fmt.Errorf("create travellers: %w", err)
+		}
+	}
+
+	// Create initial status log
+	if statusLog != nil {
+		statusLog.OrderID = order.ID
+		if err := tx.Create(statusLog).Error; err != nil {
+			return fmt.Errorf("create status log: %w", err)
+		}
+	}
+
+	// Create sub-orders with main_order_id set
+	for i := range subOrders {
+		subOrders[i].MainOrderID = order.ID
+	}
+	if len(subOrders) > 0 {
+		if err := tx.Create(&subOrders).Error; err != nil {
+			return fmt.Errorf("create sub-orders: %w", err)
+		}
+	}
+
+	return nil
 }
 
 // FindByID returns an order with all relations preloaded, scoped to a tenant.

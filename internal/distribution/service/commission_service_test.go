@@ -51,9 +51,9 @@ CREATE TABLE distributor (
     grade_valid_until DATETIME,
     frozen_reason TEXT,
     frozen_until DATETIME,
-    total_commission REAL NOT NULL DEFAULT 0,
-    withdrawable_amount REAL NOT NULL DEFAULT 0,
-    frozen_amount REAL NOT NULL DEFAULT 0,
+    total_commission INTEGER NOT NULL DEFAULT 0,
+    withdrawable_amount INTEGER NOT NULL DEFAULT 0,
+    frozen_amount INTEGER NOT NULL DEFAULT 0,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -387,9 +387,9 @@ func TestCommissionService_SaveCommission(t *testing.T) {
 
 	dist1Updated, err := distRepo.FindByID(1, dist1.ID)
 	require.NoError(t, err)
-	assert.InDelta(t, 5.0, dist1Updated.TotalCommission, 0.001)
+	assert.Equal(t, int64(500), dist1Updated.TotalCommission)
 
 	dist2Updated, err := distRepo.FindByID(1, dist2.ID)
 	require.NoError(t, err)
-	assert.InDelta(t, 3.0, dist2Updated.TotalCommission, 0.001)
+	assert.Equal(t, int64(300), dist2Updated.TotalCommission)
 }

@@ -5,6 +5,7 @@ import (
 	"github.com/gin-gonic/gin"
 	"go.uber.org/zap"
 
+	"github.com/travel-booking/server/internal/common/middleware"
 	"github.com/travel-booking/server/internal/common/response"
 	"github.com/travel-booking/server/internal/product/service"
 )
@@ -32,7 +33,8 @@ func (h *PreTripHandler) GetPreTripInfo(c *gin.Context) {
 		return
 	}
 
-	info, err := h.outboundSvc.GetPreTripInfo(countryID)
+	tenantID := middleware.GetTenantID(c)
+	info, err := h.outboundSvc.GetPreTripInfo(tenantID, countryID)
 	if err != nil {
 		h.logger.Error("failed to get pretrip info", zap.Int64("country_id", countryID), zap.Error(err))
 		response.NotFound(c, "country not found")

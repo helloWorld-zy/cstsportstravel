@@ -76,7 +76,7 @@ func (h *RBACHandler) CreateUser(c *gin.Context) {
 		return
 	}
 
-	result, err := h.rbacSvc.CreateUser(input)
+	result, err := h.rbacSvc.CreateUser(middleware.GetUserID(c), input)
 	if err != nil {
 		h.logger.Error("create user failed", zap.Error(err))
 		response.BusinessError(c, response.CodeConflict, err.Error())
@@ -184,7 +184,7 @@ func (h *RBACHandler) CreateRole(c *gin.Context) {
 		return
 	}
 
-	role, err := h.rbacSvc.CreateRole(input)
+	role, err := h.rbacSvc.CreateRole(middleware.GetUserID(c), input)
 	if err != nil {
 		h.logger.Error("create role failed", zap.Error(err))
 		response.BusinessError(c, response.CodeConflict, err.Error())
@@ -235,7 +235,7 @@ func (h *RBACHandler) DeleteRole(c *gin.Context) {
 		return
 	}
 
-	if err := h.rbacSvc.DeleteRole(id); err != nil {
+	if err := h.rbacSvc.DeleteRole(middleware.GetUserID(c), id); err != nil {
 		h.logger.Error("delete role failed", zap.Error(err))
 		response.BusinessError(c, response.CodeBadRequest, err.Error())
 		return

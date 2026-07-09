@@ -14,7 +14,7 @@ import (
 
 // BannerFinder is the minimal interface needed for homepage banners.
 type BannerFinder interface {
-	FindActiveHomepageBanners(position string) ([]HomepageBanner, error)
+	FindActiveHomepageBanners(tenantID int64, position string) ([]HomepageBanner, error)
 }
 
 // HomepageBanner is a product-domain banner representation.
@@ -28,12 +28,12 @@ type HomepageBanner struct {
 
 // CategoryRepository is the minimal interface needed for homepage categories.
 type CategoryRepository interface {
-	FindAll() ([]model.Category, error)
+	FindAll(tenantID int64) ([]model.Category, error)
 }
 
 // DestinationRepository is the minimal interface needed for homepage destinations.
 type DestinationRepository interface {
-	FindPopularWithStats(limit int) ([]repository.DestinationWithStats, error)
+	FindPopularWithStats(tenantID int64, limit int) ([]repository.DestinationWithStats, error)
 }
 
 // HomepageHandler handles HTTP requests for homepage data.
@@ -101,9 +101,10 @@ type PopularDestResponse struct {
 
 // GetHomepageData handles GET /api/v1/homepage.
 func (h *HomepageHandler) GetHomepageData(c *gin.Context) {
-	banners := h.getHomeBanners()
+	tenantID := middleware.GetTenantID(c)
+	banners := h.getHomeBanners(tenantID)
 
-	categories, err := h.categoryRepo.FindAll()
+	categories, err := h.categoryRepo.FindAll(tenantID)
 	if err != nil {
 		h.logger.Error("failed to get categories", zap.Error(err))
 		categories = []model.Category{}
@@ -118,10 +119,9 @@ func (h *HomepageHandler) GetHomepageData(c *gin.Context) {
 		}
 	}
 
-	popular := h.getPopularDestinations()
+	popular := h.getPopularDestinations(tenantID)
 
 	ctx := c.Request.Context()
-	tenantID := middleware.GetTenantID(c)
 	products, err := h.productRepo.FindRecommended(ctx, tenantID, 10)
 	if err != nil {
 		h.logger.Error("failed to get recommended products", zap.Error(err))
@@ -153,9 +153,9 @@ func (h *HomepageHandler) GetHomepageData(c *gin.Context) {
 	})
 }
 
-// getHomeBanners fetches active banners, falling back to static defaults.
-func (h *HomepageHandler) getHomeBanners() []Banner {
-	dbBanners, err := h.bannerRepo.FindActiveHomepageBanners("home_top")
+// getHomeBanners fetches active banners for the tenant, falling back to static defaults.
+func (h *HomepageHandler) getHomeBanners(tenantID int64) []Banner {
+	dbBanners, err := h.bannerRepo.FindActiveHomepageBanners(tenantID, "home_top")
 	if err != nil {
 		h.logger.Warn("failed to fetch banners from DB, using defaults", zap.Error(err))
 		h.recordFallback("banner")
@@ -179,9 +179,9 @@ func (h *HomepageHandler) getHomeBanners() []Banner {
 	return banners
 }
 
-// getPopularDestinations fetches popular destinations, falling back to static defaults.
-func (h *HomepageHandler) getPopularDestinations() []PopularDestResponse {
-	dbDests, err := h.destRepo.FindPopularWithStats(10)
+// getPopularDestinations fetches popular destinations for a tenant, falling back to static defaults.
+func (h *HomepageHandler) getPopularDestinations(tenantID int64) []PopularDestResponse {
+	dbDests, err := h.destRepo.FindPopularWithStats(tenantID, 10)
 	if err != nil {
 		h.logger.Warn("failed to fetch destinations from DB, using defaults", zap.Error(err))
 		h.recordFallback("destination")

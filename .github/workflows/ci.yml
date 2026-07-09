@@ -2,7 +2,7 @@
 # Travel Booking OTA Platform
 #
 # Triggers on push/PR to main branch.
-# Jobs: lint → test → build → artifact upload
+# Jobs: lint → test → build → smoke → artifact upload
 # Go binary built with CGO_ENABLED=0 for static linking (Constitution constraint).
 
 name: CI/CD
@@ -26,7 +26,7 @@ jobs:
   # ──────────────────────────────────────────────
   lint:
     name: Lint
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -53,7 +53,7 @@ jobs:
         uses: golangci/golangci-lint-action@v6
         with:
           version: latest
-          args: --timeout=5m
+          args: --timeout=5m --config=.golangci.yml
 
       - name: Set up Node.js (for web frontend lint)
         uses: actions/setup-node@v4
@@ -77,7 +77,7 @@ jobs:
   # ──────────────────────────────────────────────
   test:
     name: Test
-    runs-on: windows-latest
+    runs-on: ubuntu-latest
     needs: lint
     services:
       postgres:
@@ -103,6 +103,17 @@ jobs:
           --health-timeout=5s
           --health-retries=5
 
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/travel_booking_test?sslmode=disable
+      TRAVEL_DB_HOST: localhost
+      TRAVEL_DB_PORT: "5432"
+      TRAVEL_DB_USER: postgres
+      TRAVEL_DB_PASSWORD: postgres
+      TRAVEL_DB_NAME: travel_booking_test
+      TRAVEL_DB_SSLMODE: disable
+      TRAVEL_REDIS_ADDR: localhost:6379
+      TRAVEL_SERVER_MODE: test
+
     steps:
       - name: Checkout code
         uses: actions/checkout@v4
@@ -125,24 +136,18 @@ jobs:
       - name: Download Go dependencies
         run: go mod download
 
+      - name: Check migration version uniqueness
+        run: bash scripts/check_migration_versions.sh
+
       - name: Run database migrations
-        env:
-          DATABASE_URL: postgres://postgres:postgres@localhost:5432/travel_booking_test?sslmode=disable
         run: |
           go install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate@latest
-          migrate -path migrations -database "$env:DATABASE_URL" up
-        shell: pwsh
+          migrate -path migrations -database "$DATABASE_URL" up
+
+      - name: Check GORM model vs migration consistency
+        run: go run scripts/check_gorm_migration_consistency.go -db "$DATABASE_URL"
 
       - name: Run unit tests
-        env:
-          TRAVEL_DB_HOST: localhost
-          TRAVEL_DB_PORT: "5432"
-          TRAVEL_DB_USER: postgres
-          TRAVEL_DB_PASSWORD: postgres
-          TRAVEL_DB_NAME: travel_booking_test
-          TRAVEL_DB_SSLMODE: disable
-          TRAVEL_REDIS_ADDR: localhost:6379
-          TRAVEL_SERVER_MODE: test
         run: go test -v -race -coverprofile=coverage.out -covermode=atomic ./...
 
       - name: Upload coverage report
@@ -165,6 +170,9 @@ jobs:
           - goos: windows
             goarch: amd64
             suffix: ".exe"
+          - goos: linux
+            goarch: amd64
+            suffix: ""
 
     steps:
       - name: Checkout code
@@ -194,7 +202,7 @@ jobs:
           GOOS: ${{ matrix.goos }}
           GOARCH: ${{ matrix.goarch }}
         run: |
-          go build -ldflags="-s -w" -trimpath -o build/travel-api${{ matrix.suffix }} ./cmd/server
+          go build -ldflags="-s -w" -trimpath -o build/travel-api-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.suffix }} ./cmd/server
         shell: bash
 
       - name: Set up Node.js
@@ -214,14 +222,22 @@ jobs:
           npm ci
           npm run build
 
+      - name: Upload raw binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: travel-api-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: build/travel-api-${{ matrix.goos }}-${{ matrix.goarch }}${{ matrix.suffix }}
+          retention-days: 7
+
       - name: Prepare deployment artifact
+        if: matrix.goos == 'windows'
         shell: pwsh
         run: |
           $artifactDir = "build/artifact"
           New-Item -ItemType Directory -Force -Path $artifactDir
 
           # Binary
-          Copy-Item "build/travel-api${{ matrix.suffix }}" $artifactDir
+          Copy-Item "build/travel-api-windows-amd64.exe" "$artifactDir/travel-api.exe"
 
           # Config
           Copy-Item -Recurse "configs" "$artifactDir/configs"
@@ -244,11 +260,108 @@ jobs:
           Copy-Item -Recurse "admin-web/dist" "$artifactDir/admin-dist" -ErrorAction SilentlyContinue
 
       - name: Upload deployment artifact
+        if: matrix.goos == 'windows'
         uses: actions/upload-artifact@v4
         with:
-          name: travel-api-${{ matrix.goos }}-${{ matrix.goarch }}
+          name: travel-api-windows-amd64
           path: build/artifact
           retention-days: 30
+
+  # ──────────────────────────────────────────────
+  # Smoke — zero-to-running black-box verification
+  # ──────────────────────────────────────────────
+  smoke:
+    name: Smoke Test
+    runs-on: ubuntu-latest
+    needs: build
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: travel_booking_smoke
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd="pg_isready -U postgres"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+      redis:
+        image: redis:7.2
+        ports:
+          - 6379:6379
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=5
+
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/travel_booking_smoke?sslmode=disable
+      APP_DATABASE_URL: postgres://travel_booking_app:ChangeMeInProduction!@localhost:5432/travel_booking_smoke?sslmode=disable
+
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version: ${{ env.GO_VERSION }}
+
+      - name: Download Go dependencies
+        run: go mod download
+
+      - name: Install migrate CLI
+        run: go install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate@latest
+
+      - name: Run migrations and create app role
+        run: |
+          migrate -path migrations -database "$DATABASE_URL" up
+          export PATH="/c/Program Files/PostgreSQL/17/bin:$PATH"
+          PGPASSWORD=postgres psql -h localhost -p 5432 -U postgres -d travel_booking_smoke -v ON_ERROR_STOP=1 -f deploy/scripts/create_app_role.sql
+
+      - name: Download build artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: travel-api-linux-amd64
+          path: build
+
+      - name: Make binary executable
+        run: chmod +x build/travel-api-linux-amd64
+
+      - name: Start server
+        env:
+          DATABASE_PASSWORD: ChangeMeInProduction!
+        run: |
+          ./build/travel-api-linux-amd64 -config configs/config.yaml &
+          echo "SERVER_PID=$!" >> "$GITHUB_ENV"
+
+      - name: Wait for server and run smoke probes
+        run: |
+          for i in {1..30}; do
+            curl -fsS http://localhost:8088/health && break
+            sleep 2
+          done
+          curl -fsS http://localhost:8088/ready
+
+          # Register / login via SMS
+          SMS_CODE=$(curl -fsS -X POST http://localhost:8088/api/v1/auth/sms-code \
+            -H 'Content-Type: application/json' \
+            -d '{"phone":"13800000001"}' | jq -r '.data.code')
+          TOKEN=$(curl -fsS -X POST http://localhost:8088/api/v1/auth/login \
+            -H 'Content-Type: application/json' \
+            -d "{\"phone\":\"13800000001\",\"code\":\"$SMS_CODE\"}" | jq -r '.data.access_token')
+
+          # Core endpoints
+          curl -fsS -H "Authorization: Bearer $TOKEN" "http://localhost:8088/api/v1/products?page=1&page_size=20"
+          curl -fsS -H "Authorization: Bearer $TOKEN" http://localhost:8088/api/v1/orders
+
+      - name: Stop server
+        if: always()
+        run: kill "$SERVER_PID" || true
 
   # ──────────────────────────────────────────────
   # Deploy — production deployment (main branch only)
@@ -256,7 +369,7 @@ jobs:
   deploy:
     name: Deploy
     runs-on: windows-latest
-    needs: build
+    needs: [build, smoke]
     if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     environment: production
     steps:

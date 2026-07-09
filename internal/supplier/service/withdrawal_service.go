@@ -50,13 +50,8 @@ func (s *WithdrawalService) ApplyWithdrawal(ctx context.Context, tenantID, suppl
 		return nil, fmt.Errorf("invalid withdrawal amount")
 	}
 
-	withdrawalNo, err := s.withdrawalRepo.GenerateWithdrawalNo()
-	if err != nil {
-		return nil, fmt.Errorf("generate withdrawal number: %w", err)
-	}
-
 	var withdrawal *model.SupplierWithdrawal
-	err = s.db.Transaction(func(tx *gorm.DB) error {
+	err := s.db.Transaction(func(tx *gorm.DB) error {
 		balance, err := s.balanceRepo.GetBySupplierIDForUpdate(ctx, tx, tenantID, supplierID)
 		if err != nil {
 			return fmt.Errorf("get balance: %w", err)
@@ -66,6 +61,14 @@ func (s *WithdrawalService) ApplyWithdrawal(ctx context.Context, tenantID, suppl
 				return ErrInsufficientBalance
 			}
 			return fmt.Errorf("deduct balance: %w", err)
+		}
+
+		// Generate the withdrawal number inside the transaction after acquiring the
+		// balance row lock. This serializes number allocation and prevents unique
+		// constraint violations under concurrent withdrawal requests.
+		withdrawalNo, err := s.withdrawalRepo.GenerateWithdrawalNo()
+		if err != nil {
+			return fmt.Errorf("generate withdrawal number: %w", err)
 		}
 
 		now := time.Now()

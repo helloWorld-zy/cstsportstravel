@@ -66,7 +66,7 @@ func (s *CommissionTriggerService) TriggerForOrder(ctx context.Context, tenantID
 	// R093: run anti-fraud checks before commission calculation.
 	var promotionLinkID int64
 	if order.PromotionCode != "" && s.promotionLinkRepo != nil {
-		if link, err := s.promotionLinkRepo.FindByShortLink(order.PromotionCode); err == nil {
+		if link, err := s.promotionLinkRepo.FindByShortLink(order.TenantID, order.PromotionCode); err == nil {
 			promotionLinkID = link.ID
 		}
 	}

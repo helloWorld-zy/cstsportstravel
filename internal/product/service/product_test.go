@@ -24,6 +24,7 @@ func setupProductServiceTestDB(t *testing.T) *gorm.DB {
 	require.NoError(t, db.Exec(`
 CREATE TABLE IF NOT EXISTS category (
 	id INTEGER PRIMARY KEY AUTOINCREMENT,
+	tenant_id INTEGER NOT NULL DEFAULT 0,
 	code TEXT NOT NULL DEFAULT '',
 	name TEXT NOT NULL,
 	parent_id INTEGER,
@@ -94,7 +95,7 @@ CREATE TABLE IF NOT EXISTS departure_date (
 func TestProductService_ListProducts_DepartureDateFilter(t *testing.T) {
 	db := setupProductServiceTestDB(t)
 
-	cat := &model.Category{Name: "国内游", CreatedAt: time.Now()}
+	cat := &model.Category{TenantID: 1, Name: "国内游", CreatedAt: time.Now()}
 	require.NoError(t, db.Create(cat).Error)
 
 	cities, _ := json.Marshal([]string{"北京"})

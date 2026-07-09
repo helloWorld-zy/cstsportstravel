@@ -145,7 +145,7 @@ func (r *CabinInventoryRepository) ReleaseAtomic(ctx context.Context, tenantID, 
 		Where("tenant_id = ? AND sailing_id = ? AND cabin_category_id = ?",
 			tenantID, sailingID, cabinCategoryID).
 		Updates(map[string]interface{}{
-			"reserved_count": gorm.Expr("GREATEST(reserved_count - ?, 0)", count),
+			"reserved_count": gorm.Expr("CASE WHEN reserved_count > ? THEN reserved_count - ? ELSE 0 END", count, count),
 			"updated_at":     time.Now(),
 		})
 

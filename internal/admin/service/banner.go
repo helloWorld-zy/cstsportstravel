@@ -69,14 +69,15 @@ type BannerResponse struct {
 	UpdatedAt time.Time  `json:"updated_at"`
 }
 
-// CreateBanner creates a new banner.
-func (s *BannerService) CreateBanner(createdBy int64, req CreateBannerRequest) (*BannerResponse, error) {
+// CreateBanner creates a new banner for a tenant.
+func (s *BannerService) CreateBanner(tenantID, createdBy int64, req CreateBannerRequest) (*BannerResponse, error) {
 	position := req.Position
 	if position == "" {
 		position = model.BannerPositionHomeTop
 	}
 
 	banner := &model.HomepageBanner{
+		TenantID:  tenantID,
 		Title:     req.Title,
 		ImageURL:  req.ImageURL,
 		LinkURL:   req.LinkURL,
@@ -95,9 +96,9 @@ func (s *BannerService) CreateBanner(createdBy int64, req CreateBannerRequest) (
 	return toBannerResponse(banner), nil
 }
 
-// UpdateBanner updates an existing banner.
-func (s *BannerService) UpdateBanner(id int64, req UpdateBannerRequest) (*BannerResponse, error) {
-	banner, err := s.bannerRepo.FindByID(id)
+// UpdateBanner updates an existing banner within a tenant.
+func (s *BannerService) UpdateBanner(tenantID, id int64, req UpdateBannerRequest) (*BannerResponse, error) {
+	banner, err := s.bannerRepo.FindByID(tenantID, id)
 	if err != nil {
 		return nil, ErrBannerNotFound
 	}
@@ -134,27 +135,27 @@ func (s *BannerService) UpdateBanner(id int64, req UpdateBannerRequest) (*Banner
 	return toBannerResponse(banner), nil
 }
 
-// DeleteBanner deletes a banner by ID.
-func (s *BannerService) DeleteBanner(id int64) error {
-	_, err := s.bannerRepo.FindByID(id)
+// DeleteBanner deletes a banner by ID within a tenant.
+func (s *BannerService) DeleteBanner(tenantID, id int64) error {
+	_, err := s.bannerRepo.FindByID(tenantID, id)
 	if err != nil {
 		return ErrBannerNotFound
 	}
-	return s.bannerRepo.Delete(id)
+	return s.bannerRepo.Delete(tenantID, id)
 }
 
-// GetBanner returns a banner by ID.
-func (s *BannerService) GetBanner(id int64) (*BannerResponse, error) {
-	banner, err := s.bannerRepo.FindByID(id)
+// GetBanner returns a banner by ID within a tenant.
+func (s *BannerService) GetBanner(tenantID, id int64) (*BannerResponse, error) {
+	banner, err := s.bannerRepo.FindByID(tenantID, id)
 	if err != nil {
 		return nil, ErrBannerNotFound
 	}
 	return toBannerResponse(banner), nil
 }
 
-// ListBanners returns banners for admin management.
-func (s *BannerService) ListBanners(position, status string) ([]BannerResponse, error) {
-	banners, err := s.bannerRepo.ListBanners(position, status)
+// ListBanners returns banners for admin management within a tenant.
+func (s *BannerService) ListBanners(tenantID int64, position, status string) ([]BannerResponse, error) {
+	banners, err := s.bannerRepo.ListBanners(tenantID, position, status)
 	if err != nil {
 		return nil, err
 	}
@@ -166,9 +167,11 @@ func (s *BannerService) ListBanners(position, status string) ([]BannerResponse, 
 	return results, nil
 }
 
-// FindActiveBanners returns currently active banners for public display.
-func (s *BannerService) FindActiveBanners(position string) ([]BannerResponse, error) {
-	banners, err := s.bannerRepo.FindActiveBanners(position)
+// FindActiveBanners returns currently active banners for public display within a tenant.
+// If tenantID is 0, banners for all tenants are returned for public endpoints that
+// have no tenant context.
+func (s *BannerService) FindActiveBanners(tenantID int64, position string) ([]BannerResponse, error) {
+	banners, err := s.bannerRepo.FindActiveBanners(tenantID, position)
 	if err != nil {
 		return nil, err
 	}

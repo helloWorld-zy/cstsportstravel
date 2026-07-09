@@ -27,6 +27,7 @@ type SLAAlertPayload struct {
 type SLAAlertTask struct {
 	withdrawalRepo  *repository.WithdrawalRepository
 	distributorRepo *repository.DistributorRepository
+	tenantLister    TenantLister
 	lookAhead       time.Duration
 	logger          *zap.Logger
 }
@@ -35,6 +36,7 @@ type SLAAlertTask struct {
 func NewSLAAlertTask(
 	withdrawalRepo *repository.WithdrawalRepository,
 	distributorRepo *repository.DistributorRepository,
+	tenantLister TenantLister,
 	lookAhead time.Duration,
 	logger *zap.Logger,
 ) *SLAAlertTask {
@@ -44,6 +46,7 @@ func NewSLAAlertTask(
 	return &SLAAlertTask{
 		withdrawalRepo:  withdrawalRepo,
 		distributorRepo: distributorRepo,
+		tenantLister:    tenantLister,
 		lookAhead:       lookAhead,
 		logger:          logger,
 	}
@@ -58,37 +61,52 @@ func (t *SLAAlertTask) HandleAsynq(ctx context.Context, task *asynq.Task) error 
 		}
 	}
 
+	tenantIDs := []int64{payload.TenantID}
+	if payload.TenantID == 0 {
+		ids, err := t.tenantLister.ListIDs("")
+		if err != nil {
+			return fmt.Errorf("list tenants for distribution sla alert: %w", err)
+		}
+		tenantIDs = ids
+	}
+
 	before := time.Now().Add(t.lookAhead)
+	totalWithdrawals := 0
+	totalDistributors := 0
 
-	withdrawals, err := t.withdrawalRepo.ListPendingReviewBefore(payload.TenantID, before)
-	if err != nil {
-		return fmt.Errorf("list pending distribution withdrawals: %w", err)
-	}
-	for _, w := range withdrawals {
-		t.logger.Warn("distribution withdrawal review deadline approaching",
-			zap.Int64("tenant_id", w.TenantID),
-			zap.Int64("withdrawal_id", w.ID),
-			zap.String("withdrawal_no", w.WithdrawalNo),
-			zap.Time("review_deadline", *w.ReviewDeadline),
-		)
-	}
+	for _, tenantID := range tenantIDs {
+		withdrawals, err := t.withdrawalRepo.ListPendingReviewBefore(tenantID, before)
+		if err != nil {
+			return fmt.Errorf("list pending distribution withdrawals for tenant %d: %w", tenantID, err)
+		}
+		for _, w := range withdrawals {
+			t.logger.Warn("distribution withdrawal review deadline approaching",
+				zap.Int64("tenant_id", w.TenantID),
+				zap.Int64("withdrawal_id", w.ID),
+				zap.String("withdrawal_no", w.WithdrawalNo),
+				zap.Time("review_deadline", *w.ReviewDeadline),
+			)
+		}
+		totalWithdrawals += len(withdrawals)
 
-	distributors, err := t.distributorRepo.ListPendingAuditBefore(payload.TenantID, before)
-	if err != nil {
-		return fmt.Errorf("list pending distributor audits: %w", err)
-	}
-	for _, d := range distributors {
-		t.logger.Warn("distributor audit deadline approaching",
-			zap.Int64("tenant_id", d.TenantID),
-			zap.Int64("distributor_id", d.ID),
-			zap.String("distributor_no", d.DistributorNo),
-			zap.Time("audit_deadline", *d.AuditDeadline),
-		)
+		distributors, err := t.distributorRepo.ListPendingAuditBefore(tenantID, before)
+		if err != nil {
+			return fmt.Errorf("list pending distributor audits for tenant %d: %w", tenantID, err)
+		}
+		for _, d := range distributors {
+			t.logger.Warn("distributor audit deadline approaching",
+				zap.Int64("tenant_id", d.TenantID),
+				zap.Int64("distributor_id", d.ID),
+				zap.String("distributor_no", d.DistributorNo),
+				zap.Time("audit_deadline", *d.AuditDeadline),
+			)
+		}
+		totalDistributors += len(distributors)
 	}
 
 	t.logger.Info("distribution SLA alert scan completed",
-		zap.Int("withdrawal_count", len(withdrawals)),
-		zap.Int("distributor_count", len(distributors)),
+		zap.Int("withdrawal_count", totalWithdrawals),
+		zap.Int("distributor_count", totalDistributors),
 	)
 	return nil
 }

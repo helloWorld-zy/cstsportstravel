@@ -9,6 +9,7 @@ import (
 // Category represents a product category with tree structure.
 type Category struct {
 	ID        int64      `gorm:"primaryKey;autoIncrement" json:"id"`
+	TenantID  int64      `gorm:"column:tenant_id;not null;index:idx_category_tenant" json:"tenant_id"`
 	Code      string     `gorm:"column:code;size:10;unique;not null;default:''" json:"code"` // R120
 	Name      string     `gorm:"column:name;size:100;not null" json:"name"`
 	ParentID  *int64     `gorm:"column:parent_id;index" json:"parent_id,omitempty"`
@@ -168,6 +169,7 @@ func (RefundRule) TableName() string {
 // ProductReview represents a user review for a product.
 type ProductReview struct {
 	ID                  int64           `gorm:"primaryKey;autoIncrement" json:"id"`
+	TenantID            int64           `gorm:"column:tenant_id;not null;index:idx_product_review_tenant" json:"tenant_id"`
 	ProductID           int64           `gorm:"column:product_id;not null;index" json:"product_id"`
 	UserID              int64           `gorm:"column:user_id;not null" json:"user_id"`
 	OrderID             int64           `gorm:"column:order_id;not null;uniqueIndex" json:"order_id"`
@@ -236,6 +238,7 @@ const (
 // Destination represents a travel destination.
 type Destination struct {
 	ID          int64     `gorm:"primaryKey;autoIncrement" json:"id"`
+	TenantID    int64     `gorm:"column:tenant_id;not null;index:idx_destination_tenant" json:"tenant_id"`
 	Name        string    `gorm:"column:name;size:100;not null" json:"name"`
 	Province    string    `gorm:"column:province;size:50" json:"province,omitempty"`
 	City        string    `gorm:"column:city;size:50" json:"city,omitempty"`

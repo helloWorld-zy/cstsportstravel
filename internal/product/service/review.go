@@ -75,8 +75,8 @@ type ReviewSummaryResponse struct {
 	RatingDistribution           map[string]int64 `json:"rating_distribution"`
 }
 
-// ListReviews returns paginated reviews for a product.
-func (s *ReviewService) ListReviews(productID int64, rating *int, page, pageSize int) (*ReviewListResponse, error) {
+// ListReviews returns paginated reviews for a product in a tenant.
+func (s *ReviewService) ListReviews(tenantID, productID int64, rating *int, page, pageSize int) (*ReviewListResponse, error) {
 	if page < 1 {
 		page = 1
 	}
@@ -84,13 +84,13 @@ func (s *ReviewService) ListReviews(productID int64, rating *int, page, pageSize
 		pageSize = 20
 	}
 
-	reviews, total, err := s.reviewRepo.FindByProductID(productID, rating, page, pageSize)
+	reviews, total, err := s.reviewRepo.FindByProductID(tenantID, productID, rating, page, pageSize)
 	if err != nil {
 		return nil, fmt.Errorf("find reviews: %w", err)
 	}
 
 	// Get summary
-	summaryData, err := s.reviewRepo.GetReviewSummary(productID)
+	summaryData, err := s.reviewRepo.GetReviewSummary(tenantID, productID)
 	if err != nil {
 		s.logger.Warn("failed to get review summary", zap.Int64("product_id", productID), zap.Error(err))
 	}
@@ -167,9 +167,9 @@ type SubmitReviewInput struct {
 	IsAnonymous         bool     `json:"is_anonymous"`
 }
 
-// SubmitReview creates a new product review.
+// SubmitReview creates a new product review in a tenant.
 // Validates: user has a completed order for this product, no duplicate review per order.
-func (s *ReviewService) SubmitReview(userID, productID, orderID int64, input SubmitReviewInput) (*ReviewResponse, error) {
+func (s *ReviewService) SubmitReview(tenantID, userID, productID, orderID int64, input SubmitReviewInput) (*ReviewResponse, error) {
 	// Validate rating
 	if input.Rating < 1 || input.Rating > 5 {
 		return nil, ErrInvalidRating
@@ -186,7 +186,7 @@ func (s *ReviewService) SubmitReview(userID, productID, orderID int64, input Sub
 	}
 
 	// Check if review already exists for this order
-	existing, _ := s.reviewRepo.FindByOrderID(orderID)
+	existing, _ := s.reviewRepo.FindByOrderID(tenantID, orderID)
 	if existing != nil {
 		return nil, ErrReviewAlreadyExists
 	}
@@ -199,7 +199,7 @@ func (s *ReviewService) SubmitReview(userID, productID, orderID int64, input Sub
 			OrderStatus string `gorm:"column:order_status"`
 		}
 		err := s.orderDB.Table("main_order").
-			Where("id = ? AND user_id = ?", orderID, userID).
+			Where("tenant_id = ? AND id = ? AND user_id = ?", tenantID, orderID, userID).
 			First(&order).Error
 		if err != nil {
 			return nil, fmt.Errorf("order not found or access denied")
@@ -221,6 +221,7 @@ func (s *ReviewService) SubmitReview(userID, productID, orderID int64, input Sub
 
 	// Create review
 	review := &model.ProductReview{
+		TenantID:            tenantID,
 		ProductID:           productID,
 		UserID:              userID,
 		OrderID:             orderID,

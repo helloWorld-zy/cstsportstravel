@@ -117,18 +117,19 @@ func (l *redisReminderLocker) AcquireReminderLock(ctx context.Context, reminderI
 	return l.rdb.SetNX(ctx, l.lockKey(reminderID), workerID, l.ttl).Result()
 }
 
+// releaseReminderLockScript atomically deletes the lock key only if it is still
+// owned by the calling worker, closing the compare-then-delete race (R132).
+const releaseReminderLockScript = `
+if redis.call("get", KEYS[1]) == ARGV[1] then
+    return redis.call("del", KEYS[1])
+else
+    return 0
+end
+`
+
 func (l *redisReminderLocker) ReleaseReminderLock(ctx context.Context, reminderID int64, workerID string) error {
 	key := l.lockKey(reminderID)
-	val, err := l.rdb.Get(ctx, key).Result()
-	if err == redis.Nil {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if val == workerID {
-		_, err = l.rdb.Del(ctx, key).Result()
-	}
+	_, err := l.rdb.Eval(ctx, releaseReminderLockScript, []string{key}, workerID).Result()
 	return err
 }
 

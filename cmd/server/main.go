@@ -19,6 +19,9 @@ import (
 	"github.com/travel-booking/server/internal/common/logger"
 	"github.com/travel-booking/server/internal/common/middleware"
 	"github.com/travel-booking/server/internal/common/router"
+	"github.com/travel-booking/server/internal/shared/encryption"
+	tenantrepo "github.com/travel-booking/server/internal/tenant/repository"
+	tenantservice "github.com/travel-booking/server/internal/tenant/service"
 )
 
 func main() {
@@ -69,7 +72,26 @@ func main() {
 	if err != nil {
 		log.Fatal("failed to init JWT manager", zap.Error(err))
 	}
-	log.Info("JWT manager initialized", zap.Bool("token_revocation", true))
+
+	// N016/R059: wire per-tenant JWT keys when encryption is configured.
+	if cfg.Encryption.Key != "" {
+		encryptor, err := encryption.NewEncryptor(cfg.Encryption.Key)
+		if err != nil {
+			log.Fatal("failed to init encryptor for tenant JWT keys", zap.Error(err))
+		}
+		tenantRepo := tenantrepo.NewTenantRepository(db)
+		tenantKeyProvider := tenantservice.NewTenantJWTKeyProvider(tenantRepo, encryptor)
+		jwtManager.SetTenantKeyProvider(tenantKeyProvider)
+		log.Info("JWT manager initialized",
+			zap.Bool("token_revocation", true),
+			zap.Bool("tenant_key_isolation", true),
+		)
+	} else {
+		log.Info("JWT manager initialized",
+			zap.Bool("token_revocation", true),
+			zap.Bool("tenant_key_isolation", false),
+		)
+	}
 
 	// Setup router
 	r := router.New(cfg, db, rdb, jwtManager, log)

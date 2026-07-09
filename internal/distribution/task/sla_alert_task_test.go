@@ -17,6 +17,15 @@ import (
 	"github.com/travel-booking/server/internal/distribution/repository"
 )
 
+// fakeTenantLister is a stub TenantLister for tests.
+type fakeTenantLister struct {
+	ids []int64
+}
+
+func (f fakeTenantLister) ListIDs(status string) ([]int64, error) {
+	return f.ids, nil
+}
+
 func setupDistributionSLATestDB(t *testing.T) *gorm.DB {
 	t.Helper()
 	dsn := fmt.Sprintf("file:mem-dist-sla-%d?mode=memory&cache=shared", time.Now().UnixNano())
@@ -72,9 +81,9 @@ CREATE TABLE distributor (
     grade_valid_until DATETIME,
     frozen_reason TEXT,
     frozen_until DATETIME,
-    total_commission REAL NOT NULL DEFAULT 0,
-    withdrawable_amount REAL NOT NULL DEFAULT 0,
-    frozen_amount REAL NOT NULL DEFAULT 0,
+    total_commission INTEGER NOT NULL DEFAULT 0,
+    withdrawable_amount INTEGER NOT NULL DEFAULT 0,
+    frozen_amount INTEGER NOT NULL DEFAULT 0,
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     updated_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
@@ -101,7 +110,7 @@ func TestSLAAlertTask_HandleAsynq(t *testing.T) {
 
 	obs, logs := observer.New(zap.WarnLevel)
 	logger := zap.New(obs)
-	task := NewSLAAlertTask(withdrawalRepo, distributorRepo, 24*time.Hour, logger)
+	task := NewSLAAlertTask(withdrawalRepo, distributorRepo, fakeTenantLister{ids: []int64{1}}, 24*time.Hour, logger)
 
 	err := task.HandleAsynq(context.Background(), asynq.NewTask(TaskTypeSLAAlert, nil))
 	require.NoError(t, err)
@@ -122,7 +131,7 @@ func TestSLAAlertTask_HandleAsynq_NoDeadlines(t *testing.T) {
 
 	obs, logs := observer.New(zap.WarnLevel)
 	logger := zap.New(obs)
-	task := NewSLAAlertTask(withdrawalRepo, distributorRepo, 24*time.Hour, logger)
+	task := NewSLAAlertTask(withdrawalRepo, distributorRepo, fakeTenantLister{ids: []int64{1}}, 24*time.Hour, logger)
 
 	err := task.HandleAsynq(context.Background(), asynq.NewTask(TaskTypeSLAAlert, nil))
 	require.NoError(t, err)

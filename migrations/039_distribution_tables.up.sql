@@ -36,9 +36,9 @@ CREATE TABLE IF NOT EXISTS distributor (
     grade_valid_until   TIMESTAMPTZ,
     frozen_reason       TEXT,
     frozen_until        TIMESTAMPTZ,
-    total_commission    DECIMAL(15,2) NOT NULL DEFAULT 0,
-    withdrawable_amount DECIMAL(15,2) NOT NULL DEFAULT 0,
-    frozen_amount       DECIMAL(15,2) NOT NULL DEFAULT 0,
+    total_commission    BIGINT NOT NULL DEFAULT 0,
+    withdrawable_amount BIGINT NOT NULL DEFAULT 0,
+    frozen_amount       BIGINT NOT NULL DEFAULT 0,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT NOW()
 );
@@ -79,7 +79,7 @@ CREATE TABLE IF NOT EXISTS promotion_link (
     click_pv        BIGINT NOT NULL DEFAULT 0,
     click_uv        BIGINT NOT NULL DEFAULT 0,
     order_count     BIGINT NOT NULL DEFAULT 0,
-    order_amount    DECIMAL(15,2) NOT NULL DEFAULT 0,
+    order_amount    BIGINT NOT NULL DEFAULT 0,
     status          VARCHAR(20) NOT NULL DEFAULT 'active' CHECK (status IN ('active', 'inactive')),
     created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     updated_at      TIMESTAMPTZ NOT NULL DEFAULT NOW()
@@ -124,7 +124,7 @@ CREATE TABLE IF NOT EXISTS withdrawal_record (
     tenant_id           BIGINT NOT NULL,
     withdrawal_no       VARCHAR(32) NOT NULL UNIQUE,
     distributor_id      BIGINT NOT NULL REFERENCES distributor(id),
-    amount              DECIMAL(12,2) NOT NULL,
+    amount              BIGINT NOT NULL,
     bank_name           VARCHAR(100) NOT NULL,
     bank_account_name   VARCHAR(100) NOT NULL,
     bank_account_number VARCHAR(255) NOT NULL,  -- AES-256-GCM encrypted

@@ -86,16 +86,33 @@ func (h *CouponDistributionHandler) ClaimCoupon(c *gin.Context) {
 		return
 	}
 
-	// Check per-user limit
-	userClaimCount, err := h.claimRepo.CountByUserAndCoupon(tenantID, userID, couponID)
-	if err != nil {
-		h.logger.Error("failed to count user claims", zap.Error(err))
-		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Internal server error"})
-		return
-	}
-	if int(userClaimCount) >= coupon.PerUserLimit {
-		c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": domain.ErrUserClaimLimitReached.Error()})
-		return
+	// Atomically check and increment per-user claim count via Redis Lua.
+	var userClaimCount int64
+	if coupon.PerUserLimit > 0 && h.redis != nil {
+		newCount, err := h.atomicIncrUserClaim(tenantID, couponID, userID, int64(coupon.PerUserLimit))
+		if err != nil {
+			h.logger.Error("failed to check user claim limit", zap.Error(err))
+			c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Internal server error"})
+			return
+		}
+		if newCount == -1 {
+			c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": domain.ErrUserClaimLimitReached.Error()})
+			return
+		}
+		userClaimCount = newCount
+	} else if coupon.PerUserLimit > 0 {
+		// Best-effort fallback when Redis is unavailable.
+		count, err := h.claimRepo.CountByUserAndCoupon(tenantID, userID, couponID)
+		if err != nil {
+			h.logger.Error("failed to count user claims", zap.Error(err))
+			c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Internal server error"})
+			return
+		}
+		if int(count) >= coupon.PerUserLimit {
+			c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": domain.ErrUserClaimLimitReached.Error()})
+			return
+		}
+		userClaimCount = count + 1
 	}
 
 	// Atomically check and increment per-device claim count via Redis Lua.
@@ -153,7 +170,12 @@ func (h *CouponDistributionHandler) ClaimCoupon(c *gin.Context) {
 	})
 
 	if err != nil {
-		// Rollback Redis device counter if DB claim failed.
+		// Rollback Redis counters if DB claim failed.
+		if coupon.PerUserLimit > 0 && h.redis != nil && userClaimCount > 0 {
+			if rerr := h.redis.Decr(context.Background(), h.userClaimKey(tenantID, couponID, userID)).Err(); rerr != nil {
+				h.logger.Error("failed to rollback user claim counter", zap.Error(rerr))
+			}
+		}
 		if coupon.PerDeviceLimit != nil && deviceID != "" && h.redis != nil && deviceClaimCount > 0 {
 			if rerr := h.redis.Decr(context.Background(), h.deviceClaimKey(tenantID, couponID, deviceID)).Err(); rerr != nil {
 				h.logger.Error("failed to rollback device claim counter", zap.Error(rerr))
@@ -313,10 +335,38 @@ func (h *CouponDistributionHandler) ListAvailableCoupons(c *gin.Context) {
 	})
 }
 
+// userClaimKey returns the Redis key for per-user coupon claim counting.
+func (h *CouponDistributionHandler) userClaimKey(tenantID, couponID, userID int64) string {
+	return sharedcache.NewTenantCache(h.redis).Key(tenantID, "coupon", fmt.Sprintf("%d:user:%d:claims", couponID, userID))
+}
+
 // deviceClaimKey returns the Redis key for per-device coupon claim counting,
 // using the shared tenant cache key format for tenant isolation.
 func (h *CouponDistributionHandler) deviceClaimKey(tenantID, couponID int64, deviceID string) string {
 	return sharedcache.NewTenantCache(h.redis).Key(tenantID, "coupon", fmt.Sprintf("%d:device:%s:claims", couponID, deviceID))
+}
+
+// atomicIncrUserClaim atomically increments the per-user claim counter and enforces the limit.
+// Returns the new count, or -1 if the limit has been reached. Uses Redis Lua for atomicity.
+func (h *CouponDistributionHandler) atomicIncrUserClaim(tenantID, couponID, userID int64, limit int64) (int64, error) {
+	key := h.userClaimKey(tenantID, couponID, userID)
+	// TTL matches typical coupon validity window (30 days); counter is best-effort.
+	const ttlSeconds = 30 * 24 * 60 * 60
+	script := redis.NewScript(`
+		local key = KEYS[1]
+		local limit = tonumber(ARGV[1])
+		local ttl = tonumber(ARGV[2])
+		local current = tonumber(redis.call('GET', key) or '0')
+		if current >= limit then
+			return -1
+		end
+		local new = redis.call('INCR', key)
+		if new == 1 then
+			redis.call('EXPIRE', key, ttl)
+		end
+		return new
+	`)
+	return script.Run(context.Background(), h.redis, []string{key}, limit, ttlSeconds).Int64()
 }
 
 // atomicIncrDeviceClaim atomically increments the per-device claim counter and enforces the limit.

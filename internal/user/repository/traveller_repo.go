@@ -4,6 +4,7 @@ import (
 	"errors"
 
 	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 
 	"github.com/travel-booking/server/internal/user/model"
 )
@@ -71,14 +72,15 @@ func (r *TravellerRepository) CountByUserID(userID int64) (int, error) {
 // transaction with a pessimistic lock, preventing concurrent inserts from exceeding the limit.
 func (r *TravellerRepository) CreateWithLimit(t *model.FrequentTraveller, max int) error {
 	return r.db.Transaction(func(tx *gorm.DB) error {
-		var count int64
-		if err := tx.Set("gorm:query_option", "FOR UPDATE").
-			Model(&model.FrequentTraveller{}).
+		// Lock the user's existing traveller rows (not an aggregate count) so that
+		// PostgreSQL accepts the FOR UPDATE clause.
+		var locked []model.FrequentTraveller
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).
 			Where("user_id = ?", t.UserID).
-			Count(&count).Error; err != nil {
+			Find(&locked).Error; err != nil {
 			return err
 		}
-		if count >= int64(max) {
+		if len(locked) >= max {
 			return ErrTravellerLimitReached
 		}
 		return tx.Create(t).Error

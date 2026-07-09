@@ -250,6 +250,52 @@ func (h *PaymentHandler) WechatNotify(c *gin.Context) {
 	})
 }
 
+// CreateDepositPayment handles POST /api/v1/payments/deposit.
+func (h *PaymentHandler) CreateDepositPayment(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+	if userID == 0 {
+		response.Unauthorized(c, "authentication required")
+		return
+	}
+
+	var req paymentservice.CreatePaymentRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "invalid request: "+err.Error())
+		return
+	}
+
+	result, err := h.paymentService.CreatePayment(c.Request.Context(), middleware.GetTenantID(c), userID, req)
+	if err != nil {
+		h.handlePaymentError(c, err)
+		return
+	}
+
+	response.OK(c, result)
+}
+
+// CreateBalancePayment handles POST /api/v1/payments/balance.
+func (h *PaymentHandler) CreateBalancePayment(c *gin.Context) {
+	userID := middleware.GetUserID(c)
+	if userID == 0 {
+		response.Unauthorized(c, "authentication required")
+		return
+	}
+
+	var req paymentservice.CreateBalancePaymentRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		response.BadRequest(c, "invalid request: "+err.Error())
+		return
+	}
+
+	result, err := h.paymentService.CreateBalancePayment(c.Request.Context(), middleware.GetTenantID(c), userID, req)
+	if err != nil {
+		h.handlePaymentError(c, err)
+		return
+	}
+
+	response.OK(c, result)
+}
+
 // QueryPayment handles POST /api/v1/payments/:id/query.
 // CHK028: Actively queries the payment channel for transaction status.
 func (h *PaymentHandler) QueryPayment(c *gin.Context) {
@@ -341,6 +387,10 @@ func (h *PaymentHandler) handlePaymentError(c *gin.Context, err error) {
 		response.NotFound(c, "payment not found")
 	case errors.Is(err, paymentservice.ErrOrderNotPayable):
 		response.BadRequest(c, "order is not in pending_pay status")
+	case errors.Is(err, paymentservice.ErrOrderNotInDepositState):
+		response.BadRequest(c, "order is not eligible for deposit payment")
+	case errors.Is(err, paymentservice.ErrOrderNotInBalanceState):
+		response.BadRequest(c, "order is not eligible for balance payment")
 	case errors.Is(err, paymentservice.ErrActivePaymentExists):
 		response.BadRequest(c, "active payment already exists")
 	case errors.Is(err, paymentservice.ErrDuplicateCallback):

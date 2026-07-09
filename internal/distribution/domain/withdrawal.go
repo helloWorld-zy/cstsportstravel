@@ -18,7 +18,7 @@ type WithdrawalRecord struct {
 	TenantID          int64      `gorm:"column:tenant_id;not null;index:idx_withdrawal_status" json:"tenant_id"`
 	WithdrawalNo      string     `gorm:"column:withdrawal_no;size:32;not null;uniqueIndex" json:"withdrawal_no"`
 	DistributorID     int64      `gorm:"column:distributor_id;not null;index:idx_withdrawal_distributor" json:"distributor_id"`
-	Amount            float64    `gorm:"column:amount;type:decimal(12,2);not null" json:"amount"`
+	Amount            int64      `gorm:"column:amount;type:bigint;not null" json:"amount"` // fen
 	BankName          string     `gorm:"column:bank_name;size:100;not null" json:"bank_name"`
 	BankAccountName   string     `gorm:"column:bank_account_name;size:100;not null" json:"bank_account_name"`
 	BankAccountNumber string     `gorm:"column:bank_account_number;size:255;not null" json:"-"` // AES-256-GCM encrypted

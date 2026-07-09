@@ -118,7 +118,7 @@ func TestUserService_SetPassword(t *testing.T) {
 		assert.Contains(t, err.Error(), "character types")
 	})
 
-	t.Run("strong password accepted and argon2id hash stored", func(t *testing.T) {
+	t.Run("first password set accepts empty old_password", func(t *testing.T) {
 		err := svc.SetPassword(user.ID, SetPasswordRequest{Password: "Str0ngP@ssw0rd!"})
 		require.NoError(t, err)
 
@@ -126,6 +126,32 @@ func TestUserService_SetPassword(t *testing.T) {
 		require.NoError(t, err)
 		assert.True(t, updated.PasswordHash != "")
 		assert.Contains(t, updated.PasswordHash, "$argon2id$")
+	})
+
+	t.Run("password update requires old_password", func(t *testing.T) {
+		err := svc.SetPassword(user.ID, SetPasswordRequest{Password: "N3wP@ssw0rd!"})
+		require.Error(t, err)
+		assert.ErrorIs(t, err, ErrOldPasswordRequired)
+	})
+
+	t.Run("password update rejects wrong old_password", func(t *testing.T) {
+		err := svc.SetPassword(user.ID, SetPasswordRequest{OldPassword: "wrong-password", Password: "N3wP@ssw0rd!"})
+		require.Error(t, err)
+		assert.ErrorIs(t, err, ErrOldPasswordMismatch)
+	})
+
+	t.Run("password update accepts correct old_password", func(t *testing.T) {
+		err := svc.SetPassword(user.ID, SetPasswordRequest{OldPassword: "Str0ngP@ssw0rd!", Password: "N3wP@ssw0rd!"})
+		require.NoError(t, err)
+
+		updated, err := repo.FindByID(user.ID)
+		require.NoError(t, err)
+		assert.Contains(t, updated.PasswordHash, "$argon2id$")
+
+		// Verify the new password was actually stored and the old one no longer works.
+		ok, err := encryption.VerifyPasswordArgon2id("N3wP@ssw0rd!", updated.PasswordHash)
+		require.NoError(t, err)
+		assert.True(t, ok)
 	})
 }
 

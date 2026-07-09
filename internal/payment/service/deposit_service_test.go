@@ -31,6 +31,8 @@ CREATE TABLE IF NOT EXISTS main_order (
     user_id INTEGER NOT NULL,
     product_id INTEGER NOT NULL,
     departure_id INTEGER NOT NULL,
+    cruise_sailing_id INTEGER,
+    cruise_cabin_category_id INTEGER,
     order_status TEXT NOT NULL DEFAULT 'pending_pay',
     payment_status TEXT NOT NULL DEFAULT 'unpaid',
     total_amount INTEGER NOT NULL,

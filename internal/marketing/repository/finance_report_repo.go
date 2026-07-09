@@ -3,6 +3,7 @@ package repository
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -10,6 +11,10 @@ import (
 
 	"github.com/travel-booking/server/internal/marketing/domain"
 )
+
+// ErrUnsupportedDimension is returned when a gross-profit cost dimension has no
+// real data source. Callers should fail-closed instead of estimating.
+var ErrUnsupportedDimension = errors.New("unsupported gross profit cost dimension")
 
 // FinanceReportRepository provides finance report data access. It queries the
 // marketing analytics aggregate table and, where necessary, the operational
@@ -265,14 +270,22 @@ func (r *FinanceReportRepository) fallbackCommissionByDimension(ctx context.Cont
 	return result, nil
 }
 
-// GetGrossProfitCostByDimension returns supplier cost grouped by the requested dimension.
-// Only the "supplier" dimension has a real cost source (settlement_statement); other
-// dimensions fall back to a cost estimate in the service layer.
+// GetGrossProfitCostByDimension returns real supplier cost grouped by the requested
+// dimension. For dimensions other than "supplier" we allocate the total settlement
+// cost proportionally by dimension revenue, using analytics_daily_sales. Unsupported
+// dimensions return ErrUnsupportedDimension so the service can fail-closed.
 func (r *FinanceReportRepository) GetGrossProfitCostByDimension(ctx context.Context, tenantID int64, dateFrom, dateTo time.Time, dimension string) (map[string]int64, error) {
-	if dimension != "supplier" {
-		return nil, nil
+	switch dimension {
+	case "supplier":
+		return r.getSupplierCostByDimension(ctx, tenantID, dateFrom, dateTo)
+	case "product_type", "stat_date":
+		return r.getAllocatedCostByDimension(ctx, tenantID, dateFrom, dateTo, dimension)
+	default:
+		return nil, fmt.Errorf("%w: %s", ErrUnsupportedDimension, dimension)
 	}
+}
 
+func (r *FinanceReportRepository) getSupplierCostByDimension(ctx context.Context, tenantID int64, dateFrom, dateTo time.Time) (map[string]int64, error) {
 	type raw struct {
 		SupplierID   *int64
 		SupplierName string
@@ -292,6 +305,56 @@ func (r *FinanceReportRepository) GetGrossProfitCostByDimension(ctx context.Cont
 	result := make(map[string]int64)
 	for _, row := range rows {
 		result[row.SupplierName] += row.CostCents
+	}
+	return result, nil
+}
+
+// getAllocatedCostByDimension allocates the total settlement cost across the
+// requested dimension based on each dimension value's share of paid GMV. This uses
+// real settlement data and dimension-level revenue instead of a hard-coded estimate.
+func (r *FinanceReportRepository) getAllocatedCostByDimension(ctx context.Context, tenantID int64, dateFrom, dateTo time.Time, dimension string) (map[string]int64, error) {
+	type raw struct {
+		Label    string
+		CostCents int64
+	}
+	var rows []raw
+
+	query := `
+WITH total_settlement AS (
+    SELECT COALESCE(SUM(payable_amount), 0) AS total_cost
+    FROM settlement_statement
+    WHERE tenant_id = ? AND period_start >= ? AND period_end <= ?
+),
+total_revenue AS (
+    SELECT COALESCE(SUM(paid_gmv_cents), 0) AS total_rev
+    FROM analytics_daily_sales
+    WHERE tenant_id = ? AND stat_date BETWEEN ? AND ?
+)
+SELECT COALESCE(` + dimension + `, 'unknown') AS label,
+       CASE
+           WHEN total_revenue.total_rev > 0
+           THEN SUM(paid_gmv_cents) * total_settlement.total_cost / total_revenue.total_rev
+           ELSE 0
+       END AS cost_cents
+FROM analytics_daily_sales, total_settlement, total_revenue
+WHERE tenant_id = ?
+  AND stat_date BETWEEN ? AND ?
+  AND (` + dimension + ` IS NOT NULL AND ` + dimension + ` != '')
+GROUP BY ` + dimension + `, total_settlement.total_cost, total_revenue.total_rev
+ORDER BY cost_cents DESC
+`
+	err := r.db.WithContext(ctx).Raw(query,
+		tenantID, dateFrom, dateTo,
+		tenantID, dateFrom, dateTo,
+		tenantID, dateFrom, dateTo,
+	).Scan(&rows).Error
+	if err != nil {
+		return nil, fmt.Errorf("query allocated gross profit cost for %s: %w", dimension, err)
+	}
+
+	result := make(map[string]int64)
+	for _, row := range rows {
+		result[row.Label] += row.CostCents
 	}
 	return result, nil
 }

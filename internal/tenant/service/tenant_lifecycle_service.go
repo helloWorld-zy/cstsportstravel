@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+	"gorm.io/gorm"
 
 	"github.com/travel-booking/server/internal/tenant/model"
 	"github.com/travel-booking/server/internal/tenant/repository"
@@ -13,6 +14,7 @@ import (
 // TenantLifecycleService provides tenant lifecycle management.
 // Handles creation, initialization, status transitions, appeal periods, and freeze periods.
 type TenantLifecycleService struct {
+	db          *gorm.DB
 	tenantRepo  *repository.TenantRepository
 	quotaRepo   *repository.TenantQuotaRepository
 	auditSvc    *AuditLogService
@@ -22,6 +24,7 @@ type TenantLifecycleService struct {
 
 // NewTenantLifecycleService creates a new TenantLifecycleService.
 func NewTenantLifecycleService(
+	db *gorm.DB,
 	tenantRepo *repository.TenantRepository,
 	quotaRepo *repository.TenantQuotaRepository,
 	auditSvc *AuditLogService,
@@ -29,6 +32,7 @@ func NewTenantLifecycleService(
 	logger *zap.Logger,
 ) *TenantLifecycleService {
 	return &TenantLifecycleService{
+		db:         db,
 		tenantRepo: tenantRepo,
 		quotaRepo:  quotaRepo,
 		auditSvc:   auditSvc,
@@ -101,17 +105,22 @@ func (s *TenantLifecycleService) Create(req CreateTenantRequest, operatorID int6
 		DBMode:         model.TenantDBModeShared,
 	}
 
-	if err := s.tenantRepo.Create(tenant); err != nil {
-		return nil, fmt.Errorf("create tenant: %w", err)
+	if err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := s.tenantRepo.CreateWithTx(tx, tenant); err != nil {
+			return fmt.Errorf("create tenant: %w", err)
+		}
+		// Create default quotas
+		if err := s.quotaRepo.CreateDefaultQuotasWithTx(tx, tenant.ID, tenant.PlanType); err != nil {
+			s.logger.Error("failed to create default quotas", zap.Int64("tenant_id", tenant.ID), zap.Error(err))
+		}
+		// Audit log as part of the transaction
+		if err := s.auditSvc.LogWithTx(tx, tenant.ID, model.AuditActionCreate, "tenant", &tenant.ID, nil, tenant, operatorID, nil, nil); err != nil {
+			return fmt.Errorf("audit log: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return nil, err
 	}
-
-	// Create default quotas
-	if err := s.quotaRepo.CreateDefaultQuotas(tenant.ID, tenant.PlanType); err != nil {
-		s.logger.Error("failed to create default quotas", zap.Int64("tenant_id", tenant.ID), zap.Error(err))
-	}
-
-	// Audit log
-	s.auditSvc.Log(tenant.ID, model.AuditActionCreate, "tenant", &tenant.ID, nil, tenant, operatorID, nil, nil)
 
 	// Trigger async initialization (5-minute SLA). Recover from panics to avoid
 	// leaking goroutines, and mark the tenant as failed on any error.
@@ -185,14 +194,20 @@ func (s *TenantLifecycleService) ChangeStatus(tenantID int64, req StatusChangeRe
 	}
 	tenant.Status = targetStatus
 
-	if err := s.tenantRepo.Update(tenant); err != nil {
-		return fmt.Errorf("update tenant status: %w", err)
-	}
-
-	// Audit log
 	reason := req.Reason
-	s.auditSvc.Log(tenantID, model.AuditActionStatusChange, "tenant", &tenant.ID,
-		beforeState, targetStatus, operatorID, nil, &reason)
+	if err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := s.tenantRepo.UpdateWithTx(tx, tenant); err != nil {
+			return fmt.Errorf("update tenant status: %w", err)
+		}
+		// Audit log as part of the transaction
+		if err := s.auditSvc.LogWithTx(tx, tenantID, model.AuditActionStatusChange, "tenant", &tenant.ID,
+			beforeState, targetStatus, operatorID, nil, &reason); err != nil {
+			return fmt.Errorf("audit log: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
 
 	return nil
 }
@@ -249,11 +264,17 @@ func (s *TenantLifecycleService) Update(tenantID int64, updates map[string]inter
 		tenant.ContactEmail = &v
 	}
 
-	if err := s.tenantRepo.Update(tenant); err != nil {
-		return fmt.Errorf("update tenant: %w", err)
+	if err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := s.tenantRepo.UpdateWithTx(tx, tenant); err != nil {
+			return fmt.Errorf("update tenant: %w", err)
+		}
+		if err := s.auditSvc.LogWithTx(tx, tenantID, model.AuditActionUpdate, "tenant", &tenant.ID, beforeState, tenant, operatorID, nil, nil); err != nil {
+			return fmt.Errorf("audit log: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
-
-	s.auditSvc.Log(tenantID, model.AuditActionUpdate, "tenant", &tenant.ID, beforeState, tenant, operatorID, nil, nil)
 	return nil
 }
 
@@ -282,10 +303,16 @@ func (s *TenantLifecycleService) Renew(tenantID int64, effectiveUntil string, pl
 		tenant.Status = model.TenantStatusActive
 	}
 
-	if err := s.tenantRepo.Update(tenant); err != nil {
-		return fmt.Errorf("renew tenant: %w", err)
+	if err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := s.tenantRepo.UpdateWithTx(tx, tenant); err != nil {
+			return fmt.Errorf("renew tenant: %w", err)
+		}
+		if err := s.auditSvc.LogWithTx(tx, tenantID, model.AuditActionUpdate, "tenant", &tenant.ID, beforeState, tenant, operatorID, nil, nil); err != nil {
+			return fmt.Errorf("audit log: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
-
-	s.auditSvc.Log(tenantID, model.AuditActionUpdate, "tenant", &tenant.ID, beforeState, tenant, operatorID, nil, nil)
 	return nil
 }

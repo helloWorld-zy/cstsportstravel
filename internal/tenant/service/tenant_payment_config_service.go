@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"go.uber.org/zap"
+	"gorm.io/gorm"
 
 	"github.com/travel-booking/server/internal/shared/encryption"
 	"github.com/travel-booking/server/internal/tenant/model"
@@ -16,6 +17,7 @@ import (
 // API keys are encrypted using AES-256-GCM before storage.
 // Configuration changes require platform admin review.
 type TenantPaymentConfigService struct {
+	db          *gorm.DB
 	paymentRepo *repository.TenantPaymentConfigRepository
 	auditSvc    *AuditLogService
 	encryptor   *encryption.Encryptor
@@ -24,12 +26,14 @@ type TenantPaymentConfigService struct {
 
 // NewTenantPaymentConfigService creates a new TenantPaymentConfigService.
 func NewTenantPaymentConfigService(
+	db *gorm.DB,
 	paymentRepo *repository.TenantPaymentConfigRepository,
 	auditSvc *AuditLogService,
 	encryptor *encryption.Encryptor,
 	logger *zap.Logger,
 ) *TenantPaymentConfigService {
 	return &TenantPaymentConfigService{
+		db:          db,
 		paymentRepo: paymentRepo,
 		auditSvc:    auditSvc,
 		encryptor:   encryptor,
@@ -138,13 +142,19 @@ func (s *TenantPaymentConfigService) Update(tenantID int64, channel string, req 
 	config.ReviewedBy = nil
 	config.ReviewedAt = nil
 
-	if err := s.paymentRepo.Upsert(config); err != nil {
-		return fmt.Errorf("save payment config: %w", err)
+	if err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := s.paymentRepo.UpsertWithTx(tx, config); err != nil {
+			return fmt.Errorf("save payment config: %w", err)
+		}
+		// Audit log as part of the transaction
+		if err := s.auditSvc.LogWithTx(tx, tenantID, model.AuditActionPaymentUpdate, "tenant_payment_config", &config.ID,
+			beforeState, config, operatorID, nil, nil); err != nil {
+			return fmt.Errorf("audit log: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return err
 	}
-
-	// Audit log
-	s.auditSvc.Log(tenantID, model.AuditActionPaymentUpdate, "tenant_payment_config", &config.ID,
-		beforeState, config, operatorID, nil, nil)
 
 	return nil
 }
@@ -168,14 +178,20 @@ func (s *TenantPaymentConfigService) Review(tenantID int64, channel string, req 
 		config.IsEnabled = true
 	}
 
-	if err := s.paymentRepo.Update(config); err != nil {
-		return fmt.Errorf("update payment config: %w", err)
-	}
-
-	// Audit log
 	reason := req.Comment
-	s.auditSvc.Log(tenantID, model.AuditActionReview, "tenant_payment_config", &config.ID,
-		beforeStatus, req.Action, reviewerID, nil, &reason)
+	if err := s.db.Transaction(func(tx *gorm.DB) error {
+		if err := s.paymentRepo.UpdateWithTx(tx, config); err != nil {
+			return fmt.Errorf("update payment config: %w", err)
+		}
+		// Audit log as part of the transaction
+		if err := s.auditSvc.LogWithTx(tx, tenantID, model.AuditActionReview, "tenant_payment_config", &config.ID,
+			beforeStatus, req.Action, reviewerID, nil, &reason); err != nil {
+			return fmt.Errorf("audit log: %w", err)
+		}
+		return nil
+	}); err != nil {
+		return err
+	}
 
 	return nil
 }

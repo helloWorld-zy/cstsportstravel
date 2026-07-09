@@ -64,6 +64,8 @@ func (r *SettlementRepository) UpdateStatus(tenantID, id int64, targetStatus str
 	return r.db.Save(s).Error
 }
 
+
+
 // ListBySupplier returns settlements for a specific supplier with pagination.
 func (r *SettlementRepository) ListBySupplier(tenantID, supplierID int64, status string, page, pageSize int) ([]model.SettlementStatement, int64, error) {
 	var settlements []model.SettlementStatement
@@ -73,6 +75,29 @@ func (r *SettlementRepository) ListBySupplier(tenantID, supplierID int64, status
 		Where("tenant_id = ? AND supplier_id = ?", tenantID, supplierID)
 	if status != "" && status != "all" {
 		query = query.Where("status = ?", status)
+	}
+
+	if err := query.Count(&total).Error; err != nil {
+		return nil, 0, err
+	}
+
+	offset := (page - 1) * pageSize
+	err := query.Offset(offset).Limit(pageSize).Order("period_start DESC").Find(&settlements).Error
+	return settlements, total, err
+}
+
+// ListByTenant returns settlements within a tenant, optionally filtered by status
+// and supplier, with pagination. If supplierID is 0, all suppliers are included.
+func (r *SettlementRepository) ListByTenant(tenantID int64, status string, supplierID int64, page, pageSize int) ([]model.SettlementStatement, int64, error) {
+	var settlements []model.SettlementStatement
+	var total int64
+
+	query := r.db.Model(&model.SettlementStatement{}).Where("tenant_id = ?", tenantID)
+	if status != "" && status != "all" {
+		query = query.Where("status = ?", status)
+	}
+	if supplierID != 0 {
+		query = query.Where("supplier_id = ?", supplierID)
 	}
 
 	if err := query.Count(&total).Error; err != nil {

@@ -29,10 +29,11 @@ func NewAdminBannerHandler(bannerSvc *service.BannerService, logger *zap.Logger)
 
 // ListBanners handles GET /api/v1/admin/banners.
 func (h *AdminBannerHandler) ListBanners(c *gin.Context) {
+	tenantID := middleware.GetTenantID(c)
 	position := c.Query("position")
 	status := c.Query("status")
 
-	banners, err := h.bannerSvc.ListBanners(position, status)
+	banners, err := h.bannerSvc.ListBanners(tenantID, position, status)
 	if err != nil {
 		h.logger.Error("failed to list banners", zap.Error(err))
 		response.ServerError(c, "failed to list banners")
@@ -44,13 +45,14 @@ func (h *AdminBannerHandler) ListBanners(c *gin.Context) {
 
 // GetBanner handles GET /api/v1/admin/banners/:id.
 func (h *AdminBannerHandler) GetBanner(c *gin.Context) {
+	tenantID := middleware.GetTenantID(c)
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
 		response.BadRequest(c, "invalid banner id")
 		return
 	}
 
-	banner, err := h.bannerSvc.GetBanner(id)
+	banner, err := h.bannerSvc.GetBanner(tenantID, id)
 	if err != nil {
 		if errors.Is(err, service.ErrBannerNotFound) {
 			response.NotFound(c, "banner not found")
@@ -66,6 +68,7 @@ func (h *AdminBannerHandler) GetBanner(c *gin.Context) {
 
 // CreateBanner handles POST /api/v1/admin/banners.
 func (h *AdminBannerHandler) CreateBanner(c *gin.Context) {
+	tenantID := middleware.GetTenantID(c)
 	var req service.CreateBannerRequest
 	if err := c.ShouldBindJSON(&req); err != nil {
 		response.BadRequest(c, "invalid request: "+err.Error())
@@ -74,7 +77,7 @@ func (h *AdminBannerHandler) CreateBanner(c *gin.Context) {
 
 	operatorID := middleware.GetUserID(c)
 
-	banner, err := h.bannerSvc.CreateBanner(operatorID, req)
+	banner, err := h.bannerSvc.CreateBanner(tenantID, operatorID, req)
 	if err != nil {
 		h.logger.Error("failed to create banner", zap.Error(err))
 		response.ServerError(c, "failed to create banner")
@@ -86,6 +89,7 @@ func (h *AdminBannerHandler) CreateBanner(c *gin.Context) {
 
 // UpdateBanner handles PUT /api/v1/admin/banners/:id.
 func (h *AdminBannerHandler) UpdateBanner(c *gin.Context) {
+	tenantID := middleware.GetTenantID(c)
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
 		response.BadRequest(c, "invalid banner id")
@@ -98,7 +102,7 @@ func (h *AdminBannerHandler) UpdateBanner(c *gin.Context) {
 		return
 	}
 
-	banner, err := h.bannerSvc.UpdateBanner(id, req)
+	banner, err := h.bannerSvc.UpdateBanner(tenantID, id, req)
 	if err != nil {
 		if errors.Is(err, service.ErrBannerNotFound) {
 			response.NotFound(c, "banner not found")
@@ -114,13 +118,14 @@ func (h *AdminBannerHandler) UpdateBanner(c *gin.Context) {
 
 // DeleteBanner handles DELETE /api/v1/admin/banners/:id.
 func (h *AdminBannerHandler) DeleteBanner(c *gin.Context) {
+	tenantID := middleware.GetTenantID(c)
 	id, err := strconv.ParseInt(c.Param("id"), 10, 64)
 	if err != nil {
 		response.BadRequest(c, "invalid banner id")
 		return
 	}
 
-	if err := h.bannerSvc.DeleteBanner(id); err != nil {
+	if err := h.bannerSvc.DeleteBanner(tenantID, id); err != nil {
 		if errors.Is(err, service.ErrBannerNotFound) {
 			response.NotFound(c, "banner not found")
 			return

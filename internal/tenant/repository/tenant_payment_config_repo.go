@@ -56,3 +56,22 @@ func (r *TenantPaymentConfigRepository) Upsert(pc *model.TenantPaymentConfig) er
 	pc.ID = existing.ID
 	return r.db.Save(pc).Error
 }
+
+// UpsertWithTx creates or updates a payment config within the given transaction.
+func (r *TenantPaymentConfigRepository) UpsertWithTx(tx *gorm.DB, pc *model.TenantPaymentConfig) error {
+	var existing model.TenantPaymentConfig
+	err := tx.Where("tenant_id = ? AND channel = ?", pc.TenantID, pc.Channel).First(&existing).Error
+	if err != nil {
+		if err == gorm.ErrRecordNotFound {
+			return tx.Create(pc).Error
+		}
+		return err
+	}
+	pc.ID = existing.ID
+	return tx.Save(pc).Error
+}
+
+// UpdateWithTx updates a payment config within the given transaction.
+func (r *TenantPaymentConfigRepository) UpdateWithTx(tx *gorm.DB, pc *model.TenantPaymentConfig) error {
+	return tx.Save(pc).Error
+}

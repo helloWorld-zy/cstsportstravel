@@ -12,7 +12,7 @@ import (
 	"github.com/travel-booking/server/internal/distribution/domain"
 	"github.com/travel-booking/server/internal/distribution/repository"
 	"github.com/travel-booking/server/internal/shared/encryption"
-	"github.com/travel-booking/server/internal/shared/middleware"
+	sharedmw "github.com/travel-booking/server/internal/shared/middleware"
 )
 
 // ApplicationHandler handles distributor application requests.
@@ -83,7 +83,7 @@ func (h *ApplicationHandler) SubmitApplication(c *gin.Context) {
 	// TODO: Validate bank card via UnionPay BIN check
 
 	// Check if phone already registered
-	tenantID := middleware.GetTenantID(c)
+	tenantID := sharedmw.GetTenantID(c)
 	existing, _ := h.distributorRepo.FindByPhone(tenantID, req.Phone)
 	if existing != nil {
 		c.JSON(http.StatusConflict, gin.H{"code": 409, "message": "Phone number already registered as distributor"})
@@ -107,8 +107,8 @@ func (h *ApplicationHandler) SubmitApplication(c *gin.Context) {
 	}
 
 	// Get tenant ID and user ID from context (set by middleware)
-	uid := middleware.GetUserID(c)
-	tenantID = middleware.GetTenantID(c)
+	uid := sharedmw.GetUserID(c)
+	tenantID = sharedmw.GetTenantID(c)
 
 	// Encrypt sensitive fields before storage (Constitution §III).
 	encryptedIDCard, err := h.encryptor.Encrypt(req.IDCardNumber)
@@ -153,18 +153,30 @@ func (h *ApplicationHandler) SubmitApplication(c *gin.Context) {
 		UpdatedAt:          now,
 	}
 
+	// Resolve invite-code parent outside the transaction so the repository's
+	// tenant-scoped session does not commit independently of our outer tx.
+	var parent *domain.Distributor
+	if req.InviteCode != "" {
+		var err error
+		parent, err = h.distributorRepo.FindByInviteCode(tenantID, req.InviteCode)
+		if err != nil {
+			h.logger.Error("failed to resolve invite code", zap.Error(err))
+			c.JSON(http.StatusBadRequest, gin.H{"code": 400, "message": "Invalid invite code"})
+			return
+		}
+	}
+
 	err = h.db.Transaction(func(tx *gorm.DB) error {
+		if err := sharedmw.SetTenantOnTx(tx, tenantID); err != nil {
+			return err
+		}
+
 		if err := tx.Create(distributor).Error; err != nil {
 			return err
 		}
 
 		// If invite code provided, create relation
-		if req.InviteCode != "" {
-			parent, err := h.distributorRepo.FindByInviteCode(tenantID, req.InviteCode)
-			if err != nil {
-				return err
-			}
-
+		if parent != nil {
 			// Create level 2 relation
 			relation := &domain.DistributorRelation{
 				TenantID:      tenantID,
@@ -226,7 +238,7 @@ func (h *ApplicationHandler) GetApplicationStatus(c *gin.Context) {
 		return
 	}
 
-	tenantID := middleware.GetTenantID(c)
+	tenantID := sharedmw.GetTenantID(c)
 	distributor, err := h.distributorRepo.FindByDistributorNo(tenantID, distributorNo)
 	if err != nil {
 		if err == gorm.ErrRecordNotFound {

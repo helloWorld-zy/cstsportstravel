@@ -2,6 +2,8 @@ package service
 
 import (
 	"fmt"
+	"math/rand"
+	"os"
 	"testing"
 	"time"
 
@@ -16,9 +18,16 @@ import (
 
 func newAuditTestDB(t *testing.T) *gorm.DB {
 	t.Helper()
-	dsn := fmt.Sprintf("file:mem-audit-%d?mode=memory&cache=shared", time.Now().UnixNano())
-	db, err := gorm.Open(sqlite.Open(dsn), &gorm.Config{})
+	dbPath := fmt.Sprintf("%s%cadmin_audit_test_%d_%d.db", os.TempDir(), os.PathSeparator, time.Now().UnixNano(), rand.Int())
+	_ = os.Remove(dbPath)
+	db, err := gorm.Open(sqlite.Open(dbPath), &gorm.Config{})
 	require.NoError(t, err)
+	sqlDB, err := db.DB()
+	require.NoError(t, err)
+	t.Cleanup(func() {
+		_ = sqlDB.Close()
+		_ = os.Remove(dbPath)
+	})
 
 	schema := `
 CREATE TABLE audit_log (
@@ -34,8 +43,6 @@ CREATE TABLE audit_log (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP
 );
 `
-	sqlDB, err := db.DB()
-	require.NoError(t, err)
 	_, err = sqlDB.Exec(schema)
 	require.NoError(t, err)
 	return db

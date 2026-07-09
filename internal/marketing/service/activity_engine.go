@@ -220,3 +220,13 @@ func (e *ActivityEngine) DeductActivityStock(ctx context.Context, activityID int
 	}
 	return nil
 }
+
+// ReturnActivityStock returns previously deducted promotion activity stock.
+func (e *ActivityEngine) ReturnActivityStock(ctx context.Context, activityID int64, quantity int) error {
+	if quantity <= 0 {
+		return nil
+	}
+	return e.db.WithContext(ctx).Model(&domain.PromotionActivity{}).
+		Where("id = ?", activityID).
+		UpdateColumn("used_stock", gorm.Expr("GREATEST(used_stock - ?, 0)", quantity)).Error
+}

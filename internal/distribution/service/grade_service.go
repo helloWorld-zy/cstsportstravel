@@ -1,6 +1,7 @@
 package service
 
 import (
+	"context"
 	"fmt"
 	"time"
 
@@ -9,6 +10,7 @@ import (
 
 	"github.com/travel-booking/server/internal/distribution/domain"
 	"github.com/travel-booking/server/internal/distribution/repository"
+	sharedmw "github.com/travel-booking/server/internal/shared/middleware"
 )
 
 // GradeService handles distributor grade management (auto upgrade/downgrade).
@@ -71,12 +73,18 @@ func (s *GradeService) CheckGrade(tenantID, distributorID int64) (*GradeCheckRes
 	requirements := DefaultSeniorGradeRequirements()
 	since := time.Now().AddDate(0, 0, -requirements.ReviewDays)
 
+	db, cleanup, err := sharedmw.WithTenantSession(context.Background(), s.db, tenantID, s.logger)
+	if err != nil {
+		return nil, fmt.Errorf("tenant session: %w", err)
+	}
+	defer cleanup()
+
 	// Count orders and amount in the review period
 	var orderCount int
 	var totalAmountFen int64
 
-	err = s.db.Table("commission_detail").
-		Where("tenant_id = ? AND distributor_id = ? AND commission_level = 1 AND created_at >= ?", tenantID, distributorID, since).
+	err = db.Table("commission_detail").
+		Where("distributor_id = ? AND commission_level = 1 AND created_at >= ?", distributorID, since).
 		Select("COUNT(DISTINCT order_id), COALESCE(SUM(order_actual_amount), 0)").
 		Row().Scan(&orderCount, &totalAmountFen)
 	if err != nil {
@@ -85,8 +93,8 @@ func (s *GradeService) CheckGrade(tenantID, distributorID int64) (*GradeCheckRes
 
 	// R095: query real violation records for this distributor.
 	var violationCount int64
-	if err := s.db.Model(&domain.DistributorViolationRecord{}).
-		Where("tenant_id = ? AND distributor_id = ?", tenantID, distributorID).
+	if err := db.Model(&domain.DistributorViolationRecord{}).
+		Where("distributor_id = ?", distributorID).
 		Count(&violationCount).Error; err != nil {
 		return nil, fmt.Errorf("failed to query violation records: %w", err)
 	}

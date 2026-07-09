@@ -17,16 +17,16 @@ const (
 )
 
 // RegisterAsynqHandlers registers all distribution scheduled task handlers.
-func RegisterAsynqHandlers(mux *asynq.ServeMux, db *gorm.DB, freezeSvc *service.FreezeService, gradeSvc *service.GradeService, logger *zap.Logger) {
-	thawTask := NewThawExpiredCommissionsTask(freezeSvc, logger)
+func RegisterAsynqHandlers(mux *asynq.ServeMux, db *gorm.DB, freezeSvc *service.FreezeService, gradeSvc *service.GradeService, tenantLister TenantLister, logger *zap.Logger) {
+	thawTask := NewThawExpiredCommissionsTask(freezeSvc, tenantLister, logger)
 	mux.HandleFunc(TaskTypeThawExpiredCommissions, thawTask.HandleAsynq)
 
-	gradeTask := NewGradeReviewTask(gradeSvc, logger)
+	gradeTask := NewGradeReviewTask(gradeSvc, tenantLister, logger)
 	mux.HandleFunc(TaskTypeGradeReview, gradeTask.HandleAsynq)
 
 	withdrawalRepo := repository.NewWithdrawalRepository(db)
 	distributorRepo := repository.NewDistributorRepository(db)
-	slaTask := NewSLAAlertTask(withdrawalRepo, distributorRepo, 0, logger)
+	slaTask := NewSLAAlertTask(withdrawalRepo, distributorRepo, tenantLister, 0, logger)
 	mux.HandleFunc(TaskTypeSLAAlert, slaTask.HandleAsynq)
 }
 

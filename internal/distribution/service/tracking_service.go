@@ -63,8 +63,10 @@ type TrackClickResult struct {
 // TrackClick records a promotion link click and returns the distributor info.
 // PRD §8.3.1: URL参数优先 + Cookie/本地存储备用的双轨跟踪策略
 func (s *TrackingService) TrackClick(input TrackClickInput) (*TrackClickResult, error) {
-	// Find the promotion link
-	link, err := s.promotionLinkRepo.FindByShortLink(input.ShortLink)
+	// Find the promotion link. Public short-link resolution has no tenant context,
+	// so we use the SECURITY DEFINER resolver and then scope all downstream
+	// mutations to the link's own tenant.
+	link, err := s.promotionLinkRepo.FindByShortLinkPublic(input.ShortLink)
 	if err != nil {
 		return nil, fmt.Errorf("promotion link not found: %w", err)
 	}
@@ -92,7 +94,7 @@ func (s *TrackingService) TrackClick(input TrackClickInput) (*TrackClickResult, 
 
 	// Run anti-fraud checks
 	if s.antiFraudService != nil {
-		isIPAbuse, err := s.antiFraudService.CheckIPFrequency(input.IPAddress, link.ID)
+		isIPAbuse, err := s.antiFraudService.CheckIPFrequency(link.TenantID, input.IPAddress, link.ID)
 		if err != nil {
 			s.logger.Error("failed to check IP frequency", zap.Error(err))
 		}
@@ -128,17 +130,17 @@ func (s *TrackingService) TrackClick(input TrackClickInput) (*TrackClickResult, 
 	}
 
 	// Increment PV
-	if err := s.promotionLinkRepo.IncrementClickPV(link.ID); err != nil {
+	if err := s.promotionLinkRepo.IncrementClickPV(link.TenantID, link.ID); err != nil {
 		s.logger.Error("failed to increment click PV", zap.Error(err))
 	}
 
 	// Check if this is a unique visitor (new visitor_id)
-	uvCount, err := s.clickRepo.CountUVByLink(link.ID, time.Now().AddDate(0, 0, -1))
+	uvCount, err := s.clickRepo.CountUVByLink(link.TenantID, link.ID, time.Now().AddDate(0, 0, -1))
 	if err != nil {
 		s.logger.Error("failed to count UV", zap.Error(err))
 	} else if uvCount <= 1 {
 		// First visit from this visitor
-		if err := s.promotionLinkRepo.IncrementClickUV(link.ID); err != nil {
+		if err := s.promotionLinkRepo.IncrementClickUV(link.TenantID, link.ID); err != nil {
 			s.logger.Error("failed to increment click UV", zap.Error(err))
 		}
 	}
@@ -158,7 +160,7 @@ func (s *TrackingService) GetCookieExpiryDays() int {
 // ResolveDistributorFromCookie resolves a distributor from a cookie value.
 // This is the fallback tracking method when URL params are not present.
 func (s *TrackingService) ResolveDistributorFromCookie(distributorCode string) (*domain.Distributor, error) {
-	distributor, err := s.distributorRepo.FindByDistributorNo(0, distributorCode)
+	distributor, err := s.distributorRepo.FindByDistributorNoPublic(distributorCode)
 	if err != nil {
 		return nil, fmt.Errorf("distributor not found for code %s: %w", distributorCode, err)
 	}

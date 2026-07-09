@@ -17,10 +17,10 @@ func NewVisaMaterialTemplateRepository(db *gorm.DB) *VisaMaterialTemplateReposit
 	return &VisaMaterialTemplateRepository{db: db}
 }
 
-// FindByCountry returns all material templates for a country (all occupation types).
-func (r *VisaMaterialTemplateRepository) FindByCountry(countryID int64) ([]model.VisaMaterialTemplate, error) {
+// FindByCountry returns all material templates for a country (all occupation types) in a tenant.
+func (r *VisaMaterialTemplateRepository) FindByCountry(tenantID, countryID int64) ([]model.VisaMaterialTemplate, error) {
 	var templates []model.VisaMaterialTemplate
-	err := r.db.Where("country_id = ? AND status = ?", countryID, model.CountryStatusActive).
+	err := r.db.Where("tenant_id = ? AND country_id = ? AND status = ?", tenantID, countryID, model.CountryStatusActive).
 		Order("occupation_type ASC, sort_order ASC").
 		Find(&templates).Error
 	return templates, err

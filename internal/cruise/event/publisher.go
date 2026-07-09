@@ -35,3 +35,31 @@ func (p *NATSPublisher) PublishCabinAssigned(tenantID, orderID, cabinRoomID, sai
 
 	return p.client.Publish(event.SubjectCabinAssigned, data)
 }
+
+// PublishSailingCancelled publishes a notification event for a single affected
+// user/order when a sailing is cancelled (R087/R089).
+func (p *NATSPublisher) PublishSailingCancelled(tenantID, userID, orderID, sailingID int64, sailingNo, routeName string, departureDate time.Time) error {
+	payload := event.SailingCancelledPayload{
+		TenantID:    tenantID,
+		UserID:      userID,
+		OrderID:     orderID,
+		SailingID:   sailingID,
+		SailingNo:   sailingNo,
+		RouteName:   routeName,
+		DepartureAt: departureDate.UTC().Format(time.RFC3339),
+		Reason:      "航次取消",
+		CancelledAt: time.Now().UTC().Format(time.RFC3339),
+	}
+
+	env, err := event.NewEnvelope(event.SubjectSailingCancelled, payload, "cruise-service")
+	if err != nil {
+		return err
+	}
+
+	data, err := env.Marshal()
+	if err != nil {
+		return err
+	}
+
+	return p.client.Publish(event.SubjectSailingCancelled, data)
+}

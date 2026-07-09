@@ -139,7 +139,7 @@ func (h *OutboundBookingHandler) CreateOutboundBooking(c *gin.Context) {
 
 	// 3. Create order via the generic order service (enforces passport +
 	// age-category validation for outbound products, locks stock, calculates price).
-	result, err := h.orderService.CreateOrder(c.Request.Context(), tenantID, userID, orderReq, channel)
+	result, err := h.orderService.CreateOrder(c.Request.Context(), userID, tenantID, orderReq, channel)
 	if err != nil {
 		h.handleOutboundError(c, err)
 		return

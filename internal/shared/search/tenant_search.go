@@ -27,6 +27,11 @@ func (s *TenantSearch) ProductIndexName(tenantID int64) string {
 	return s.IndexName(tenantID, "products")
 }
 
+// SuggestionsIndexName returns the tenant-scoped suggestion index name.
+func (s *TenantSearch) SuggestionsIndexName(tenantID int64) string {
+	return s.IndexName(tenantID, "suggestions")
+}
+
 // FilterExpression generates a tenant_id filter for Meilisearch queries.
 // Used in search requests: filter = ["tenant_id = 1"]
 func (s *TenantSearch) FilterExpression(tenantID int64) string {

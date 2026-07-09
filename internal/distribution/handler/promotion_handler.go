@@ -72,7 +72,7 @@ func (h *PromotionHandler) CreatePromotionLink(c *gin.Context) {
 	}
 
 	// Check if link already exists for this product
-	existingLink, _ := h.promotionLinkRepo.FindByDistributorAndProduct(distributor.ID, req.ProductID)
+	existingLink, _ := h.promotionLinkRepo.FindByDistributorAndProduct(tenantID, distributor.ID, req.ProductID)
 	if existingLink != nil {
 		respondWithPromotionLink(c, existingLink, "Promotion link already exists")
 		return
@@ -105,7 +105,7 @@ func (h *PromotionHandler) CreatePromotionLink(c *gin.Context) {
 	if err := h.promotionLinkRepo.Create(link); err != nil {
 		// Race handling: another request may have created the link between the
 		// uniqueness check and the INSERT. If so, return the existing link.
-		existingLink, findErr := h.promotionLinkRepo.FindByDistributorAndProduct(distributor.ID, req.ProductID)
+		existingLink, findErr := h.promotionLinkRepo.FindByDistributorAndProduct(tenantID, distributor.ID, req.ProductID)
 		if findErr == nil && existingLink != nil {
 			respondWithPromotionLink(c, existingLink, "Promotion link already exists")
 			return
@@ -158,7 +158,7 @@ func (h *PromotionHandler) ListPromotionLinks(c *gin.Context) {
 		return
 	}
 
-	links, total, err := h.promotionLinkRepo.FindByDistributorID(distributor.ID, pageNum, pageSizeNum)
+	links, total, err := h.promotionLinkRepo.FindByDistributorID(tenantID, distributor.ID, pageNum, pageSizeNum)
 	if err != nil {
 		h.logger.Error("failed to list promotion links", zap.Error(err))
 		c.JSON(http.StatusInternalServerError, gin.H{"code": 500, "message": "Internal server error"})

@@ -76,8 +76,9 @@ func (h *AdminProductHandler) CreateProduct(c *gin.Context) {
 	}
 
 	supplierID := getSupplierID(c)
+	tenantID := middleware.GetTenantID(c)
 
-	product, err := h.productSvc.CreateProduct(supplierID, req)
+	product, err := h.productSvc.CreateProduct(tenantID, supplierID, req)
 	if err != nil {
 		if errors.Is(err, service.ErrMissingRequiredFields) {
 			response.BadRequest(c, err.Error())

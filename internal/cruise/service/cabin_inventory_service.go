@@ -2,6 +2,8 @@ package service
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"time"
@@ -224,7 +226,20 @@ func (s *CabinInventoryService) ScheduleRelease(payload *InventoryReleasePayload
 	if payload.CreatedAt.IsZero() {
 		payload.CreatedAt = time.Now()
 	}
-	key := fmt.Sprintf("cabin:release_pending:%d:%d:%d", payload.TenantID, payload.SailingID, payload.CabinCategoryID)
+	// Include order_id (or a unique nonce before order is created) so concurrent
+	// reservations for the same sailing/category do not overwrite each other.
+	reservationID := payload.OrderID
+	if reservationID == 0 {
+		// R035: use a cryptographically-random nonce to avoid time-based collisions
+		// when multiple reservations race before an order ID exists.
+		var nonce int64
+		_ = binary.Read(rand.Reader, binary.BigEndian, &nonce)
+		if nonce == 0 {
+			nonce = time.Now().UnixNano()
+		}
+		reservationID = nonce
+	}
+	key := fmt.Sprintf("cabin:release_pending:%d:%d:%d:%d", payload.TenantID, payload.SailingID, payload.CabinCategoryID, reservationID)
 	data, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("marshal payload: %w", err)

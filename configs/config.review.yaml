@@ -1,0 +1,94 @@
+server:
+  port: 8088
+  mode: debug
+  read_timeout: 30
+  write_timeout: 30
+  test_secret: ""  # R129: shared secret for /test/* endpoints; set via env in production
+  tls:
+    enabled: false
+    cert_file: "certs/server.crt"
+    key_file: "certs/server.key"
+    min_version: "1.3"
+
+database:
+  host: localhost
+  port: 5434
+  # SECURITY (R001): Use a non-superuser account for the application. PostgreSQL
+  # superusers bypass RLS (BYPASSRLS), so RLS policies will not enforce tenant
+  # isolation if `user` is a superuser. Run deploy/scripts/create_app_role.sql
+  # as a superuser to create the travel_booking_app role with NOBYPASSRLS, then
+  # update the password below (or override via the DATABASE_PASSWORD env var).
+  user: travel_booking_app
+  password: "ChangeMeInProduction!"
+  dbname: travel_booking_review
+  sslmode: disable
+  # Note: empty password must use 'password=' without quotes in DSN
+  max_open_conns: 25
+  max_idle_conns: 5
+  max_lifetime: 30
+
+redis:
+  addr: 127.0.0.1:6379
+  password: ""
+  db: 0
+  pool_size: 10
+
+jwt:
+  private_key_path: ""
+  public_key_path: ""
+  access_expiry: 15
+  refresh_expiry: 10080
+  issuer: travel-booking
+
+payment:
+  timeout: 30
+  alipay:
+    app_id: ""
+    private_key: ""
+    public_key: ""
+    notify_url: ""
+    return_url: ""
+  wechat:
+    app_id: ""
+    mch_id: ""
+    api_key: ""
+    notify_url: ""
+    cert_path: ""
+
+sms:
+  access_key_id: ""
+  access_secret: ""
+  sign_name: ""
+  template_code: ""
+
+log:
+  level: info
+  file_path: logs/app.log
+  max_size: 100
+  max_backups: 7
+  max_age: 7
+
+consul:
+  addr: localhost:8500
+  key_prefix: travel-booking/
+
+encryption:
+  key: "eb51453ddba15b908f79579aa8d774e4b1c775d9e2b24ce00cb6695cee8e74fa"  # 32-byte hex-encoded key
+
+mfa:
+  issuer: TravelBooking
+  default_deny: true  # reject sensitive admin ops when MFA not enrolled
+
+signing:
+  secret: ""  # HMAC-SHA256 signing secret; set via TRAVEL_SIGNING_SECRET env var
+  tolerance: 5  # timestamp tolerance in minutes
+  nonce_ttl: 5   # nonce dedup TTL in minutes
+
+nats:
+  urls:
+    - nats://localhost:4222
+
+meili:
+  enable: false
+  host: "http://localhost:7700"
+  api_key: ""
