@@ -34,6 +34,7 @@
 | Phase 5 | 步骤 19 | 代码审查（第一遍） | 全项目代码审查：安全漏洞/功能遗漏/业务规则/性能/代码质量 | 三阶段 spec.md, PRD 全文, constitution.md |
 | Phase 5 | 步骤 20 | 修复审查发现 | 按严重级别修复所有审查发现 | 步骤 19 审查报告, constitution.md |
 | Phase 5 | 步骤 21 | 修复后二次审查 | 验证修复正确性、回归测试、端到端验证 | 步骤 19 审查报告, 步骤 20 修复清单, constitution.md |
+| Phase 5 | 步骤 22 | 修复二次审查发现的问题 | 按严重级别修复 Round 02 发现的未修复项与新引入问题（含运行时验证） | 步骤 19/21 审查报告, 步骤 20 修复清单, constitution.md |
 | 贯穿 | 持续 A | `/speckit-agent-context-update` | 更新 Agent 上下文 | — |
 | 贯穿 | 持续 B | `/speckit-converge` | 收敛检查 | spec.md, plan.md, tasks.md |
 
@@ -3064,8 +3065,8 @@ Phase 13 包含：
 请对修复后的代码进行二次审查，验证所有修复是否正确、完整，是否引入了新问题。
 
 执行前请先阅读：
-1. 步骤 19 的原始审查报告（所有发现的列表）
-2. 步骤 20 的修复清单（所有修复的列表）
+1. ./docs/code_review_Round01.md 步骤 19 的原始审查报告（所有发现的列表）
+2. ./docs 目录夏步骤 20 的修复清单（所有修复的列表）
 3. .specify/memory/constitution.md（项目宪法）
 
 ## 审查内容
@@ -3156,6 +3157,134 @@ Phase 13 包含：
 - **修复验证必须实际执行**：不能仅看代码变更就判定修复正确，必须验证运行时行为
 - **新引入问题同等对待**：修复过程中引入的新问题与原始问题同等严重
 - **端到端验证不可省略**：必须实际运行关键业务流程，而非仅检查代码逻辑
+
+将报告存为./docs/code_review_Round02.md
+```
+
+---
+
+### 步骤 22：修复二次审查（Round 02）发现的问题
+
+**目的**：Round 02 二次审查发现，大量在步骤 20 中被宣称"已修复"的问题实际上未被真正解决（部分甚至代码与首次发现时逐字节相同），同时步骤 20 的大规模并行修复本身引入了多项新的 CRITICAL 级回归（服务无法启动、迁移管道损坏、RLS 隔离新增语法错误、越权漏洞等）。本步骤要求对 Round 02 报告中的**全部**未通过项与新引入问题进行修复，且修复必须以真实运行时验证为准，不得仅凭代码走查或 `go test` 通过就宣称修复完成。
+
+**必读文档（严格按以下顺序阅读，缺一不可）**：
+
+1. `.specify/memory/constitution.md`（项目宪法，修复时不得违反任何 MUST 原则，尤其 Principle III 安全基线与 Principle IV 渐进式交付）
+2. `docs/code_review_Round01.md`（第一轮审查报告，169 项原始发现的完整描述、位置、修复建议——用于理解每个 R-ID 的原始上下文）
+3. `docs/review_01_fixed_report.md`（第一轮修复总结报告，注意：本报告部分结论已被 Round 02 证伪，仅作背景参考，不可直接采信其"已修复"结论）
+4. `docs/review_01_remaining_fixes.md`（第一轮遗留问题清单）
+5. `docs/review_01_batch_order_cruise.md`（Order/Cruise/Payment 域批次修复报告）
+6. `docs/review_01_batch_product.md`（Product 域批次修复报告）
+7. `docs/review_01_batch_dist_mkt.md`（Supplier/Distribution/Marketing/Tenant 域批次修复报告）
+8. `docs/review_01_test_fixes.md`（测试修复报告）
+9. **`docs/code_review_Round02.md`（本次要修复的核心依据：二次审查报告，包含逐条验证结论表、全部新引入问题清单、端到端验证结果、最终结论与分阶段修复建议——必须逐条对照执行）**
+10. **`docs/code_review_Round02_order_payment_visa.md`（Order/Payment/Visa 域完整证据报告，含真实复现命令、堆栈、SQL 报错原文）**
+11. **`docs/code_review_Round02_marketing_tenant_analytics.md`（Marketing/Tenant/Analytics 域完整证据报告，含真实复现命令、并发压测结果）**
+
+**关键源码文件（修复第一阶段问题时必须直接阅读，Round 02 报告已给出精确定位）**：
+
+- `internal/common/router/router.go`（服务启动 panic 的路由冲突所在文件；也是绝大多数模块路由注册/依赖装配的中心文件）
+- `internal/shared/middleware/rls_hook.go`（`SetTenantOnGormDB`/`WithTenantSession`/`WithTenantTransaction`，`SET LOCAL` 绑定参数语法错误所在文件）
+- `internal/shared/middleware/tenant_scope.go`、`internal/shared/middleware/tenant_context.go`（RLS 相关但当前未被正确接入的辅助代码）
+- `configs/config.yaml`（`database.user` 仍为 `postgres` 超级用户）
+- `migrations/`（全目录，重点核对 `034_rls_policies.up.sql`、`040_banner.up.sql`，以及 `050_*`/`053_*`/`054_*`/`055_*`/`056_*` 前缀重复的全部文件）
+- `internal/user/model/user.go`、`internal/user/repository/user_repo.go`（`id_card_hash`/`last_login_at` 缺失迁移列问题）
+- `internal/admin/handler/auth.go`（`hashPasswordForHandler` 编码不一致问题）
+- `internal/shared/middleware/supplier_isolation.go`、`internal/supplier/handler/router.go`（`X-Supplier-ID` 越权问题）
+- `internal/distribution/repository/promotion_link_repo.go`、`internal/order/service/order.go`（推广码跨租户问题）
+- `internal/tenant/handler/router.go`（租户自服务路由缺失 `TenantContext` 中间件问题）
+- `internal/supplier/service/settlement_service.go`、`internal/distribution/handler/router.go`（结算服务/佣金追回服务未接线问题）
+
+**Prompt**：
+
+```
+请修复 docs/code_review_Round02.md 二次审查报告中发现的全部问题，包括仍未解决的原始发现和本轮新引入的问题。
+
+执行前请严格按以下顺序完整阅读：
+1. .specify/memory/constitution.md（项目宪法，修复时不得违反任何 MUST 原则）
+2. docs/code_review_Round01.md（第一轮审查报告，169 项原始发现，用于理解每个 R-ID 的完整上下文和原始位置）
+3. docs/review_01_fixed_report.md、docs/review_01_remaining_fixes.md、docs/review_01_batch_order_cruise.md、docs/review_01_batch_product.md、docs/review_01_batch_dist_mkt.md、docs/review_01_test_fixes.md（第一轮修复过程文档，仅作背景参考；注意其中部分"已修复"结论已被 Round 02 证伪，不可直接采信）
+4. docs/code_review_Round02.md（**本次修复的核心依据**：二次审查报告第二节逐条验证表、第三节新引入问题表、第六节端到端验证结果、第七节最终结论与分阶段修复建议）
+5. docs/code_review_Round02_order_payment_visa.md（Order/Payment/Visa 域完整证据，含真实复现命令与报错原文）
+6. docs/code_review_Round02_marketing_tenant_analytics.md（Marketing/Tenant/Analytics 域完整证据，含真实并发压测结果）
+
+## 修复范围
+
+必须修复 docs/code_review_Round02.md 第二节表格中标记为「❌ 未修复/验证失败」和「⚠️ 部分修复」的**全部**条目，以及第三节「新引入问题」表格中列出的**全部**问题（N001-N017 及 3.3 节摘要列出的 MEDIUM/LOW 级问题）。不得以"已在 Round 01 处理过"为由跳过任何一项——Round 02 报告中每一条都是独立、可复现的验证结论。
+
+## 强制性修复顺序（严格按 docs/code_review_Round02.md 第七节"后续建议"的阶段划分执行，禁止打乱顺序）
+
+### 阶段一（阻断性，必须最先修复，且修复后必须能让系统真正跑起来）
+1. N001：修复 internal/common/router/router.go 中 `/orders/:orderNo/refund-preview` 与 `/orders/:id` 的路由通配符冲突（服务启动 panic）。
+2. N003：修复 migrations/ 目录下 050/053/054/055/056 前缀重复的迁移文件，重新编号为唯一、单调递增的版本号。
+3. N004：修复 migrations/034_rls_policies.up.sql 对 analytics_daily_sales/user_rfm/product/main_order 的重复 CREATE POLICY（这些表已被 021/022/023/024 迁移正确处理，034 中对应语句应删除而非重复）。
+4. N005：修复 migrations/040_banner.up.sql 中 idx_banner_active 索引名与 006_create_homepage.up.sql 中同名索引的冲突（重命名新索引）。
+5. N002：修复 internal/shared/middleware/rls_hook.go 中 `SET LOCAL app.current_tenant = ?` 的绑定参数语法错误（PostgreSQL 的 SET/SET LOCAL 不支持绑定参数），改用安全的整数字面量拼接或 `SELECT set_config('app.current_tenant', $1, true)`。
+6. N006：为 user_account.id_card_hash、user_account.last_login_at 补充缺失的迁移列；将 user_account/admin_user/distributor/frequent_traveller/order_traveller 的 phone 列类型放宽（不再是 VARCHAR(20)，需容纳 AES-256-GCM 密文长度）。
+
+**阶段一验收标准（每项修复后必须实际执行，而非仅代码审阅）**：
+- 使用真实本地 PostgreSQL + Redis 环境，从空数据库开始，用真实 golang-migrate CLI（`migrate -path migrations -database ... up`）完整跑通全部迁移文件，不允许任何报错或 dirty 状态。
+- 编译并实际启动 cmd/server 二进制（`go run ./cmd/server` 或编译后执行），确认进程正常监听端口而不 panic。
+- 通过真实 HTTP 请求验证：手机号+验证码注册登录成功、GET /api/v1/products 返回 200、GET /api/v1/orders（已登录）返回 200。
+
+### 阶段二（安全与资金完整性，上线前必须）
+1. 真正落实 R001：在 configs/config.yaml 中更换为非超级用户数据库角色（NOBYPASSRLS），并提供对应的角色创建脚本/迁移；阶段一完成后，用真实非超级用户角色重新验证跨租户查询确实被 RLS 拦截。
+2. N007：修复 internal/shared/middleware/supplier_isolation.go 中 X-Supplier-ID 请求头越权回退逻辑，供应商身份必须完全由服务端通过 user_id 查询确定。
+3. N008：为 internal/distribution/repository/promotion_link_repo.go 全部方法补充 tenant_id 过滤，并在 internal/order/service/order.go 的 resolvePromotionLink 中校验推广码所属租户与订单租户一致。
+4. R055：修复 internal/admin 遗留 Banner 系统的 tenant_id 隔离（补充查询过滤，或明确下线该系统并完成向 internal/marketing 新版 Banner 系统的迁移）。
+5. N013：为 internal/supplier/service/settlement_service.go 补充管理端 handler 与定时生成任务，使已实现的分级审批/防跳过/真实数据聚合逻辑真正可达。
+6. N014：将 internal/distribution 中的 RecoveryService.ProcessRefundRecovery 接入退款完成后的真实触发路径（订单退款服务或 NATS 事件订阅）。
+7. R031 剩余部分：为 DepositService、BalanceService 补充 HTTP handler 与路由注册，并在 PaymentService.CreatePayment/handleVerifiedCallback 中根据 order.PaymentMode 正确分支处理定金/尾款支付。
+8. N009：修复 internal/admin/handler/auth.go 中 hashPasswordForHandler 与校验侧编码不一致的问题（ChangePassword 路径）。
+9. N015：为 internal/tenant/handler/router.go 的自服务路由分组补充 sharedmw.TenantContext 中间件。
+10. N016/R059：明确 internal/tenant/service/tenant_jwt_key_provider.go 的产品决策——要么真正接入 internal/common/middleware.JWTManager 实现按租户签名验签，要么修改代码注释和日志消除"已启用按租户密钥隔离"的误导性表述。
+
+### 阶段三（功能完整性与真实性核查）
+1. 逐条重新核实 docs/code_review_Round02.md 中标记为「❌ 声称修复但未修复」的条目（包括但不限于 R075、R106、R116、R147、R148），确认这些问题被真正解决而非再次留下未接线的死代码。
+2. 修复 N010（internal/order/handler/outbound_booking_handler.go 中 CreateOrder 调用参数顺序颠倒）、N011/N012（internal/payment/service/partial_refund.go 的 tenant_id 过滤缺失与硬编码 0）、N017（优惠券 per_user_limit 并发竞态，参照已验证有效的设备限领 Redis Lua 脚本方案）。
+3. 补齐 R039（邮轮下单 main_order 外键约束冲突，需为邮轮订单增加专用列或改用多态判别字段而非复用境内游 product/departure_date 外键）、R035/R038（Cruise 域 Redis 释放 key 冲突、IsCheckInCompleted 因 N002 而报错）。
+4. 补齐 R112（常用出游人 20 人上限的并发保护，internal/user/repository/traveller_repo.go 中 GORM v1 语法的 FOR UPDATE 对 GORM v2 无效，需改为 `Clauses(clause.Locking{...})`）。
+5. 为提现、优惠券限领、出游人上限、库存预留等并发敏感路径，使用真实 PostgreSQL + Redis（而非仅 SQLite/mock）编写 -race 并发压测，压测轮数不少于 5 轮、并发数不少于 20，确认不变量在全部轮次中成立。
+
+### 阶段四（持续改进）
+1. 将"GORM 模型字段 ⇔ 迁移列一致性"校验制度化为 CI 强制检查脚本。
+2. 建立"新增导出函数是否存在非测试代码调用点"的代码评审检查项（可用 `grep`/静态分析辅助），杜绝"写代码不接线"模式反复出现。
+3. 补充版本控制的 .golangci.yml 配置文件，并在 CI 中显式声明该配置文件路径。
+4. 在 CI 中新增"从零环境冒烟测试"Job：真实拉起 PostgreSQL + Redis 容器 → 用 golang-migrate 跑通全部迁移 → 编译并启动 cmd/server 二进制 → 对 /health、/ready 及若干核心端点做黑盒探活 → 全部通过后才允许合并。
+
+## 修复规范（与步骤 20 一致，但本轮额外强制以下三条）
+
+1. **禁止仅凭 `go build`/`go test` 通过就宣称修复完成**：docs/code_review_Round02.md 已证明，本报告列出的全部 CRITICAL 级问题（N001-N008）均在 `go build ./...` 与 `go test ./...` 全绿的情况下依然真实存在。每项修复必须在真实 PostgreSQL + Redis 环境下、通过实际启动 cmd/server 二进制或直接的数据库操作验证行为符合预期，并将验证命令与输出记录在修复报告中。
+2. **禁止仅修复报告点名的文件，忽略同一目录/同一模式的兄弟文件**：Round 02 报告反复发现"点名文件已修复、同域同模式的其他文件原样未动"的情况（如 R071 的 rbac_test.go、R113 的 auth.go/traveller.go）。修复某类问题时，必须对整个受影响域做同类模式的全量 grep 排查，不能只改被点名的那一个文件。
+3. **禁止在未确认真实生产调用点的情况下宣称"已接线"**：Round 02 报告发现多个"函数实现完全正确但零生产调用点"的案例（RecoveryService、SettlementService、AuditLogService.LogWithTx、ActivityEngine.DeductActivityStock、TenantJWTKeyProvider）。每完成一项"接入调用"类修复后，必须用 `grep -rn "<函数名>("` 确认除测试文件外至少存在一个生产代码调用点，并在修复报告中列出该调用点的文件:行号。
+
+### 修复后自检（每项修复必须逐条勾选）
+
+- [ ] 修复代码通过 `go build ./...` 与 `go vet ./...`
+- [ ] 涉及数据库 schema 的修复，已在真实 PostgreSQL（非 SQLite）上通过 golang-migrate 或等效方式实际应用并验证
+- [ ] 涉及路由/服务启动的修复，已实际编译并启动 cmd/server 二进制确认无 panic
+- [ ] 涉及并发/竞态的修复，已用 -race 并进行真实多协程压测（不少于 20 并发、5 轮）验证不变量成立
+- [ ] 涉及"函数是否被调用"的修复，已用 grep 确认存在非测试代码的真实调用点
+- [ ] 安全修复已验证防护在真实环境生效（而非仅代码逻辑正确）
+- [ ] 未引入新的编译错误、未删除已有测试用例
+
+### 输出格式
+
+修复完成后，输出修复清单至 ./docs/review_02_fixed_report.md：
+
+| 修复ID | 对应发现（Round02 ID/N编号） | 修复文件 | 修复描述 | 真实环境验证方法与输出 |
+|--------|---------------------------|----------|----------|----------------------|
+| F001 | N001 | internal/common/router/router.go | 修复描述 | 实际启动命令与结果 |
+| F002 | R001 | configs/config.yaml, migrations/xxx | 修复描述 | 真实非超级用户角色跨租户查询验证结果 |
+
+## 严格约束
+
+- **禁止跳过阶段一任何一项**：阶段一未全部完成前，系统处于无法启动/无法部署状态，后续阶段的任何验证都失去意义。
+- **禁止仅在 SQLite 或 mock 环境中验证数据库相关修复**：本轮全部 CRITICAL 新增问题都是因为此前的验证从未使用真实 PostgreSQL。
+- **禁止引入新的宪法违反，尤其 Principle III（安全）与 Principle IV（渐进式交付）**。
+- **禁止只修后端不修前端**（如涉及前端调用的接口变更）。
+- **禁止删除测试代码**，但允许并鼓励将自我引用式的伪测试（Round 02 报告中点名的多处）重写为真正调用生产代码的测试。
+- 修复完成后，建议重新触发一轮独立的第三方审查（可复用步骤 21 的 Prompt 模板，将文档路径改为 docs/code_review_Round02.md 与 docs/review_02_fixed_report.md），验证本轮修复不再重复"写了代码但未接线/未用真实环境验证"的模式。
 ```
 
 ---
@@ -3253,5 +3382,6 @@ Phase 4（二期规格与实施）
 Phase 5（全项目代码审查）
   ├── 步骤 19: 全项目代码审查（第一遍）      ← 安全漏洞/功能遗漏/业务规则/性能/代码质量
   ├── 步骤 20: 修复审查发现                   ← 按 CRITICAL→HIGH→MEDIUM→LOW 优先级修复
-  └── 步骤 21: 修复后二次审查                 ← 验证修复正确性+回归测试+端到端验证
+  ├── 步骤 21: 修复后二次审查                 ← 验证修复正确性+回归测试+端到端验证（真实环境）
+  └── 步骤 22: 修复二次审查发现的问题         ← 按四阶段优先级修复未解决项+新引入问题（强制真实环境验证）
 ```
