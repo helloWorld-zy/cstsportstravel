@@ -41,6 +41,9 @@ build/
 coverage/
 .coverage
 
+# Race test build artifacts (Windows CGO stubs)
+tests/race/libs/
+
 # Temporary
 *.tmp
 *.temp
